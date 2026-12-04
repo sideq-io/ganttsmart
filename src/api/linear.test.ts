@@ -35,6 +35,7 @@ import {
   fetchAssignableUsers,
   fetchIssues,
   fetchProjectExternalLinks,
+  fetchProjects,
   fetchWorkflowStates,
   findActiveExternalLink,
   isRetryableNetworkError,
@@ -2498,5 +2499,186 @@ describe('schedule mutations', () => {
     await vi.advanceTimersByTimeAsync(200);
     await expect(p2).resolves.toBe('second');
     expect(fn2).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('pagination for projects, project issues, and feedback target', () => {
+  beforeEach(() => {
+    linearRequestMock.mockReset();
+  });
+
+  it('fetchProjects paginates through all pages, deduplicates, and sorts alphabetically', async () => {
+    const calls: Array<{ query: string; variables?: Record<string, unknown> }> = [];
+    linearRequestMock.mockImplementation(
+      async (_token: string, body: { query: string; variables?: Record<string, unknown> }) => {
+        calls.push(body);
+        if (!body.variables?.after) {
+          return jsonResponse({
+            projects: {
+              nodes: [
+                { id: 'p-1', name: 'Alpha' },
+                { id: 'p-2', name: 'Operations software' },
+              ],
+              pageInfo: { hasNextPage: true, endCursor: 'cursor-p1' },
+            },
+          });
+        }
+        return jsonResponse({
+          projects: {
+            nodes: [
+              // Duplicate across pages due to concurrent update should be deduplicated
+              { id: 'p-2', name: 'Operations software' },
+              { id: 'p-3', name: 'ZPPT - Neutronics' },
+              { id: 'p-4', name: 'ZPPT - DOE Authorization' },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        });
+      },
+    );
+
+    const projects = await fetchProjects('tok');
+    expect(calls).toHaveLength(2);
+    expect(calls[0].query).toContain('first: 250');
+    expect(calls[0].variables).toEqual({ after: null });
+    expect(calls[1].variables).toEqual({ after: 'cursor-p1' });
+    expect(projects).toEqual([
+      { id: 'p-1', name: 'Alpha' },
+      { id: 'p-2', name: 'Operations software' },
+      { id: 'p-4', name: 'ZPPT - DOE Authorization' },
+      { id: 'p-3', name: 'ZPPT - Neutronics' },
+    ]);
+  });
+
+  it('fetchProjects stops after a single page when pageInfo is omitted', async () => {
+    linearRequestMock.mockResolvedValueOnce(
+      jsonResponse({
+        projects: {
+          nodes: [
+            { id: 'p-2', name: 'Zeta' },
+            { id: 'p-1', name: 'Beta' },
+          ],
+        },
+      }),
+    );
+
+    const projects = await fetchProjects('tok');
+    expect(linearRequestMock).toHaveBeenCalledTimes(1);
+    expect(projects.map((p) => p.name)).toEqual(['Beta', 'Zeta']);
+  });
+
+  it('fetchIssues paginates active and completed project issues when hasNextPage is true', async () => {
+    const calls: Array<{ query: string; variables?: Record<string, unknown> }> = [];
+    linearRequestMock.mockImplementation(
+      async (_token: string, body: { query: string; variables?: Record<string, unknown> }) => {
+        calls.push(body);
+        if (body.query.includes('doneIssues:')) {
+          return jsonResponse({
+            project: {
+              name: 'Big Project',
+              startDate: null,
+              targetDate: '2026-12-31',
+              projectMilestones: { nodes: [] },
+              issues: {
+                nodes: [makeIssueNode({ id: 'a-1', identifier: 'BIG-1', title: 'Active 1' })],
+                pageInfo: { hasNextPage: true, endCursor: 'act-cursor-1' },
+              },
+              doneIssues: {
+                nodes: [
+                  makeIssueNode({
+                    id: 'd-1',
+                    identifier: 'BIG-10',
+                    title: 'Done 1',
+                    state: { name: 'Done', type: 'completed' },
+                    completedAt: '2026-11-01T00:00:00Z',
+                  }),
+                ],
+                pageInfo: { hasNextPage: true, endCursor: 'done-cursor-1' },
+              },
+            },
+          });
+        }
+        if (body.query.includes('completedAt: { null: true }')) {
+          return jsonResponse({
+            project: {
+              issues: {
+                nodes: [
+                  makeIssueNode({ id: 'a-1', identifier: 'BIG-1', title: 'Active 1' }),
+                  makeIssueNode({ id: 'a-2', identifier: 'BIG-2', title: 'Active 2' }),
+                ],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            },
+          });
+        }
+        if (body.query.includes('completedAt: { null: false }')) {
+          return jsonResponse({
+            project: {
+              issues: {
+                nodes: [
+                  makeIssueNode({
+                    id: 'd-2',
+                    identifier: 'BIG-11',
+                    title: 'Done 2',
+                    state: { name: 'Done', type: 'completed' },
+                    completedAt: '2026-11-02T00:00:00Z',
+                  }),
+                ],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            },
+          });
+        }
+        return jsonResponse({ issues: { nodes: [] } });
+      },
+    );
+
+    const result = await fetchIssues('tok', 'proj-big');
+    expect(result.tasks.map((t) => t.id)).toEqual(['BIG-1', 'BIG-10', 'BIG-11', 'BIG-2']);
+    expect(calls.some((c) => c.variables?.after === 'act-cursor-1')).toBe(true);
+    expect(calls.some((c) => c.variables?.after === 'done-cursor-1')).toBe(true);
+  });
+
+  it('resolveFeedbackTarget paginates projects when GanttSmart is beyond the first page', async () => {
+    const calls: Array<{ query: string; variables?: Record<string, unknown> }> = [];
+    linearRequestMock.mockImplementation(
+      async (_token: string, body: { query: string; variables?: Record<string, unknown> }) => {
+        calls.push(body);
+        if (body.query.includes('FeedbackTarget')) {
+          return jsonResponse({
+            projects: {
+              nodes: [{ id: 'proj-other', name: 'Other', url: null, slugId: 'other', teams: { nodes: [] } }],
+              pageInfo: { hasNextPage: true, endCursor: 'fb-cursor-1' },
+            },
+            teams: { nodes: [{ id: 'team-it', key: 'IT', name: 'IT' }] },
+            issueLabels: {
+              nodes: [{ id: 'lbl-feat', name: 'Feature', isGroup: false, team: { id: 'team-it' } }],
+            },
+          });
+        }
+        return jsonResponse({
+          projects: {
+            nodes: [
+              {
+                id: 'proj-gs',
+                name: 'GanttSmart',
+                url: 'https://linear.app/bluecoreenergy/project/ganttsmart-5114378da6de',
+                slugId: '5114378da6de',
+                teams: { nodes: [{ id: 'team-it', key: 'IT', name: 'IT' }] },
+              },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        });
+      },
+    );
+
+    const target = await resolveFeedbackTarget('tok');
+    expect(calls).toHaveLength(2);
+    expect(calls[1].query).toContain('FeedbackProjectsPage');
+    expect(calls[1].variables).toEqual({ after: 'fb-cursor-1' });
+    expect(target.projectId).toBe('proj-gs');
+    expect(target.teamId).toBe('team-it');
+    expect(target.labelIds.feature).toBe('lbl-feat');
   });
 });

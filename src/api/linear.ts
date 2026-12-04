@@ -166,17 +166,37 @@ export async function testAuth(apiKey: string): Promise<{ id: string; name: stri
 
 export const fetchViewer = testAuth;
 
+const PROJECTS_PAGE_SIZE = 250;
+const PROJECTS_MAX_PAGES = 20;
+
 export async function fetchProjects(apiKey: string): Promise<Project[]> {
-  const data = await gql(
-    apiKey,
-    `query {
-      projects(first: 100) {
-        nodes { id name }
-      }
-    }`,
-  );
-  const projects = data.projects as { nodes: Project[] };
-  return projects.nodes.sort((a, b) => a.name.localeCompare(b.name));
+  const byId = new Map<string, Project>();
+  let after: string | null = null;
+  for (let page = 0; page < PROJECTS_MAX_PAGES; page++) {
+    const data = await gql(
+      apiKey,
+      `query Projects($after: String) {
+        projects(first: ${PROJECTS_PAGE_SIZE}, after: $after) {
+          nodes { id name }
+          pageInfo { hasNextPage endCursor }
+        }
+      }`,
+      { after },
+    );
+    const connection = data.projects as
+      | {
+          nodes?: Project[];
+          pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+        }
+      | undefined;
+    for (const project of connection?.nodes ?? []) {
+      if (project?.id && !byId.has(project.id)) byId.set(project.id, project);
+    }
+    const next = connection?.pageInfo?.endCursor;
+    if (!connection?.pageInfo?.hasNextPage || !next) break;
+    after = next;
+  }
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ---- Schedule dates ----
@@ -416,6 +436,26 @@ async function fetchScheduleSources(apiKey: string, issueIds: string[]): Promise
   return sources;
 }
 
+const PROJECT_ISSUE_FIELDS = `
+  id
+  identifier
+  title
+  description
+  dueDate
+  url
+  priority
+  state { name type }
+  createdAt
+  completedAt
+  canceledAt
+  assignee { id name }
+  team { id }
+  projectMilestone { id }
+  parent { identifier }
+`;
+
+const PROJECT_ISSUES_MAX_PAGES = 20;
+
 export async function fetchIssues(
   apiKey: string,
   projectId: string,
@@ -434,7 +474,7 @@ export async function fetchIssues(
         name
         startDate
         targetDate
-        projectMilestones {
+        projectMilestones(first: 100) {
           nodes {
             id
             name
@@ -446,42 +486,12 @@ export async function fetchIssues(
           }
         }
         issues(first: 250, filter: { completedAt: { null: true }, canceledAt: { null: true } }) {
-          nodes {
-            id
-            identifier
-            title
-            description
-            dueDate
-            url
-            priority
-            state { name type }
-            createdAt
-            completedAt
-            canceledAt
-            assignee { id name }
-            team { id }
-            projectMilestone { id }
-            parent { identifier }
-          }
+          nodes {${PROJECT_ISSUE_FIELDS}}
+          pageInfo { hasNextPage endCursor }
         }
         doneIssues: issues(first: 100, filter: { completedAt: { null: false }, canceledAt: { null: true } }) {
-          nodes {
-            id
-            identifier
-            title
-            description
-            dueDate
-            url
-            priority
-            state { name type }
-            createdAt
-            completedAt
-            canceledAt
-            assignee { id name }
-            team { id }
-            projectMilestone { id }
-            parent { identifier }
-          }
+          nodes {${PROJECT_ISSUE_FIELDS}}
+          pageInfo { hasNextPage endCursor }
         }
       }
     }`,
@@ -516,20 +526,63 @@ export async function fetchIssues(
     updatedAt: string | null;
   }
 
+  interface IssuePageConnection {
+    nodes: IssueNode[];
+    pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+  }
+
   const project = data.project as {
     name: string;
     startDate: string | null;
     targetDate: string | null;
     projectMilestones: { nodes: MilestoneNode[] };
-    issues: { nodes: IssueNode[] };
-    doneIssues: { nodes: IssueNode[] };
+    issues: IssuePageConnection;
+    doneIssues: IssuePageConnection;
   };
 
   if (!project) throw new Error('Project not found');
 
+  async function collectAllIssuePages(
+    initial: IssuePageConnection | undefined,
+    completedNull: boolean,
+  ): Promise<IssueNode[]> {
+    const collected = new Map<string, IssueNode>();
+    for (const node of initial?.nodes ?? []) {
+      if (node?.id && !collected.has(node.id)) collected.set(node.id, node);
+    }
+    let hasNext = Boolean(initial?.pageInfo?.hasNextPage);
+    let after = initial?.pageInfo?.endCursor ?? null;
+    for (let page = 1; hasNext && after && page < PROJECT_ISSUES_MAX_PAGES; page++) {
+      const pageData = await gql(
+        apiKey,
+        `query($id: String!, $after: String!) {
+          project(id: $id) {
+            issues(first: 250, after: $after, filter: { completedAt: { null: ${completedNull} }, canceledAt: { null: true } }) {
+              nodes {${PROJECT_ISSUE_FIELDS}}
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        }`,
+        { id: projectId, after },
+      );
+      const conn = (pageData.project as { issues?: IssuePageConnection } | null)?.issues;
+      for (const node of conn?.nodes ?? []) {
+        if (node?.id && !collected.has(node.id)) collected.set(node.id, node);
+      }
+      hasNext = Boolean(conn?.pageInfo?.hasNextPage);
+      after = conn?.pageInfo?.endCursor ?? null;
+    }
+    return [...collected.values()];
+  }
+
+  const [rawIssueNodes, rawDoneIssueNodes] = await Promise.all([
+    collectAllIssuePages(project.issues, true),
+    collectAllIssuePages(project.doneIssues, false),
+  ]);
+
   const ignoredIdentifiers = new Set<string>();
   const issueNodes: IssueNode[] = [];
-  for (const n of project.issues.nodes) {
+  for (const n of rawIssueNodes) {
     if (isIgnoredIssueState(n.state, n.canceledAt)) {
       ignoredIdentifiers.add(n.identifier);
     } else {
@@ -538,7 +591,7 @@ export async function fetchIssues(
   }
 
   const doneIssueNodes: IssueNode[] = [];
-  for (const n of project.doneIssues?.nodes || []) {
+  for (const n of rawDoneIssueNodes) {
     if (isIgnoredIssueState(n.state, n.canceledAt)) {
       ignoredIdentifiers.add(n.identifier);
     } else {
@@ -1396,6 +1449,10 @@ export const FEEDBACK_TARGET_QUERY = `query FeedbackTarget {
         }
       }
     }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
   }
   teams(first: 100) {
     nodes {
@@ -1424,11 +1481,57 @@ export const FEEDBACK_TARGET_QUERY = `query FeedbackTarget {
   }
 }`;
 
+const FEEDBACK_PROJECTS_PAGE_QUERY = `query FeedbackProjectsPage($after: String!) {
+  projects(first: 100, after: $after) {
+    nodes {
+      id
+      name
+      url
+      slugId
+      teams(first: 20) {
+        nodes {
+          id
+          key
+          name
+        }
+      }
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}`;
+
+interface FeedbackProjectConnection {
+  nodes?: FeedbackProjectNode[];
+  pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+}
+
 export async function resolveFeedbackTarget(apiKey: string, env?: FeedbackEnv): Promise<FeedbackTarget> {
   const config = getFeedbackConfig(env);
   const data = await gql(apiKey, FEEDBACK_TARGET_QUERY);
 
-  const projects = (data.projects as { nodes?: FeedbackProjectNode[] } | undefined)?.nodes ?? [];
+  const projectsById = new Map<string, FeedbackProjectNode>();
+  const addProjects = (nodes: FeedbackProjectNode[] | undefined) => {
+    for (const p of nodes ?? []) {
+      if (p?.id && !projectsById.has(p.id)) projectsById.set(p.id, p);
+    }
+  };
+  const firstProjectsConn = data.projects as FeedbackProjectConnection | undefined;
+  addProjects(firstProjectsConn?.nodes);
+
+  let hasNext = Boolean(firstProjectsConn?.pageInfo?.hasNextPage);
+  let after = firstProjectsConn?.pageInfo?.endCursor ?? null;
+  for (let page = 1; hasNext && after && page < PROJECTS_MAX_PAGES; page++) {
+    const pageData = await gql(apiKey, FEEDBACK_PROJECTS_PAGE_QUERY, { after });
+    const conn = pageData.projects as FeedbackProjectConnection | undefined;
+    addProjects(conn?.nodes);
+    hasNext = Boolean(conn?.pageInfo?.hasNextPage);
+    after = conn?.pageInfo?.endCursor ?? null;
+  }
+
+  const projects = [...projectsById.values()];
   const allTeams = (data.teams as { nodes?: FeedbackTeamNode[] } | undefined)?.nodes ?? [];
   const issueLabels = (data.issueLabels as { nodes?: FeedbackLabelNode[] } | undefined)?.nodes ?? [];
 

@@ -236,6 +236,126 @@ test.describe('GanttSmart GCP app', () => {
     expect(errors).toEqual([]);
   });
 
+  test('loads paginated projects across pages into the project dropdown', async ({ page }) => {
+    const errors = trackErrors(page);
+
+    await page.addInitScript(() => {
+      localStorage.setItem('gantt_onboarding_done', '1');
+      localStorage.setItem('gantt_theme', 'dark');
+      localStorage.setItem('linear_selected_project', 'proj-1');
+    });
+
+    await page.route('**/api/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
+      });
+    });
+
+    await page.route('**/api/linear/graphql', async (route) => {
+      const payload = route.request().postDataJSON() as {
+        query?: string;
+        variables?: { id?: string; after?: string | null };
+      } | null;
+      const query = payload?.query ?? '';
+      if (await defaultScheduleMock.handle(route, payload)) return;
+
+      if (query.includes('projects(')) {
+        const after = payload?.variables?.after;
+        const body = !after
+          ? {
+              projects: {
+                nodes: [{ id: 'proj-1', name: 'Alpha Project' }],
+                pageInfo: { hasNextPage: true, endCursor: 'cursor-page-2' },
+              },
+            }
+          : {
+              projects: {
+                nodes: [{ id: 'proj-zppt', name: 'ZPPT - Neutronics' }],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            };
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: body }) });
+        return;
+      }
+
+      if (query.includes('project(id:')) {
+        const isZppt = payload?.variables?.id === 'proj-zppt';
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              project: {
+                name: isZppt ? 'ZPPT - Neutronics' : 'Alpha Project',
+                startDate: isoOffsetDays(-5),
+                targetDate: isoOffsetDays(15),
+                projectMilestones: { nodes: [] },
+                issues: {
+                  nodes: [
+                    {
+                      id: isZppt ? 'uuid-zppt-1' : 'uuid-alpha-1',
+                      identifier: isZppt ? 'CORE-1' : 'ALP-1',
+                      title: isZppt ? 'Neutronics model' : 'Alpha task',
+                      description: startTagOffsetDays(-1),
+                      dueDate: isoOffsetDays(5),
+                      url: 'https://linear.app/bluecoreenergy/issue/CORE-1',
+                      priority: 2,
+                      state: { name: 'In Progress', type: 'started' },
+                      createdAt: '2026-01-01T00:00:00Z',
+                      completedAt: null,
+                      assignee: { name: 'Andrew Phillips' },
+                      team: { id: 'team-1' },
+                      projectMilestone: null,
+                    },
+                  ],
+                },
+                doneIssues: { nodes: [] },
+              },
+            },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('relations')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { issues: { nodes: [] } } }),
+        });
+        return;
+      }
+
+      if (query.includes('workflowStates')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: { workflowStates: { nodes: [{ id: 'st-1', name: 'In Progress', type: 'started', position: 0 }] } },
+          }),
+        });
+        return;
+      }
+
+      await route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
+    });
+
+    await page.goto('/app');
+    await expect(page.locator('[data-task-bar="ALP-1"]')).toBeVisible();
+
+    const header = page.locator('header');
+    await header.getByRole('button', { name: 'Alpha Project' }).click();
+    await expect(page.getByRole('option')).toHaveCount(2);
+    await page.getByPlaceholder('Search projects…').fill('ZPPT');
+    await page.getByRole('option', { name: 'ZPPT - Neutronics' }).click();
+
+    await expect(header.getByRole('button', { name: 'ZPPT - Neutronics' })).toBeVisible();
+    await expect(page.locator('[data-task-bar="CORE-1"]')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test('lets the user switch away from a project that fails to load', async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem('gantt_onboarding_done', '1');
