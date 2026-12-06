@@ -1,6 +1,6 @@
 import { toastError } from '@/components/toastStore';
 import { supabase } from '@/lib/supabase';
-import { readProjectParam, savePendingOAuthProject } from '@/utils/projectDeepLink';
+import { savePendingOAuthScope } from '@/utils/projectDeepLink';
 
 const LINEAR_REDIRECT_URI = import.meta.env.VITE_LINEAR_REDIRECT_URI;
 
@@ -11,9 +11,8 @@ export async function connectLinear(): Promise<void> {
   if (connectInFlight) return;
   connectInFlight = true;
   try {
-    // Preserve ?project=<id> across the Linear OAuth redirect
-    const project = readProjectParam(window.location.search);
-    if (project) savePendingOAuthProject(project);
+    // Preserve ?project=<id>, ?initiative=<id>, or ?scope=workspace across the Linear OAuth redirect
+    savePendingOAuthScope(window.location.search);
 
     const { data, error } = await supabase.functions.invoke('linear-oauth-callback', {
       body: {

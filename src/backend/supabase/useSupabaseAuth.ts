@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 import { toastError } from '@/components/toastStore';
-import { buildAppPathWithProject, readProjectParam, savePendingOAuthProject } from '@/utils/projectDeepLink';
+import { buildAppPathWithScope, savePendingOAuthScope } from '@/utils/projectDeepLink';
 import type { AuthState } from '../types';
 import { connectLinear } from './LinearConnectSupabase';
 
@@ -236,21 +236,19 @@ export function useSupabaseAuth(): AuthState {
   }, []);
 
   const signInWithGoogle = useCallback(async () => {
-    const project = readProjectParam(window.location.search);
-    if (project) savePendingOAuthProject(project);
+    const scope = savePendingOAuthScope(window.location.search);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}${buildAppPathWithProject(project)}` },
+      options: { redirectTo: `${window.location.origin}${buildAppPathWithScope(scope)}` },
     });
     if (error) throw error;
   }, []);
 
   const signInWithKeycloak = useCallback(async () => {
-    const project = readProjectParam(window.location.search);
-    if (project) savePendingOAuthProject(project);
+    const scope = savePendingOAuthScope(window.location.search);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'keycloak',
-      options: { scopes: 'openid', redirectTo: `${window.location.origin}${buildAppPathWithProject(project)}` },
+      options: { scopes: 'openid', redirectTo: `${window.location.origin}${buildAppPathWithScope(scope)}` },
     });
     if (error) throw error;
   }, []);

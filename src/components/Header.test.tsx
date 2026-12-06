@@ -2,6 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { backend } from '@/backend';
+import type { InitiativeNode, ProjectNode } from '@/types';
 import Header from './Header';
 import { exportAsPng, exportAsPdf } from '@/utils/export';
 
@@ -394,5 +396,212 @@ describe('Header account menu export options (happy-dom)', () => {
 
     expect(headerProps.onSignOut).toHaveBeenCalledTimes(1);
     expect(container!.textContent).not.toContain('Sign out of GanttSmart');
+  });
+});
+
+describe('Header scope and FolderBreadcrumb integration (IT-185)', () => {
+  let container: HTMLDivElement | null = null;
+  let root: Root | null = null;
+
+  const sampleInitiatives: InitiativeNode[] = [
+    {
+      id: 'init-1',
+      name: 'Platform Modernization',
+      description: '',
+      content: '',
+      url: 'https://linear.app/acme/initiative/init-1',
+      status: 'Active',
+      statusType: 'started',
+      health: 'onTrack',
+      priorityVal: 1,
+      priority: 'Urgent',
+      ownerName: 'Alice',
+      ownerId: null,
+      startDate: null,
+      targetDate: null,
+      targetDateResolution: null,
+      parentInitiativeId: null,
+    },
+  ];
+
+  const sampleProjectNodes: ProjectNode[] = [
+    {
+      id: 'proj-2',
+      name: 'Beta Mobile',
+      description: '',
+      url: 'https://linear.app/acme/project/proj-2',
+      startDate: null,
+      startDateResolution: null,
+      targetDate: null,
+      targetDateResolution: null,
+      status: 'In Progress',
+      statusId: 'stat-1',
+      statusType: 'started',
+      priorityVal: 2,
+      priority: 'High',
+      leadName: 'Bob',
+      leadId: null,
+      initiativeIds: ['init-1'],
+      milestones: [],
+    },
+  ];
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    backend.capabilities.sharing = false;
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    backend.capabilities.sharing = false;
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    container?.remove();
+    container = null;
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders FolderBreadcrumb when activeScope and onSelectScope are passed', async () => {
+    const onSelectScope = vi.fn();
+    await act(async () => {
+      root!.render(
+        <Header
+          {...headerProps}
+          activeScope={{ kind: 'initiative', id: 'init-1' }}
+          initiatives={sampleInitiatives}
+          projectNodes={sampleProjectNodes}
+          onSelectScope={onSelectScope}
+          entityName="Platform Modernization"
+        />,
+      );
+    });
+
+    const trigger = container!.querySelector<HTMLButtonElement>('[data-testid="folder-breadcrumb-trigger"]');
+    expect(trigger).not.toBeNull();
+    expect(trigger!.textContent).toContain('Platform Modernization');
+    // Legacy CustomDropdown project switcher should not be rendered
+    expect(container!.querySelector('button[aria-label="Projects"]')).toBeNull();
+  });
+
+  it('disables Share button with project-level tooltip when activeScope is initiative and sharing is enabled', async () => {
+    backend.capabilities.sharing = true;
+    const onSelectScope = vi.fn();
+
+    await act(async () => {
+      root!.render(
+        <Header
+          {...headerProps}
+          projectId=""
+          projectName=""
+          activeScope={{ kind: 'initiative', id: 'init-1' }}
+          initiatives={sampleInitiatives}
+          projectNodes={sampleProjectNodes}
+          onSelectScope={onSelectScope}
+        />,
+      );
+    });
+
+    const shareBtn = Array.from(container!.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === 'Share',
+    );
+    expect(shareBtn).toBeDefined();
+    expect(shareBtn!.disabled).toBe(true);
+    expect(shareBtn!.getAttribute('title')).toBe('Sharing is available at the project level');
+    expect(shareBtn!.className).toContain('opacity-50');
+    expect(shareBtn!.className).toContain('cursor-not-allowed');
+  });
+
+  it('enables Share button when activeScope is project and sharing is enabled', async () => {
+    backend.capabilities.sharing = true;
+    const onSelectScope = vi.fn();
+
+    await act(async () => {
+      root!.render(
+        <Header
+          {...headerProps}
+          activeScope={{ kind: 'project', id: 'proj-2' }}
+          initiatives={sampleInitiatives}
+          projectNodes={sampleProjectNodes}
+          onSelectScope={onSelectScope}
+        />,
+      );
+    });
+
+    const shareBtn = Array.from(container!.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === 'Share',
+    );
+    expect(shareBtn).toBeDefined();
+    expect(shareBtn!.disabled).toBe(false);
+    expect(shareBtn!.getAttribute('title')).toBe('Share roadmap');
+  });
+
+  it('shows Add to Linear in account menu for initiative scope even when projectId is empty', async () => {
+    const onAddToLinear = vi.fn();
+    const onSelectScope = vi.fn();
+
+    await act(async () => {
+      root!.render(
+        <Header
+          {...headerProps}
+          projectId=""
+          projectName=""
+          activeScope={{ kind: 'initiative', id: 'init-1' }}
+          initiatives={sampleInitiatives}
+          projectNodes={sampleProjectNodes}
+          onSelectScope={onSelectScope}
+          onAddToLinear={onAddToLinear}
+          isLinkedInLinear={false}
+        />,
+      );
+    });
+
+    const accountBtn = container!.querySelector<HTMLButtonElement>('button[title="Account"]')!;
+    await act(async () => {
+      accountBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const addToLinearBtn = container!.querySelector<HTMLButtonElement>('button[aria-label="Add to Linear"]');
+    expect(addToLinearBtn).not.toBeNull();
+    expect(addToLinearBtn!.textContent).toContain('Add to Linear');
+    expect(addToLinearBtn!.getAttribute('title')).toBe(
+      "Add an 'Open in GanttSmart' link to this initiative's Linear page",
+    );
+
+    await act(async () => {
+      addToLinearBtn!.click();
+    });
+    expect(onAddToLinear).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides Add to Linear for workspace scope even if stale projectId is passed', async () => {
+    const onAddToLinear = vi.fn();
+    const onSelectScope = vi.fn();
+
+    await act(async () => {
+      root!.render(
+        <Header
+          {...headerProps}
+          projectId="proj-2"
+          projectName="Workspace"
+          activeScope={{ kind: 'workspace', id: '' }}
+          initiatives={sampleInitiatives}
+          projectNodes={sampleProjectNodes}
+          onSelectScope={onSelectScope}
+          onAddToLinear={onAddToLinear}
+        />,
+      );
+    });
+
+    const accountBtn = container!.querySelector<HTMLButtonElement>('button[title="Account"]')!;
+    await act(async () => {
+      accountBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    expect(container!.querySelector('button[aria-label="Add to Linear"]')).toBeNull();
   });
 });

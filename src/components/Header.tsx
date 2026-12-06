@@ -1,13 +1,14 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { backend } from '@/backend';
 import type { Theme } from '@/hooks/useTheme';
-import type { Project } from '@/types';
+import type { ActiveScope, InitiativeNode, Project, ProjectNode } from '@/types';
 import { Avatar } from '@/utils/avatar';
 import { exportAsPng, exportAsPdf } from '@/utils/export';
 import { isSafeUrl } from '@/utils/url';
 import CustomDropdown from './CustomDropdown';
 import type { DropdownOption } from './CustomDropdown';
 import FeedbackDialog from './FeedbackDialog';
+import FolderBreadcrumb from './FolderBreadcrumb';
 import Logo from './Logo';
 import { toastError, toastSuccess } from './toastStore';
 
@@ -26,6 +27,12 @@ interface Props {
   projectId: string;
   projects: Project[];
   onSelectProject: (id: string) => void;
+  activeScope?: ActiveScope;
+  initiatives?: InitiativeNode[];
+  projectNodes?: ProjectNode[];
+  preferredInitiativePath?: string[];
+  onSelectScope?: (scope: ActiveScope, initiativePath?: string[]) => void;
+  entityName?: string;
   userName?: string;
   linearToken?: string;
   linearProjectUrl?: string | null;
@@ -224,6 +231,12 @@ export default memo(function Header({
   projectId,
   projects,
   onSelectProject,
+  activeScope,
+  initiatives,
+  projectNodes,
+  preferredInitiativePath,
+  onSelectScope,
+  entityName,
   userName,
   linearToken,
   linearProjectUrl,
@@ -309,6 +322,12 @@ export default memo(function Header({
     closeAccountMenu();
   };
 
+  const shareDisabled = Boolean(activeScope && (activeScope.kind !== 'project' || !activeScope.id));
+  const canLinkToLinear = Boolean(
+    onAddToLinear && (activeScope ? activeScope.kind !== 'workspace' && Boolean(activeScope.id) : Boolean(projectId)),
+  );
+  const linearEntityLabel = activeScope?.kind === 'initiative' ? 'initiative' : 'project';
+
   return (
     <header className="h-[52px] shrink-0 border-b border-border-primary bg-bg-header flex items-center px-2.5 sm:px-4 gap-2 sm:gap-3 print:hidden">
       {/* Left: brand + breadcrumb */}
@@ -319,24 +338,38 @@ export default memo(function Header({
         </span>
         {/* The switcher renders from the project list, not the loaded name, so a project that
             fails to load can still be switched away from */}
-        {(projectName || projects.length > 0) && (
+        {activeScope && onSelectScope ? (
           <>
             <span className="hidden sm:inline text-text-muted text-sm">/</span>
-            <CustomDropdown
-              variant="breadcrumb"
-              value={projectId}
-              options={projectOptions}
-              placeholder={projectName || 'Select project'}
-              placeholderIcon={<FolderIcon />}
-              onChange={onSelectProject}
-              className="min-w-0"
-              required
-              searchable
-              searchPlaceholder="Search projects…"
-              emptyMessage="No projects found"
-              ariaLabel="Projects"
+            <FolderBreadcrumb
+              activeScope={activeScope}
+              initiatives={initiatives ?? []}
+              projects={projectNodes ?? []}
+              preferredInitiativePath={preferredInitiativePath}
+              onSelectScope={onSelectScope}
+              placeholder={entityName || projectName || 'Select scope'}
             />
           </>
+        ) : (
+          (projectName || projects.length > 0) && (
+            <>
+              <span className="hidden sm:inline text-text-muted text-sm">/</span>
+              <CustomDropdown
+                variant="breadcrumb"
+                value={projectId}
+                options={projectOptions}
+                placeholder={projectName || 'Select project'}
+                placeholderIcon={<FolderIcon />}
+                onChange={onSelectProject}
+                className="min-w-0"
+                required
+                searchable
+                searchPlaceholder="Search projects…"
+                emptyMessage="No projects found"
+                ariaLabel="Projects"
+              />
+            </>
+          )
         )}
       </div>
 
@@ -377,9 +410,14 @@ export default memo(function Header({
         {/* Share */}
         {backend.capabilities.sharing && (
           <button
-            onClick={() => setShowShareDialog(true)}
-            className="flex items-center gap-1.5 px-3 h-8 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-light transition-colors cursor-pointer"
-            title="Share roadmap"
+            onClick={() => {
+              if (!shareDisabled) setShowShareDialog(true);
+            }}
+            disabled={shareDisabled}
+            className={`flex items-center gap-1.5 px-3 h-8 rounded-md bg-accent text-white text-xs font-medium transition-colors ${
+              shareDisabled ? 'opacity-50 cursor-not-allowed' : 'hover:bg-accent-light cursor-pointer'
+            }`}
+            title={shareDisabled ? 'Sharing is available at the project level' : 'Share roadmap'}
           >
             <svg
               width="14"
@@ -401,7 +439,7 @@ export default memo(function Header({
           </button>
         )}
 
-        {backend.capabilities.sharing && showShareDialog && (
+        {backend.capabilities.sharing && !shareDisabled && showShareDialog && (
           <Suspense fallback={null}>
             <ShareDialog projectId={projectId} projectName={projectName} onClose={() => setShowShareDialog(false)} />
           </Suspense>
@@ -446,8 +484,8 @@ export default memo(function Header({
           </button>
           {showAccountMenu && (
             <div className="absolute top-full mt-1 right-0 bg-bg-card border border-border-secondary rounded-lg shadow-xl z-50 min-w-[220px] max-w-[calc(100vw-1rem)] p-1">
-              {/* Linear project resource link */}
-              {projectId && onAddToLinear && (
+              {/* Linear project/initiative resource link */}
+              {canLinkToLinear && onAddToLinear && (
                 <>
                   {isLinkedInLinear ? (
                     isSafeUrl(linearProjectUrl) ? (
@@ -458,7 +496,7 @@ export default memo(function Header({
                         onClick={() => closeAccountMenu()}
                         className="w-full text-left px-2.5 py-1.5 text-xs text-low hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer flex items-center justify-between"
                         aria-label="Open in Linear"
-                        title="Linked in Linear — open project in Linear"
+                        title={`Linked in Linear — open ${linearEntityLabel} in Linear`}
                       >
                         <span className="flex items-center gap-2">
                           <CheckCircleIcon />
@@ -470,7 +508,7 @@ export default memo(function Header({
                       <span
                         className="w-full text-left px-2.5 py-1.5 text-xs text-low rounded-[5px] flex items-center gap-2"
                         aria-label="Linked in Linear"
-                        title="Open in GanttSmart link is on this project's Linear page"
+                        title={`Open in GanttSmart link is on this ${linearEntityLabel}'s Linear page`}
                       >
                         <CheckCircleIcon />
                         <span>Linked in Linear</span>
@@ -486,7 +524,7 @@ export default memo(function Header({
                       disabled={linkingToLinear || loading}
                       className="w-full text-left px-2.5 py-1.5 text-xs text-text-primary hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                       aria-label={linkingToLinear ? 'Linking to Linear' : 'Add to Linear'}
-                      title="Add an 'Open in GanttSmart' link to this project's Linear page"
+                      title={`Add an 'Open in GanttSmart' link to this ${linearEntityLabel}'s Linear page`}
                     >
                       {linkingToLinear ? (
                         <span className="inline-block w-3.5 h-3.5 border-2 border-text-muted border-t-accent rounded-full animate-spin shrink-0" />

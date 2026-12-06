@@ -108,6 +108,15 @@ function stateFrom(res: Response): string {
   return match[1];
 }
 
+/** Collects `name=value` cookie pairs from `Set-Cookie` headers into a `Cookie` request header string. */
+function cookiesFrom(res: Response): string {
+  return res.headers
+    .getSetCookie()
+    .map((header) => header.split(';', 1)[0])
+    .filter((pair) => !pair.endsWith('='))
+    .join('; ');
+}
+
 let logLines: string[];
 let stdoutSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
@@ -304,6 +313,22 @@ describe('GET /api/linear/authorize', () => {
     const cookie = res.headers.get('set-cookie') ?? '';
     expect(cookie).toContain('linear_oauth_project=proj-2');
   });
+
+  it('stores ?initiative= in a cookie for the callback redirect', async () => {
+    const { app } = setup();
+    const res = await app.request('/api/linear/authorize?initiative=init-1', { headers: authed() });
+    expect(res.status).toBe(302);
+    const cookie = res.headers.get('set-cookie') ?? '';
+    expect(cookie).toContain('linear_oauth_initiative=init-1');
+  });
+
+  it('stores ?scope=workspace in a cookie for the callback redirect', async () => {
+    const { app } = setup();
+    const res = await app.request('/api/linear/authorize?scope=workspace', { headers: authed() });
+    expect(res.status).toBe(302);
+    const cookie = res.headers.get('set-cookie') ?? '';
+    expect(cookie).toContain('linear_oauth_scope=workspace');
+  });
 });
 
 describe('GET /api/linear/callback', () => {
@@ -437,6 +462,52 @@ describe('GET /api/linear/callback', () => {
     });
     expect(errRes.status).toBe(302);
     expect(errRes.headers.get('location')).toBe('/app?linear_error=access_denied&project=proj-2');
+  });
+
+  it('preserves ?initiative=init-1 scope cookie from /api/linear/authorize across /api/linear/callback and redirects to /app?initiative=init-1', async () => {
+    const { app } = setup();
+    const authRes = await app.request('/api/linear/authorize?initiative=init-1', { headers: authed() });
+    expect(authRes.status).toBe(302);
+    const state = stateFrom(authRes);
+    const cookieHeader = cookiesFrom(authRes);
+    expect(cookieHeader).toContain('linear_oauth_initiative=init-1');
+
+    const okRes = await app.request(`/api/linear/callback?code=the-code&state=${state}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
+    expect(okRes.status).toBe(302);
+    expect(okRes.headers.get('location')).toBe('/app?initiative=init-1');
+    const okCookie = okRes.headers.get('set-cookie') ?? '';
+    expect(okCookie).toContain('linear_oauth_initiative=;');
+
+    const errRes = await app.request(`/api/linear/callback?error=access_denied&state=${state}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
+    expect(errRes.status).toBe(302);
+    expect(errRes.headers.get('location')).toBe('/app?linear_error=access_denied&initiative=init-1');
+  });
+
+  it('preserves ?scope=workspace cookie from /api/linear/authorize across /api/linear/callback and redirects to /app?scope=workspace', async () => {
+    const { app } = setup();
+    const authRes = await app.request('/api/linear/authorize?scope=workspace', { headers: authed() });
+    expect(authRes.status).toBe(302);
+    const state = stateFrom(authRes);
+    const cookieHeader = cookiesFrom(authRes);
+    expect(cookieHeader).toContain('linear_oauth_scope=workspace');
+
+    const okRes = await app.request(`/api/linear/callback?code=the-code&state=${state}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
+    expect(okRes.status).toBe(302);
+    expect(okRes.headers.get('location')).toBe('/app?scope=workspace');
+    const okCookie = okRes.headers.get('set-cookie') ?? '';
+    expect(okCookie).toContain('linear_oauth_scope=;');
+
+    const errRes = await app.request(`/api/linear/callback?error=access_denied&state=${state}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
+    expect(errRes.status).toBe(302);
+    expect(errRes.headers.get('location')).toBe('/app?linear_error=access_denied&scope=workspace');
   });
 
   it('redirects with invalid_state and saves nothing when the state does not match', async () => {

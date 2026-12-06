@@ -13,6 +13,8 @@ const MAX_BODY_BYTES = 1024 * 1024;
 
 const STATE_COOKIE = 'linear_oauth_state';
 const PROJECT_COOKIE = 'linear_oauth_project';
+const INITIATIVE_COOKIE = 'linear_oauth_initiative';
+const SCOPE_COOKIE = 'linear_oauth_scope';
 const STATE_COOKIE_PATH = '/api/linear';
 const STATE_MAX_AGE_S = 600;
 const MAX_PROJECT_PARAM_LEN = 200;
@@ -105,23 +107,33 @@ export function linearRoutes(deps: LinearRouteDeps): Hono<AppEnv> {
       path: STATE_COOKIE_PATH,
       maxAge: STATE_MAX_AGE_S,
     });
+    const cookieOpts = {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: 'Lax' as const,
+      path: STATE_COOKIE_PATH,
+      maxAge: STATE_MAX_AGE_S,
+    };
+    const clearCookieOpts = {
+      path: STATE_COOKIE_PATH,
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: 'Lax' as const,
+    };
+
     const project = sanitizeProjectParam(c.req.query('project'));
-    if (project) {
-      setCookie(c, PROJECT_COOKIE, project, {
-        httpOnly: true,
-        secure: isProduction,
-        sameSite: 'Lax',
-        path: STATE_COOKIE_PATH,
-        maxAge: STATE_MAX_AGE_S,
-      });
-    } else if (getCookie(c, PROJECT_COOKIE) !== undefined) {
-      deleteCookie(c, PROJECT_COOKIE, {
-        path: STATE_COOKIE_PATH,
-        httpOnly: true,
-        secure: isProduction,
-        sameSite: 'Lax',
-      });
-    }
+    const initiative = sanitizeProjectParam(c.req.query('initiative'));
+    const scope = c.req.query('scope')?.trim().toLowerCase() === 'workspace' ? 'workspace' : null;
+
+    if (project) setCookie(c, PROJECT_COOKIE, project, cookieOpts);
+    else if (getCookie(c, PROJECT_COOKIE) !== undefined) deleteCookie(c, PROJECT_COOKIE, clearCookieOpts);
+
+    if (initiative) setCookie(c, INITIATIVE_COOKIE, initiative, cookieOpts);
+    else if (getCookie(c, INITIATIVE_COOKIE) !== undefined) deleteCookie(c, INITIATIVE_COOKIE, clearCookieOpts);
+
+    if (scope) setCookie(c, SCOPE_COOKIE, scope, cookieOpts);
+    else if (getCookie(c, SCOPE_COOKIE) !== undefined) deleteCookie(c, SCOPE_COOKIE, clearCookieOpts);
+
     return c.redirect(oauth.authorizeUrl(state), 302);
   });
 
@@ -133,21 +145,24 @@ export function linearRoutes(deps: LinearRouteDeps): Hono<AppEnv> {
     }
 
     // State matches: the state is single use, so clear OAuth cookies now.
-    deleteCookie(c, STATE_COOKIE, { path: STATE_COOKIE_PATH, httpOnly: true, secure: isProduction, sameSite: 'Lax' });
+    const clearCookieOpts = { path: STATE_COOKIE_PATH, httpOnly: true, secure: isProduction, sameSite: 'Lax' as const };
+    deleteCookie(c, STATE_COOKIE, clearCookieOpts);
     const rawProject = getCookie(c, PROJECT_COOKIE);
-    if (rawProject !== undefined) {
-      deleteCookie(c, PROJECT_COOKIE, {
-        path: STATE_COOKIE_PATH,
-        httpOnly: true,
-        secure: isProduction,
-        sameSite: 'Lax',
-      });
-    }
+    if (rawProject !== undefined) deleteCookie(c, PROJECT_COOKIE, clearCookieOpts);
+    const rawInitiative = getCookie(c, INITIATIVE_COOKIE);
+    if (rawInitiative !== undefined) deleteCookie(c, INITIATIVE_COOKIE, clearCookieOpts);
+    const rawScope = getCookie(c, SCOPE_COOKIE);
+    if (rawScope !== undefined) deleteCookie(c, SCOPE_COOKIE, clearCookieOpts);
+
     const project = sanitizeProjectParam(rawProject);
+    const initiative = sanitizeProjectParam(rawInitiative);
+    const scope = rawScope?.trim().toLowerCase() === 'workspace' ? 'workspace' : null;
 
     const appUrl = (extra?: Record<string, string>) => {
       const params = new URLSearchParams(extra);
-      if (project) params.set('project', project);
+      if (initiative) params.set('initiative', initiative);
+      else if (project) params.set('project', project);
+      else if (scope) params.set('scope', scope);
       const qs = params.toString();
       return qs ? `/app?${qs}` : '/app';
     };
