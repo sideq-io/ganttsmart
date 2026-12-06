@@ -1,8 +1,57 @@
+const MAX_CANVAS_DIM = 16_384;
+const MAX_CANVAS_AREA = 16_384 * 4_096;
+/** jsPDF caps page dimensions at 14,400pt; with unit: 'px' (0.75pt/px), 10,800px is 14,400pt. */
+export const MAX_PDF_PX = 10_800;
+
+export function computeExportPixelRatio(width: number, height: number): number {
+  if (width <= 0 || height <= 0) return 2;
+  const byWidth = MAX_CANVAS_DIM / width;
+  const byHeight = MAX_CANVAS_DIM / height;
+  const byArea = Math.sqrt(MAX_CANVAS_AREA / (width * height));
+  const rawRatio = Math.min(2, byWidth, byHeight, byArea);
+  if (rawRatio < 0.5) {
+    const tooWide = byWidth < 0.5;
+    const tooTall = byHeight < 0.5;
+    if (tooTall && !tooWide) {
+      throw new Error(`Chart is too tall (${Math.round(height)}px) to export. Collapse some rows and try again.`);
+    }
+    if (tooWide && !tooTall) {
+      throw new Error(
+        `Chart is too wide (${Math.round(width)}px) to export at current zoom. Zoom out to Month or Quarter and try again.`,
+      );
+    }
+    if (tooWide && tooTall) {
+      throw new Error(
+        `Chart is too large (${Math.round(width)}×${Math.round(height)}px) to export. Zoom out or collapse rows and try again.`,
+      );
+    }
+    if (height > width) {
+      throw new Error(`Chart is too tall (${Math.round(height)}px) to export. Collapse some rows and try again.`);
+    }
+    throw new Error(
+      `Chart is too wide (${Math.round(width)}px) to export at current zoom. Zoom out to Month or Quarter and try again.`,
+    );
+  }
+  return rawRatio;
+}
+
+export function computePdfPageSize(
+  imgWidth: number,
+  imgHeight: number,
+  pixelRatio: number,
+): { width: number; height: number } {
+  const rawW = imgWidth / pixelRatio;
+  const rawH = imgHeight / pixelRatio;
+  if (rawW <= 0 || rawH <= 0) return { width: rawW, height: rawH };
+  const pdfScale = Math.min(1, MAX_PDF_PX / rawW, MAX_PDF_PX / rawH);
+  return { width: rawW * pdfScale, height: rawH * pdfScale };
+}
+
 /**
  * Temporarily removes overflow clipping so the full scrollable
  * content is captured, then restores original styles.
  */
-async function captureAsDataUrl(element: HTMLElement): Promise<string> {
+async function captureAsDataUrl(element: HTMLElement): Promise<{ dataUrl: string; pixelRatio: number }> {
   const { toPng } = await import('html-to-image');
 
   const origOverflow = element.style.overflow;
@@ -27,15 +76,18 @@ async function captureAsDataUrl(element: HTMLElement): Promise<string> {
   element.style.width = element.scrollWidth + 'px';
 
   try {
+    const captureWidth = element.scrollWidth;
+    const captureHeight = element.scrollHeight;
+    const pixelRatio = computeExportPixelRatio(captureWidth, captureHeight);
     const dataUrl = await toPng(element, {
-      pixelRatio: 2,
-      width: element.scrollWidth,
-      height: element.scrollHeight,
+      pixelRatio,
+      width: captureWidth,
+      height: captureHeight,
       backgroundColor: getComputedStyle(element).backgroundColor || '#08090a',
       // Leave interactive-only affordances (e.g. the column picker, unscheduled section) out of the image
       filter: (node) => !(node as HTMLElement).hasAttribute?.('data-export-hide'),
     });
-    return dataUrl;
+    return { dataUrl, pixelRatio };
   } finally {
     hiddenElements.forEach((el, i) => {
       el.style.display = origDisplays[i];
@@ -48,7 +100,7 @@ async function captureAsDataUrl(element: HTMLElement): Promise<string> {
 }
 
 export async function exportAsPng(element: HTMLElement): Promise<void> {
-  const dataUrl = await captureAsDataUrl(element);
+  const { dataUrl } = await captureAsDataUrl(element);
 
   const link = document.createElement('a');
   link.download = `gantt-${new Date().toISOString().slice(0, 10)}.png`;
@@ -60,7 +112,7 @@ export async function exportAsPng(element: HTMLElement): Promise<void> {
 
 export async function exportAsPdf(element: HTMLElement): Promise<void> {
   const { jsPDF } = await import('jspdf');
-  const dataUrl = await captureAsDataUrl(element);
+  const { dataUrl, pixelRatio } = await captureAsDataUrl(element);
 
   // Load image to get dimensions
   const img = new Image();
@@ -70,8 +122,7 @@ export async function exportAsPdf(element: HTMLElement): Promise<void> {
     img.src = dataUrl;
   });
 
-  const pdfWidth = img.width / 2;
-  const pdfHeight = img.height / 2;
+  const { width: pdfWidth, height: pdfHeight } = computePdfPageSize(img.width, img.height, pixelRatio);
 
   const pdf = new jsPDF({
     orientation: pdfWidth > pdfHeight ? 'landscape' : 'portrait',

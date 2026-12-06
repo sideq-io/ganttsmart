@@ -55,7 +55,7 @@ import {
   type ColumnKey,
   type ColumnWidths,
 } from '@/utils/scheduleColumns';
-import { applyCollapsedParents, buildTaskHierarchy, computeDepViolations } from '@/utils/tasks';
+import { applyCollapsedParents, buildTaskHierarchy, computeDepViolations, filterTasks } from '@/utils/tasks';
 import {
   assignMilestoneLanes,
   classifyMilestones,
@@ -212,9 +212,11 @@ function timelineGridBackgroundStyle(
   return undefined;
 }
 
+const EMPTY_TASKS: Task[] = [];
+
 export default function GanttChart({
   tasks,
-  unscheduledTasks = [],
+  unscheduledTasks = EMPTY_TASKS,
   milestones,
   loading,
   error,
@@ -240,7 +242,7 @@ export default function GanttChart({
   projectName,
   projectStartDate,
   externalProjects,
-  externalUnscheduledTasks = [],
+  externalUnscheduledTasks = EMPTY_TASKS,
   ignoreCollapsed = false,
   daysOff,
   filters,
@@ -726,9 +728,14 @@ export default function GanttChart({
     });
   }, []);
 
+  const isUnifiedTree = Boolean(propRows);
   const allUnscheduledTasks = useMemo(
     () => (externalUnscheduledTasks.length > 0 ? [...unscheduledTasks, ...externalUnscheduledTasks] : unscheduledTasks),
     [unscheduledTasks, externalUnscheduledTasks],
+  );
+  const filteredUnscheduledTasksForDrawer = useMemo(
+    () => (isUnifiedTree && filters ? filterTasks(allUnscheduledTasks, filters) : allUnscheduledTasks),
+    [allUnscheduledTasks, isUnifiedTree, filters],
   );
 
   const classified = useMemo(
@@ -780,16 +787,16 @@ export default function GanttChart({
   );
   const isGroupedByProject = projectGroups.length >= 2;
 
-  const isUnifiedTree = Boolean(propRows);
   const isProjectScope = !activeScope || activeScope.kind === 'project';
   const unifiedRows = useMemo(() => propRows ?? [], [propRows]);
   const unifiedUnscheduledRows = useMemo(() => propUnscheduledRows ?? [], [propUnscheduledRows]);
   const hasAnyExpandableRow = useMemo(() => unifiedRows.some((r) => r.isExpandable), [unifiedRows]);
   const extraExternalUnscheduledTasks = useMemo(() => {
-    if (!isUnifiedTree || externalUnscheduledTasks.length === 0) return [];
+    if (!isUnifiedTree || externalUnscheduledTasks.length === 0) return EMPTY_TASKS;
+    const filteredExt = filters ? filterTasks(externalUnscheduledTasks, filters) : externalUnscheduledTasks;
     const seen = new Set(unifiedUnscheduledRows.map((r) => r.uuid));
-    return externalUnscheduledTasks.filter((t) => !seen.has(t.uuid));
-  }, [isUnifiedTree, externalUnscheduledTasks, unifiedUnscheduledRows]);
+    return filteredExt.filter((t) => !seen.has(t.uuid));
+  }, [isUnifiedTree, externalUnscheduledTasks, filters, unifiedUnscheduledRows]);
 
   const unscheduledProjectGroups = useMemo(
     () =>
@@ -800,7 +807,7 @@ export default function GanttChart({
           startDate: projectStartDate,
           targetDate: projectTargetDate,
         },
-        unscheduledTasks: allUnscheduledTasks,
+        unscheduledTasks: filteredUnscheduledTasksForDrawer,
         unscheduledMilestones,
         externalProjects,
         tasks,
@@ -811,7 +818,7 @@ export default function GanttChart({
       primaryProjectName,
       projectStartDate,
       projectTargetDate,
-      allUnscheduledTasks,
+      filteredUnscheduledTasksForDrawer,
       unscheduledMilestones,
       externalProjects,
       tasks,
@@ -819,9 +826,11 @@ export default function GanttChart({
     ],
   );
   const isUnscheduledGrouped = isProjectScope && unscheduledProjectGroups.length >= 2;
-  const totalUnscheduledTasks = isUnifiedTree
-    ? unifiedUnscheduledRows.length + extraExternalUnscheduledTasks.length
-    : allUnscheduledTasks.length;
+  const totalUnscheduledTasks = isUnscheduledGrouped
+    ? unscheduledProjectGroups.reduce((sum, g) => sum + g.unscheduledTasks.length, 0)
+    : isUnifiedTree
+      ? unifiedUnscheduledRows.length + extraExternalUnscheduledTasks.length
+      : allUnscheduledTasks.length;
   const totalUnscheduledMilestones = useMemo(
     () =>
       !isProjectScope

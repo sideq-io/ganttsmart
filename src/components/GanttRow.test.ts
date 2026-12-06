@@ -698,4 +698,70 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
     expect(html).toContain('Change priority, currently High');
     expect(html).toContain('data-non-issue-bar="true"');
   });
+
+  it('areGanttRowPropsEqual preserves memoization for unchanged rows and detects field or dependency-column updates', () => {
+    const rowA = makeRow({ rowKey: 'proj:1', kind: 'project', isExpanded: false, blocks: [], blockedBy: [] });
+    const rowAClone = makeRow({ rowKey: 'proj:1', kind: 'project', isExpanded: false, blocks: [], blockedBy: [] });
+    const rowChangedProj = makeRow({
+      rowKey: 'proj:1',
+      kind: 'project',
+      projectName: 'Renamed Project',
+      blocks: [],
+      blockedBy: [],
+    });
+
+    const base = {
+      ...defaultProps,
+      row: rowA,
+      visibleColumns: DEFAULT_VISIBLE_COLUMNS,
+      allKnownTasks: [] as Task[],
+      taskByIdMap: new Map<string, Task>(),
+    };
+    const areGanttRowPropsEqual = (
+      GanttRow as unknown as { compare: (prev: typeof base, next: typeof base) => boolean }
+    ).compare;
+    expect(areGanttRowPropsEqual(base, { ...base, row: rowAClone })).toBe(true);
+    expect(areGanttRowPropsEqual(base, { ...base, row: rowChangedProj })).toBe(false);
+
+    // Issue row with dependency columns visible must re-render when allKnownTasks changes even if blocks/blockedBy are empty
+    const issueRow = makeRow({ rowKey: 'ENG-1', kind: 'issue', blocks: [], blockedBy: [] });
+    const issueProps = {
+      ...base,
+      row: issueRow,
+      visibleColumns: ['id', 'task', 'blockedBy'] as typeof DEFAULT_VISIBLE_COLUMNS,
+    };
+    expect(
+      areGanttRowPropsEqual(issueProps, {
+        ...issueProps,
+        row: makeRow({ rowKey: 'ENG-1', kind: 'issue', blocks: [], blockedBy: [] }),
+        allKnownTasks: [makeTask()],
+      }),
+    ).toBe(false);
+  });
+
+  it('uses calendar days and "days" wording for Project/Initiative duration and keeps single-milestone label visible', () => {
+    // 2026-05-05 (Tue) -> 2026-05-14 (Thu) = 10 calendar days (includes Sat/Sun May 9-10)
+    const projRow = makeRow({
+      rowKey: 'proj:1',
+      kind: 'project',
+      id: 'PROJ',
+      startDate: '2026-05-05',
+      due: '2026-05-14',
+      milestones: [{ id: 'ms-only', name: 'Core GA', targetDate: '2026-05-10' }],
+    });
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row: projRow,
+        visibleColumns: ['id', 'task', 'duration'],
+        showInlineMilestones: true,
+        onRescheduleRow: vi.fn(async () => {}),
+      }),
+    );
+
+    expect(html).toContain('10d');
+    expect(html).toContain('10 days');
+    expect(html).not.toContain('workday');
+    expect(html).toContain('Core GA');
+  });
 });

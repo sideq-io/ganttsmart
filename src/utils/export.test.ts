@@ -183,6 +183,61 @@ describe('export utilities', () => {
     expect(hiddenChildWithClassDisplay.style.display).toBe('');
   });
 
+  it('exportAsPng restores styles when chart exceeds max exportable dimensions and scales wide charts cleanly', async () => {
+    const oversized = {
+      scrollWidth: 40_000,
+      scrollHeight: 600,
+      style: { overflow: 'auto', overflowX: 'auto', width: '100%', maxWidth: '100%' },
+      hasAttribute: () => false,
+      querySelectorAll: () => [],
+    } as unknown as HTMLElement;
+
+    await expect(exportAsPng(oversized)).rejects.toThrow(/Chart is too wide/);
+    expect(oversized.style.overflow).toBe('auto');
+    expect(oversized.style.width).toBe('100%');
+
+    const wide = {
+      scrollWidth: 20_478,
+      scrollHeight: 506,
+      style: { overflow: 'auto', overflowX: 'auto', width: '100%', maxWidth: '100%' },
+      hasAttribute: () => false,
+      querySelectorAll: () => [],
+    } as unknown as HTMLElement;
+    mockToPng.mockImplementationOnce(async (_el, opts) => {
+      expect(opts.pixelRatio).toBeCloseTo(16_384 / 20_478, 5);
+      return 'data:image/png;base64,wide';
+    });
+    await exportAsPng(wide);
+    expect(createdElements[0].click).toHaveBeenCalled();
+  });
+
+  it('exportAsPdf scales pages wider than 10,800px so jsPDF never crops the chart', async () => {
+    class WideImage {
+      width = 14_318;
+      height = 1_000;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        setTimeout(() => this.onload?.(), 0);
+      }
+    }
+    vi.stubGlobal('Image', WideImage);
+
+    const wideTarget = {
+      scrollWidth: 14_318,
+      scrollHeight: 1_000,
+      style: { overflow: 'auto', overflowX: 'auto', width: '100%', maxWidth: '100%' },
+      hasAttribute: () => false,
+      querySelectorAll: () => [],
+    } as unknown as HTMLElement;
+    mockToPng.mockResolvedValueOnce('data:image/png;base64,widepdf');
+
+    await exportAsPdf(wideTarget);
+    const [, , , , addedW, addedH] = mockPdfAddImage.mock.calls[0];
+    expect(addedW).toBe(10_800);
+    expect(addedH).toBeCloseTo((1_000 * 10_800) / 14_318, 4);
+  });
+
   it('exportAsPdf generates and saves a PDF document with hidden elements restored', async () => {
     const { target, hiddenChildWithInlineDisplay, hiddenChildWithClassDisplay } = createMockExportTarget();
     mockToPng.mockImplementation(async (_el, options) => {

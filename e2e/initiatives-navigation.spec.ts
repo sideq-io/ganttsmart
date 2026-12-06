@@ -1,0 +1,183 @@
+import { expect, test } from '@playwright/test';
+import { mockInitiativeWorkspace, trackErrors } from './helpers/index.js';
+
+test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', () => {
+  test('deep links via ?initiative=, enforces selected-level-1 collapse, and lazy-loads 50+ project initiatives', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    const { projectIssueFetches } = await mockInitiativeWorkspace(page, { extraProjectCount: 50 });
+
+    await page.goto('/app?initiative=I-7');
+
+    // Breadcrumb shows Workspace / BC15 Gen 1
+    const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
+    await expect(nav).toContainText('Workspace');
+    await expect(nav).toContainText('BC15 Gen 1');
+
+    // Direct children of BC15 Gen 1 (Operations Software sub-initiative + Shared Core + 50 workstreams) are visible
+    // and collapsed by default — zero upfront project issue queries!
+    await expect(page.locator('tr[data-row-key="init:init-ops"]')).toBeVisible();
+    await expect(page.locator('tr[data-row-key="proj:proj-core"]')).toBeVisible();
+    await expect(page.locator('tr[data-row-key="proj:proj-extra-50"]')).toBeVisible();
+    await expect.poll(() => projectIssueFetches).toEqual([]);
+
+    // Sub-initiative Operations Software starts collapsed; expanding reveals Ops MVP
+    const initToggle = page.locator('[data-collapse-toggle="init:init-ops"]');
+    await expect(initToggle).toHaveAttribute('aria-expanded', 'false');
+    await initToggle.click();
+    await expect(initToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('tr[data-row-key="init:init-ops/proj:proj-ops-mvp"]')).toBeVisible();
+    // Still zero issue queries until a Project row is expanded!
+    await expect.poll(() => projectIssueFetches).toEqual([]);
+
+    // Expanding Ops MVP lazy-loads its issues, with sub-issue OPS-2 collapsed under OPS-1
+    const projToggle = page.locator('[data-collapse-toggle="init:init-ops/proj:proj-ops-mvp"]');
+    await projToggle.click();
+    await expect.poll(() => projectIssueFetches).toEqual(['proj-ops-mvp']);
+    await expect(page.locator('tr[data-task-id="OPS-1"]')).toBeVisible();
+    await expect(page.locator('tr[data-task-id="OPS-2"]')).toHaveCount(0);
+
+    // Expanding OPS-1 reveals OPS-2
+    const issueToggle = page.locator('[data-collapse-toggle="init:init-ops/proj:proj-ops-mvp/OPS-1"]');
+    await issueToggle.click();
+    await expect(page.locator('tr[data-task-id="OPS-2"]')).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+
+  test('navigates folder breadcrumb, opens Workspace root, and supports Add to Linear on an initiative', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    const { externalLinkCreates } = await mockInitiativeWorkspace(page);
+
+    await page.goto('/app?initiative=init-ops');
+
+    // Click Workspace in breadcrumb
+    const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
+    await nav.getByRole('button', { name: 'Workspace' }).click();
+    await expect(page).toHaveURL(/scope=workspace/);
+    await expect(page.locator('tr[data-row-key="init:init-root"]')).toBeVisible();
+    await expect(page.locator('tr[data-row-key="init:init-ops"]')).toHaveCount(0);
+
+    // Open folder popover and search for BC15 Gen 1
+    await page.getByTestId('folder-breadcrumb-trigger').click();
+    const search = page.getByPlaceholder('Search initiatives & projects…');
+    await search.fill('BC15');
+    await page.getByRole('option', { name: /BC15 Gen 1/ }).click();
+    await expect(page).toHaveURL(/initiative=init-root/);
+
+    // Account menu -> Add to Linear on Initiative
+    await page.getByRole('button', { name: 'Account' }).click();
+    await page.getByRole('button', { name: 'Add to Linear' }).click();
+    await expect.poll(() => externalLinkCreates.length).toBe(1);
+    expect(externalLinkCreates[0]).toMatchObject({
+      initiativeId: 'init-root',
+      label: 'Open in GanttSmart',
+    });
+
+    expect(errors).toEqual([]);
+  });
+
+  test('edits and drags Initiative and Project rows with Ctrl+Z Undo restoring prior date resolutions', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    const { projectUpdates, initiativeUpdates } = await mockInitiativeWorkspace(page);
+
+    await page.goto('/app?scope=workspace');
+
+    // Rename BC15 Gen 1 inline
+    const initRow = page.locator('tr[data-row-key="init:init-root"]');
+    await initRow.locator('[data-task-title="init:init-root"]').dblclick();
+    const titleInput = initRow.locator('input[data-inline-edit="title"]');
+    await titleInput.fill('BC15 Gen 1 Updated');
+    await titleInput.press('Enter');
+
+    await expect(page.getByText('Renamed BC15 Gen 1')).toBeVisible();
+    await expect.poll(() => initiativeUpdates.some((u) => u.input.name === 'BC15 Gen 1 Updated')).toBe(true);
+
+    // Undo rename with Ctrl+Z (wait for toast Undo button so undo stack is guaranteed committed)
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => initiativeUpdates.some((u) => u.input.name === 'BC15 Gen 1')).toBe(true);
+
+    // Drag Initiative bar horizontally -> clears targetDateResolution, then Ctrl+Z restores 'year'
+    const initBar = page.locator('[data-task-bar="init:init-root"]');
+    const initBox = (await initBar.boundingBox())!;
+    const initDragStartX = initBox.x + Math.min(80, initBox.width / 2);
+    await page.mouse.move(initDragStartX, initBox.y + initBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(initDragStartX + 40, initBox.y + initBox.height / 2, { steps: 5 });
+    await page.mouse.up();
+
+    await expect(page.getByText('Initiative schedule updated')).toBeVisible();
+    await expect
+      .poll(() => initiativeUpdates.some((u) => u.id === 'init-root' && u.input.targetDateResolution === null))
+      .toBe(true);
+
+    await page.keyboard.press('Control+z');
+    await expect
+      .poll(() => initiativeUpdates.some((u) => u.id === 'init-root' && u.input.targetDateResolution === 'year'))
+      .toBe(true);
+
+    // Drill into BC15 Gen 1 via folder breadcrumb and edit Shared Core status + drag bar
+    await page.getByTestId('folder-breadcrumb-trigger').click();
+    await page.getByRole('option', { name: /BC15 Gen 1/ }).click();
+    const projRow = page.locator('tr[data-row-key="proj:proj-core"]');
+    await projRow.locator('[data-status-cell="proj:proj-core"]').click();
+    await page.getByRole('option', { name: 'In Progress' }).click();
+    await expect(page.getByText('Status → In Progress')).toBeVisible();
+    await expect.poll(() => projectUpdates.some((u) => u.input.statusId === 'ps-started')).toBe(true);
+
+    // Drag Shared Core bar horizontally -> clears targetDateResolution to null
+    const projBar = page.locator('[data-task-bar="proj:proj-core"]');
+    const box = (await projBar.boundingBox())!;
+    const dragStartX = box.x + Math.min(80, box.width / 2);
+    await page.mouse.move(dragStartX, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(dragStartX + 40, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+
+    await expect(page.getByText('Project schedule updated')).toBeVisible();
+    await expect
+      .poll(() => projectUpdates.some((u) => u.id === 'proj-core' && u.input.targetDateResolution === null))
+      .toBe(true);
+
+    // Undo bar drag -> restores prior 'quarter' resolution
+    await page.keyboard.press('Control+z');
+    await expect
+      .poll(() => projectUpdates.some((u) => u.id === 'proj-core' && u.input.targetDateResolution === 'quarter'))
+      .toBe(true);
+
+    expect(errors).toEqual([]);
+  });
+
+  test('rolls up cross-project dependency arrows onto collapsed Sub-initiative and Project bars', async ({ page }) => {
+    const errors = trackErrors(page);
+    await mockInitiativeWorkspace(page);
+
+    await page.goto('/app?initiative=init-root');
+
+    // Expand Operations Software -> expand Ops MVP (loads OPS-1 -> CORE-1) and expand Shared Core (loads CORE-1)
+    await page.locator('[data-collapse-toggle="init:init-ops"]').click();
+    await page.locator('[data-collapse-toggle="init:init-ops/proj:proj-ops-mvp"]').click();
+    await page.locator('[data-collapse-toggle="proj:proj-core"]').click();
+
+    const arrow = (from: string, to: string) =>
+      page.locator(`svg path[data-arrow-source="${from}"][data-arrow-target="${to}"]`);
+
+    await expect(arrow('OPS-1', 'CORE-1')).toHaveCount(1);
+    await expect(arrow('OPS-1', 'CORE-1')).toHaveAttribute('data-cross-project', 'true');
+
+    // Collapse Shared Core -> arrow rolls up onto proj:proj-core
+    await page.locator('[data-collapse-toggle="proj:proj-core"]').click();
+    await expect(arrow('OPS-1', 'proj:proj-core')).toHaveCount(1);
+
+    // Collapse Operations Software -> arrow rolls up onto init:init-ops -> proj:proj-core
+    await page.locator('[data-collapse-toggle="init:init-ops"]').click();
+    await expect(arrow('init:init-ops', 'proj:proj-core')).toHaveCount(1);
+
+    expect(errors).toEqual([]);
+  });
+});

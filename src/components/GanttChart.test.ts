@@ -777,4 +777,160 @@ describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187
     expect(toggleMatch![0]).not.toContain('disabled=""');
     expect(toggleMatch![0]).not.toContain('disabled ');
   });
+
+  it('matches grouped unscheduled count to filtered grouped items when a search filter is active', () => {
+    const u1 = makeTask({
+      id: 'ENG-10',
+      uuid: 'u-10',
+      title: 'Valve check',
+      due: '',
+      startDate: null,
+      projectId: 'proj-1',
+      projectName: 'Alpha',
+    });
+    const u2 = makeTask({
+      id: 'ENG-11',
+      uuid: 'u-11',
+      title: 'Other task',
+      due: '',
+      startDate: null,
+      projectId: 'proj-1',
+      projectName: 'Alpha',
+    });
+    const extU = makeTask({
+      id: 'EXT-10',
+      uuid: 'u-ext-10',
+      title: 'Valve wiring',
+      due: '',
+      startDate: null,
+      isExternal: true,
+      isUnscheduledExternal: true,
+      projectId: 'proj-ext',
+      projectName: 'Controls',
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [
+          makeTask({ id: 'ENG-1', uuid: 'u-1', title: 'Valve scheduled', projectId: 'proj-1', projectName: 'Alpha' }),
+        ],
+        unscheduledTasks: [u1, u2],
+        externalUnscheduledTasks: [extU],
+        externalProjects: [{ id: 'proj-ext', name: 'Controls', startDate: null, targetDate: null, milestones: [] }],
+        milestones: [],
+        loading: false,
+        error: '',
+        dayWidth: 28,
+        filters: { assignee: '', status: '', search: 'valve', dateFrom: '', dateTo: '', showCompleted: true },
+        activeScope: { kind: 'project', id: 'proj-1' },
+        rows: [
+          {
+            rowKey: 'ENG-1',
+            kind: 'issue',
+            id: 'ENG-1',
+            uuid: 'u-1',
+            title: 'Valve scheduled',
+            description: '',
+            startDate: '2026-05-01',
+            due: '2026-05-10',
+            status: 'Todo',
+            statusType: 'unstarted',
+            priorityVal: 2,
+            priority: 'High',
+            assignee: 'Alice',
+            assigneeId: 'user-1',
+            url: '',
+            depth: 0,
+            childCount: 0,
+            isExpandable: false,
+            isExpanded: false,
+            teamId: 'team-1',
+            projectId: 'proj-1',
+            projectName: 'Alpha',
+            blocks: [],
+            blockedBy: [],
+            progress: 0,
+            totalChildren: 0,
+            completedChildren: 0,
+          },
+        ],
+        unscheduledRows: [],
+      }),
+    );
+
+    expect(html).toMatch(/data-testid="unscheduled-count"[^>]*>2<\/span>/);
+    expect(html).toContain('ENG-10');
+    expect(html).toContain('EXT-10');
+    expect(html).not.toContain('ENG-11');
+  });
+
+  it('does not leak unscheduled drawer filters into milestone issue grouping', () => {
+    const msTaskSched = makeTask({
+      id: 'ENG-1',
+      uuid: 'u-1',
+      title: 'Feature alpha',
+      milestoneId: 'ms-1',
+      projectId: 'proj-1',
+      projectName: 'Alpha',
+    });
+    const msTaskUnsched = makeTask({
+      id: 'ENG-2',
+      uuid: 'u-2',
+      title: 'Unrelated undated',
+      due: '',
+      startDate: null,
+      milestoneId: 'ms-1',
+      projectId: 'proj-1',
+      projectName: 'Alpha',
+    });
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [msTaskSched],
+        unscheduledTasks: [msTaskUnsched],
+        milestones: [{ id: 'ms-1', name: 'Release', targetDate: '2026-05-20' }],
+        loading: false,
+        error: '',
+        dayWidth: 28,
+        filters: { assignee: '', status: '', search: 'feature', dateFrom: '', dateTo: '', showCompleted: true },
+        activeScope: { kind: 'project', id: 'proj-1' },
+        rows: [
+          {
+            rowKey: 'ENG-1',
+            kind: 'issue',
+            id: 'ENG-1',
+            uuid: 'u-1',
+            title: 'Feature alpha',
+            description: '',
+            startDate: '2026-05-01',
+            due: '2026-05-10',
+            status: 'Todo',
+            statusType: 'unstarted',
+            priorityVal: 2,
+            priority: 'High',
+            assignee: 'Alice',
+            assigneeId: 'user-1',
+            url: '',
+            depth: 0,
+            childCount: 0,
+            isExpandable: false,
+            isExpanded: false,
+            teamId: 'team-1',
+            projectId: 'proj-1',
+            projectName: 'Alpha',
+            blocks: [],
+            blockedBy: [],
+            progress: 0,
+            totalChildren: 0,
+            completedChildren: 0,
+          },
+        ],
+        unscheduledRows: [],
+      }),
+    );
+
+    // Filtered out of the Unscheduled drawer, so section doesn't show ENG-2
+    expect(html).not.toContain('ENG-2');
+    // Milestone diamond still renders cleanly
+    expect(html).toContain('data-milestone-diamond="ms-1"');
+  });
 });
