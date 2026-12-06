@@ -168,3 +168,28 @@ describe('GanttRow - Task column hierarchy indent and mobile status dot', () => 
     expect(html).not.toContain('padding-left:62px');
   });
 });
+
+describe('GanttRow - External task Issue cell', () => {
+  it('does not render data-external-project-jump or inline project pill inside the Issue cell', () => {
+    const task = makeTask({
+      id: 'EXT-42',
+      title: 'External Dependency',
+      isExternal: true,
+      projectId: 'proj-ext',
+      projectName: 'Billing Platform',
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        isExternalReadOnly: true,
+      }),
+    );
+
+    expect(html).not.toContain('data-external-project-jump');
+    expect(html).not.toContain('>Billing Platform<');
+    expect(html).not.toContain('External project — click to open project');
+    expect(html).toContain('External Dependency');
+  });
+});

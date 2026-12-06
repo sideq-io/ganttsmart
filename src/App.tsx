@@ -94,7 +94,9 @@ function GanttView({
     projects,
     selectedProjectId,
     projectName,
+    projectStartDate,
     projectTargetDate,
+    externalProjects,
     linearProjectUrl,
     isLinkedInLinear,
     linkingToLinear,
@@ -102,6 +104,7 @@ function GanttView({
     tasks,
     unscheduledTasks,
     externalTasks,
+    externalUnscheduledTasks,
     filteredTasks,
     displayTasks,
     allKnownTasks,
@@ -392,8 +395,13 @@ function GanttView({
           unscheduledTasks={unscheduledTasks}
           milestones={milestones}
           milestoneTasks={tasks}
+          projectId={selectedProjectId}
+          projectName={projectName}
+          projectStartDate={projectStartDate}
           projectTargetDate={projectTargetDate}
           classifiedMilestones={classifiedMilestones}
+          externalProjects={showExternal ? externalProjects : []}
+          externalUnscheduledTasks={showExternal ? externalUnscheduledTasks : []}
           loading={loading}
           error={error}
           dayWidth={dayWidth}
@@ -411,8 +419,6 @@ function GanttView({
           dateTo={filters.dateTo}
           externalTasksForViolations={externalTasks}
           allowExternalEdits={allowExternalEdits}
-          onSelectProject={selectProject}
-          projectName={projectName}
           ignoreCollapsed={hasActiveRowFilters(filters)}
           daysOff={daysOff.entries}
           filters={filters}

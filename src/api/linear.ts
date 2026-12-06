@@ -4,6 +4,7 @@ import {
   type AssignableUser,
   type Milestone,
   type Project,
+  type ProjectSummary,
   type Task,
   type WorkflowState,
 } from '@/types';
@@ -436,6 +437,105 @@ async function fetchScheduleSources(apiKey: string, issueIds: string[]): Promise
   return sources;
 }
 
+const EXTERNAL_PROJECT_BATCH_SIZE = 25;
+
+export const EXTERNAL_PROJECT_MILESTONES_QUERY = `query ExternalProjectMilestones($ids: [ID!]!) {
+  projects(first: ${EXTERNAL_PROJECT_BATCH_SIZE}, filter: { id: { in: $ids } }) {
+    nodes {
+      id
+      startDate
+      targetDate
+      projectMilestones(first: 100) {
+        nodes {
+          id
+          name
+          description
+          targetDate
+          sortOrder
+          createdAt
+          updatedAt
+        }
+      }
+    }
+  }
+}`;
+
+interface MilestoneNode {
+  id: string;
+  name: string;
+  description?: string | null;
+  targetDate: string | null;
+  sortOrder?: number | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+function mapMilestones(nodes: MilestoneNode[] | null | undefined): Milestone[] {
+  return (nodes || [])
+    .map((m) => ({
+      id: m.id,
+      name: m.name,
+      targetDate: m.targetDate,
+      description: m.description || undefined,
+      sortOrder: m.sortOrder ?? undefined,
+      createdAt: m.createdAt || undefined,
+      updatedAt: m.updatedAt || undefined,
+    }))
+    .sort((a, b) => {
+      // Chronological where possible; undated milestones last, then by sortOrder
+      if (a.targetDate && b.targetDate) return a.targetDate.localeCompare(b.targetDate);
+      if (a.targetDate) return -1;
+      if (b.targetDate) return 1;
+      return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+    });
+}
+
+async function fetchExternalProjectMilestones(
+  apiKey: string,
+  projectIds: string[],
+): Promise<Map<string, { startDate: string | null; targetDate: string | null; milestones: Milestone[] }>> {
+  const result = new Map<string, { startDate: string | null; targetDate: string | null; milestones: Milestone[] }>();
+  if (projectIds.length === 0) return result;
+
+  const batches: string[][] = [];
+  for (let i = 0; i < projectIds.length; i += EXTERNAL_PROJECT_BATCH_SIZE) {
+    batches.push(projectIds.slice(i, i + EXTERNAL_PROJECT_BATCH_SIZE));
+  }
+
+  await Promise.all(
+    batches.map(async (ids) => {
+      try {
+        const data = await gql(apiKey, EXTERNAL_PROJECT_MILESTONES_QUERY, { ids });
+        const nodes =
+          (
+            data.projects as
+              | {
+                  nodes?: Array<{
+                    id: string;
+                    startDate?: string | null;
+                    targetDate?: string | null;
+                    projectMilestones?: { nodes?: MilestoneNode[] } | null;
+                  }>;
+                }
+              | undefined
+          )?.nodes ?? [];
+        for (const node of nodes) {
+          if (!node?.id) continue;
+          result.set(node.id, {
+            startDate: node.startDate ?? null,
+            targetDate: node.targetDate ?? null,
+            milestones: mapMilestones(node.projectMilestones?.nodes),
+          });
+        }
+      } catch {
+        console.warn('Failed to fetch external project milestones — continuing without them');
+      }
+    }),
+  );
+
+  return result;
+}
+
 const PROJECT_ISSUE_FIELDS = `
   id
   identifier
@@ -468,6 +568,7 @@ export async function fetchIssues(
   externalTasks: Task[];
   externalUnscheduledTasks: Task[];
   milestones: Milestone[];
+  externalProjects: ProjectSummary[];
 }> {
   const data = await gql(
     apiKey,
@@ -516,16 +617,6 @@ export async function fetchIssues(
     team: { id: string } | null;
     projectMilestone: { id: string } | null;
     parent?: { identifier: string } | null;
-  }
-
-  interface MilestoneNode {
-    id: string;
-    name: string;
-    description: string | null;
-    targetDate: string | null;
-    sortOrder: number | null;
-    createdAt: string | null;
-    updatedAt: string | null;
   }
 
   interface IssuePageConnection {
@@ -634,7 +725,8 @@ export async function fetchIssues(
       state?: { name?: string | null; type?: string | null } | null;
       assignee?: { id?: string; name: string } | null;
       team?: { id: string } | null;
-      project?: { id: string; name: string; targetDate?: string | null } | null;
+      projectMilestone?: { id: string } | null;
+      project?: { id: string; name: string; startDate?: string | null; targetDate?: string | null } | null;
     };
     blocksLocalIds: Set<string>;
     blockedByLocalIds: Set<string>;
@@ -658,7 +750,8 @@ export async function fetchIssues(
           state?: IssueStateLike | null;
           assignee?: { id?: string; name: string } | null;
           team?: { id: string } | null;
-          project?: { id: string; name: string; targetDate?: string | null } | null;
+          projectMilestone?: { id: string } | null;
+          project?: { id: string; name: string; startDate?: string | null; targetDate?: string | null } | null;
         };
       }
       interface ChildNode {
@@ -693,9 +786,11 @@ export async function fetchIssues(
                       state { name type }
                       assignee { id name }
                       team { id }
+                      projectMilestone { id }
                       project {
                         id
                         name
+                        startDate
                         targetDate
                       }
                     }
@@ -769,6 +864,7 @@ export async function fetchIssues(
                     state: rel.relatedIssue.state,
                     assignee: rel.relatedIssue.assignee,
                     team: rel.relatedIssue.team,
+                    projectMilestone: rel.relatedIssue.projectMilestone,
                     project: rel.relatedIssue.project,
                   },
                   blocksLocalIds: new Set<string>(),
@@ -820,6 +916,22 @@ export async function fetchIssues(
     }
   }
 
+  const externalProjectMeta = new Map<
+    string,
+    { id: string; name: string; startDate: string | null; targetDate: string | null }
+  >();
+  for (const entry of externalCandidates.values()) {
+    const p = entry.node.project;
+    if (p?.id && p.id !== projectId && !externalProjectMeta.has(p.id)) {
+      externalProjectMeta.set(p.id, {
+        id: p.id,
+        name: p.name,
+        startDate: p.startDate ?? null,
+        targetDate: p.targetDate ?? null,
+      });
+    }
+  }
+
   const scheduleIds = [
     ...new Set([
       ...issueNodes.filter((n) => !ignoredIdentifiers.has(n.identifier)).map((n) => n.id),
@@ -829,7 +941,12 @@ export async function fetchIssues(
         .map((e) => e.node.id),
     ]),
   ];
-  const scheduleSources = scheduleIds.length > 0 ? await fetchScheduleSources(apiKey, scheduleIds) : new Map();
+  const [scheduleSources, externalMilestonesByProject] = await Promise.all([
+    scheduleIds.length > 0
+      ? fetchScheduleSources(apiKey, scheduleIds)
+      : Promise.resolve(new Map<string, IssueScheduleSource>()),
+    fetchExternalProjectMilestones(apiKey, [...externalProjectMeta.keys()]),
+  ]);
 
   function scheduleOf(n: { id: string; description?: string | null; dueDate?: string | null }): ResolvedSchedule {
     const source = scheduleSources.get(n.id);
@@ -875,6 +992,8 @@ export async function fetchIssues(
       isDueImplicit: isDueImplicit || undefined,
       milestoneId: n.projectMilestone?.id ?? null,
       parentId: n.parent?.identifier ?? null,
+      projectId,
+      projectName: project.name,
     };
   }
 
@@ -948,7 +1067,7 @@ export async function fetchIssues(
       completedChildren: 0,
       completedAt: ext.completedAt || undefined,
       isDueImplicit: isDueImplicit || undefined,
-      milestoneId: null,
+      milestoneId: ext.projectMilestone?.id ?? null,
       projectId: ext.project?.id ?? null,
       projectName: ext.project?.name || 'No Project',
       isExternal: true,
@@ -965,23 +1084,20 @@ export async function fetchIssues(
   const sortedExternalTasks = sortTasks(externalTasks);
   externalUnscheduledTasks.sort((a, b) => a.priorityVal - b.priorityVal || a.id.localeCompare(b.id));
 
-  const milestones: Milestone[] = (project.projectMilestones?.nodes || [])
-    .map((m) => ({
-      id: m.id,
-      name: m.name,
-      targetDate: m.targetDate,
-      description: m.description || undefined,
-      sortOrder: m.sortOrder ?? undefined,
-      createdAt: m.createdAt || undefined,
-      updatedAt: m.updatedAt || undefined,
-    }))
-    .sort((a, b) => {
-      // Chronological where possible; undated milestones last, then by sortOrder
-      if (a.targetDate && b.targetDate) return a.targetDate.localeCompare(b.targetDate);
-      if (a.targetDate) return -1;
-      if (b.targetDate) return 1;
-      return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
-    });
+  const milestones: Milestone[] = mapMilestones(project.projectMilestones?.nodes);
+
+  const externalProjects: ProjectSummary[] = [...externalProjectMeta.values()]
+    .map((meta) => {
+      const fetched = externalMilestonesByProject.get(meta.id);
+      return {
+        id: meta.id,
+        name: meta.name,
+        startDate: fetched?.startDate ?? meta.startDate,
+        targetDate: fetched?.targetDate ?? meta.targetDate,
+        milestones: fetched?.milestones ?? [],
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
 
   return {
     projectName: project.name,
@@ -992,6 +1108,7 @@ export async function fetchIssues(
     externalTasks: sortedExternalTasks,
     externalUnscheduledTasks,
     milestones,
+    externalProjects,
   };
 }
 

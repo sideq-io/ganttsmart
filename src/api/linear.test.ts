@@ -11,6 +11,7 @@ vi.mock('@/backend', () => ({
 }));
 
 import {
+  EXTERNAL_PROJECT_MILESTONES_QUERY,
   FEEDBACK_TARGET_QUERY,
   GANTT_LINK_LABEL,
   ISSUE_SCHEDULE_QUERY,
@@ -226,7 +227,11 @@ describe('fetchIssues', () => {
     expect(capturedQueries[1].variables).toEqual({ ids: ['uuid-1', 'uuid-5', 'uuid-6'] });
 
     expect(result.tasks.map((t) => t.id)).toEqual(['ENG-1', 'ENG-6']);
+    expect(result.tasks[0]).toMatchObject({ projectId: 'proj-1', projectName: 'GanttSmart' });
     expect(result.unscheduledTasks.map((t) => t.id)).toEqual(['ENG-5']);
+    expect(result.unscheduledTasks[0]).toMatchObject({ projectId: 'proj-1', projectName: 'GanttSmart' });
+    expect(result.externalProjects).toEqual([]);
+    expect(capturedQueries.some((c) => c.query.includes('ExternalProjectMilestones'))).toBe(false);
 
     // Relations to ignored duplicate/canceled issues are stripped
     expect(result.tasks[0].blocks).toEqual(['ENG-5']);
@@ -492,6 +497,60 @@ describe('fetchIssues', () => {
         return jsonResponse({ issues: { nodes: [] } });
       }
 
+      if (body.query.includes('ExternalProjectMilestones')) {
+        return jsonResponse({
+          projects: {
+            nodes: [
+              {
+                id: 'proj-ops',
+                startDate: '2026-05-10',
+                targetDate: '2026-06-10',
+                projectMilestones: {
+                  nodes: [
+                    {
+                      id: 'ms-ops-1',
+                      name: 'Go Live',
+                      description: null,
+                      targetDate: '2026-06-08',
+                      sortOrder: 1,
+                      createdAt: null,
+                      updatedAt: null,
+                    },
+                  ],
+                },
+              },
+              {
+                id: 'proj-ctrl',
+                startDate: '2026-04-15',
+                targetDate: '2026-05-30',
+                projectMilestones: {
+                  nodes: [
+                    {
+                      id: 'ms-ctrl-2',
+                      name: 'FAT Complete',
+                      description: 'Factory acceptance',
+                      targetDate: '2026-05-28',
+                      sortOrder: 2,
+                      createdAt: '2026-04-01T00:00:00Z',
+                      updatedAt: '2026-04-02T00:00:00Z',
+                    },
+                    {
+                      id: 'ms-ctrl-1',
+                      name: 'Panel Build',
+                      description: null,
+                      targetDate: '2026-05-12',
+                      sortOrder: 1,
+                      createdAt: null,
+                      updatedAt: null,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        });
+      }
+
       return jsonResponse({
         issues: {
           nodes: [
@@ -515,7 +574,8 @@ describe('fetchIssues', () => {
                       state: { name: 'In Progress', type: 'started' },
                       assignee: { name: 'Carol' },
                       team: { id: 'team-ctrl' },
-                      project: { id: 'proj-ctrl', name: 'Controls', targetDate: '2026-05-30' },
+                      projectMilestone: { id: 'ms-ctrl-1' },
+                      project: { id: 'proj-ctrl', name: 'Controls', startDate: '2026-04-15', targetDate: '2026-05-30' },
                     },
                   },
                   {
@@ -616,16 +676,26 @@ describe('fetchIssues', () => {
     });
 
     const result = await fetchIssues('tok', 'proj-1');
-    // project query, relations/children query, then one schedule-comments batch (local + external issues)
-    expect(linearRequestMock).toHaveBeenCalledTimes(3);
+    // project query, relations/children query, then ScheduleComments + ExternalProjectMilestones in parallel
+    expect(linearRequestMock).toHaveBeenCalledTimes(4);
     expect(queries[1]).toContain('project {');
-    expect(queries[2]).toContain('ScheduleComments');
+    expect(queries[1]).toContain('startDate');
+    expect(queries[1]).toContain('projectMilestone { id }');
+    expect(queries.some((q) => q.includes('ScheduleComments'))).toBe(true);
+    expect(queries.some((q) => q.includes('ExternalProjectMilestones'))).toBe(true);
+
+    expect(result.tasks[0]).toMatchObject({
+      id: 'COMM-1',
+      projectId: 'proj-1',
+      projectName: 'Commissioning',
+    });
 
     expect(result.externalTasks).toHaveLength(2);
     expect(result.externalTasks[0]).toMatchObject({
       id: 'CTRL-42',
       uuid: 'ext-ctrl-1',
       isExternal: true,
+      milestoneId: 'ms-ctrl-1',
       projectId: 'proj-ctrl',
       projectName: 'Controls',
       startDate: '2026-05-02',
@@ -640,6 +710,7 @@ describe('fetchIssues', () => {
       id: 'OPS-7',
       uuid: 'ext-ops-1',
       isExternal: true,
+      milestoneId: null,
       projectId: 'proj-ops',
       projectName: 'Operations',
       due: '2026-06-10',
@@ -657,6 +728,121 @@ describe('fetchIssues', () => {
       blocks: ['COMM-2'],
     });
     expect(result.tasks.find((t) => t.id === 'COMM-2')?.blockedBy).toEqual(['CTRL-42', 'CTRL-99']);
+
+    expect(result.externalProjects).toEqual([
+      {
+        id: 'proj-ctrl',
+        name: 'Controls',
+        startDate: '2026-04-15',
+        targetDate: '2026-05-30',
+        milestones: [
+          {
+            id: 'ms-ctrl-1',
+            name: 'Panel Build',
+            targetDate: '2026-05-12',
+            sortOrder: 1,
+          },
+          {
+            id: 'ms-ctrl-2',
+            name: 'FAT Complete',
+            targetDate: '2026-05-28',
+            description: 'Factory acceptance',
+            sortOrder: 2,
+            createdAt: '2026-04-01T00:00:00Z',
+            updatedAt: '2026-04-02T00:00:00Z',
+          },
+        ],
+      },
+      {
+        id: 'proj-ops',
+        name: 'Operations',
+        startDate: '2026-05-10',
+        targetDate: '2026-06-10',
+        milestones: [
+          {
+            id: 'ms-ops-1',
+            name: 'Go Live',
+            targetDate: '2026-06-08',
+            sortOrder: 1,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('degrades gracefully when ExternalProjectMilestones fails and batches >25 external projects', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const milestoneBatches: string[][] = [];
+
+    linearRequestMock.mockImplementation(
+      async (_token: string, body: { query: string; variables?: { ids?: string[] } }) => {
+        if (body.query.includes('project(id:')) {
+          return jsonResponse({
+            project: {
+              name: 'Main',
+              startDate: null,
+              targetDate: '2026-06-01',
+              projectMilestones: { nodes: [] },
+              issues: {
+                nodes: [makeIssueNode({ id: 'uuid-1', identifier: 'MAIN-1', title: 'Main issue' })],
+              },
+              doneIssues: { nodes: [] },
+            },
+          });
+        }
+        if (body.query.includes('ScheduleComments')) {
+          return jsonResponse({ issues: { nodes: [] } });
+        }
+        if (body.query.includes('ExternalProjectMilestones')) {
+          milestoneBatches.push(body.variables?.ids ?? []);
+          throw new Error('milestones unavailable');
+        }
+        return jsonResponse({
+          issues: {
+            nodes: [
+              {
+                id: 'uuid-1',
+                identifier: 'MAIN-1',
+                relations: {
+                  nodes: Array.from({ length: 27 }, (_, i) => ({
+                    type: 'blocked_by',
+                    relatedIssue: {
+                      id: `ext-${i}`,
+                      identifier: `EXT-${i}`,
+                      title: `Ext ${i}`,
+                      dueDate: '2026-05-10',
+                      state: { name: 'Todo', type: 'unstarted' },
+                      project: {
+                        id: `proj-ext-${String(i).padStart(2, '0')}`,
+                        name: `Project ${String(i).padStart(2, '0')}`,
+                        startDate: '2026-05-01',
+                        targetDate: '2026-05-20',
+                      },
+                    },
+                  })),
+                },
+                children: { nodes: [] },
+              },
+            ],
+          },
+        });
+      },
+    );
+
+    const result = await fetchIssues('tok', 'proj-1');
+    expect(milestoneBatches).toHaveLength(2);
+    expect(milestoneBatches[0]).toHaveLength(25);
+    expect(milestoneBatches[1]).toHaveLength(2);
+    expect(result.externalProjects).toHaveLength(27);
+    expect(result.externalProjects[0]).toEqual({
+      id: 'proj-ext-00',
+      name: 'Project 00',
+      startDate: '2026-05-01',
+      targetDate: '2026-05-20',
+      milestones: [],
+    });
+    expect(estimateLinearQueryComplexity(EXTERNAL_PROJECT_MILESTONES_QUERY)).toBeLessThan(10000);
+    warn.mockRestore();
   });
 });
 

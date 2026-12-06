@@ -174,6 +174,40 @@ test.describe('GanttSmart GCP app', () => {
       const query = payload?.query ?? '';
       if (await defaultScheduleMock.handle(route, payload)) return;
 
+      if (query.includes('ExternalProjectMilestones')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              projects: {
+                nodes: [
+                  {
+                    id: 'proj-2',
+                    startDate: isoOffsetDays(-5),
+                    targetDate: isoOffsetDays(20),
+                    projectMilestones: {
+                      nodes: [
+                        {
+                          id: 'ms-ctrl-1',
+                          name: 'PLC Freeze',
+                          description: 'Control cabinet freeze',
+                          targetDate: isoOffsetDays(8),
+                          sortOrder: 1,
+                          createdAt: '2026-01-01T00:00:00Z',
+                          updatedAt: '2026-01-01T00:00:00Z',
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+        });
+        return;
+      }
+
       if (query.includes('projects(')) {
         await route.fulfill({
           status: 200,
@@ -376,12 +410,21 @@ test.describe('GanttSmart GCP app', () => {
 
     await page.goto('/app');
 
-    // 1. Ghost row CTRL-42 renders inline above blocked task COMM-101 with cross-project badge and SVG arrow
+    // 1. Grouped by project: top milestone row is hidden, project summary rows show span & milestones,
+    // primary project (COMM-101) comes first and Controls (CTRL-42) follows without inline project pill
+    await expect(page.locator('tr[data-milestone-row]')).toHaveCount(0);
+    await expect(page.locator('tr[data-project-group="proj-1"]')).toContainText('Commissioning');
+    await expect(page.locator('tr[data-project-group="proj-2"]')).toContainText('Controls');
+    await expect(page.locator('[data-project-summary-bar="proj-1"]')).toBeVisible();
+    await expect(page.locator('[data-project-summary-bar="proj-2"]')).toBeVisible();
+    await expect(page.locator('[data-milestone-diamond="ms-ctrl-1"]')).toBeVisible();
+    await expect(page.locator('[data-external-project-jump]')).toHaveCount(0);
+
     const rows = page.locator('#gantt-export-target tbody tr[data-task-id]');
     await expect(rows).toHaveCount(2);
-    await expect(rows.nth(0)).toHaveAttribute('data-task-id', 'CTRL-42');
-    await expect(rows.nth(0)).toHaveAttribute('data-external-task', 'true');
-    await expect(rows.nth(1)).toHaveAttribute('data-task-id', 'COMM-101');
+    await expect(rows.nth(0)).toHaveAttribute('data-task-id', 'COMM-101');
+    await expect(rows.nth(1)).toHaveAttribute('data-task-id', 'CTRL-42');
+    await expect(rows.nth(1)).toHaveAttribute('data-external-task', 'true');
 
     // StatsRow count stays scoped to current project's local tasks (1 Active)
     await expect(
@@ -400,6 +443,17 @@ test.describe('GanttSmart GCP app', () => {
     await expect(crossArrow).toHaveAttribute('marker-end', 'url(#dep-arrow-warn)');
     await expect(crossArrow).toHaveAttribute('d', /^M[-\d\s.HVQA,]+$/);
 
+    // Collapsing a project group hides its rows and rolls the cross-project arrow onto the project summary bar
+    await page.locator('[data-project-group-toggle="proj-2"]').click();
+    await expect(page.locator('tr[data-task-id="CTRL-42"]')).toHaveCount(0);
+    const rolledUpArrow = page.locator(
+      'svg path[data-arrow-source="project-group:proj-2"][data-arrow-target="COMM-101"]',
+    );
+    await expect(rolledUpArrow).toHaveCount(1);
+    await expect(rolledUpArrow).toHaveAttribute('stroke', '#f97316');
+    await page.locator('[data-project-group-toggle="proj-2"]').click();
+    await expect(page.locator('tr[data-task-id="CTRL-42"]')).toBeVisible();
+
     // 2. Ghost row is read-only by default (status bubble is a static span, not a button)
     await expect(page.locator('button[data-status-bubble="CTRL-42"]')).toHaveCount(0);
     await expect(page.locator('span[data-status-bubble="CTRL-42"]')).toBeVisible();
@@ -411,9 +465,9 @@ test.describe('GanttSmart GCP app', () => {
     // A local row in the same table stays editable
     await expect(page.locator('[data-status-cell="COMM-101"]')).toBeVisible();
 
-    // 3. Ghost row can be moved up and down like a normal row (Alt+ArrowDown)
-    await rows.nth(0).focus();
-    await page.keyboard.press('Alt+ArrowDown');
+    // 3. Reordering cannot cross project group boundaries (Alt+ArrowUp on CTRL-42 stops at Controls header)
+    await rows.nth(1).focus();
+    await page.keyboard.press('Alt+ArrowUp');
     await expect(rows.nth(0)).toHaveAttribute('data-task-id', 'COMM-101');
     await expect(rows.nth(1)).toHaveAttribute('data-task-id', 'CTRL-42');
 
@@ -448,15 +502,19 @@ test.describe('GanttSmart GCP app', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByText('PLC cabinet wiring')).toHaveCount(0);
 
-    // 5. Cross-project toggle hides and restores external ghost rows
+    // 5. Cross-project toggle hides external rows and restores single-project flat table + top Milestones row
     const crossProjectToggle = page.getByRole('button', { name: /Cross-project/ });
     await crossProjectToggle.click();
     await expect(page.locator('tr[data-task-id="CTRL-42"]')).toHaveCount(0);
+    await expect(page.locator('tr[data-project-group]')).toHaveCount(0);
+    await expect(page.locator('tr[data-milestone-row]')).toHaveCount(1);
     await crossProjectToggle.click();
     await expect(page.locator('tr[data-task-id="CTRL-42"]')).toBeVisible();
+    await expect(page.locator('tr[data-project-group]')).toHaveCount(2);
 
-    // 6. Clicking the external project badge jumps directly to Controls (proj-2)
-    await page.locator('[data-external-project-jump="proj-2"]').click();
+    // 6. Opening DetailPanel on CTRL-42 offers "Open Controls" to jump directly to Controls (proj-2)
+    await page.locator('[data-task-bar="CTRL-42"]').click();
+    await page.getByRole('button', { name: 'Open Controls' }).click();
     await expect(page).toHaveURL(/\/app\?project=proj-2$/);
     await expect(page.locator('tr[data-task-id="CTRL-42"]')).toBeVisible();
     await expect(page.locator('tr[data-task-id="CTRL-42"]')).not.toHaveAttribute('data-external-task', 'true');

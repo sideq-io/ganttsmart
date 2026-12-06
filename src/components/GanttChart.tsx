@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { InlineEditHandlers, Milestone, DayOff, Task, TimeScale, Filters } from '@/types';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { InlineEditHandlers, Milestone, DayOff, ProjectSummary, Task, TimeScale, Filters } from '@/types';
 import type { TaskBaseline } from '@/hooks/usePlanningHistory';
 import { Avatar } from '@/utils/avatar';
 import { priorityClass, priorityColors } from '@/utils/colors';
 import { buildTimeCells, daysBetween, formatIsoDate, isWeekend, startOfWeek } from '@/utils/date';
 import { buildArrowPath, resolveDependencyEdges } from '@/utils/dependencyArrows';
 import { loadCollapsedParents, saveCollapsedParents } from '@/utils/collapsedParents';
+import {
+  buildCollapsedProjectHiddenInto,
+  buildProjectGroups,
+  buildUnscheduledProjectGroups,
+  projectBarId,
+} from '@/utils/projectGroups';
 import {
   anchorDayOffset,
   anchoredScrollLeft,
@@ -69,9 +75,15 @@ interface Props {
   dateTo?: string;
   externalTasksForViolations?: Task[];
   allowExternalEdits?: boolean;
-  onSelectProject?: (projectId: string) => void;
-  /** Name of the project being viewed, shown by the optional Project column */
+  /** Primary project id and name, used when grouping multi-project views */
+  projectId?: string;
   projectName?: string;
+  /** Active project's start date, used for project summary bars */
+  projectStartDate?: string | null;
+  /** External project metadata (startDate, targetDate, milestones) for grouped views */
+  externalProjects?: ProjectSummary[];
+  /** Visible unscheduled external tasks */
+  externalUnscheduledTasks?: Task[];
   /** Show every row even under a collapsed parent — set while search or filters are narrowing the list */
   ignoreCollapsed?: boolean;
   /** Shared days off: shaded on the timeline and skipped by workday math. Omit for none. */
@@ -152,8 +164,11 @@ export default function GanttChart({
   dateTo,
   externalTasksForViolations,
   allowExternalEdits = false,
-  onSelectProject,
+  projectId,
   projectName,
+  projectStartDate,
+  externalProjects,
+  externalUnscheduledTasks = [],
   ignoreCollapsed = false,
   daysOff,
   filters,
@@ -580,11 +595,121 @@ export default function GanttChart({
   // Sub-issues sit under their parent; collapsing a parent hides its descendants. The chart's date range
   // and dependency violations still use every task, so toggling never shifts the timeline.
   const [collapsedParents, setCollapsedParents] = useState<Set<string>>(loadCollapsedParents);
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => new Set());
+  const toggleProjectCollapsed = useCallback((projId: string) => {
+    setCollapsedProjects((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(projId)) next.add(projId);
+      return next;
+    });
+  }, []);
+
+  const allUnscheduledTasks = useMemo(
+    () => (externalUnscheduledTasks.length > 0 ? [...unscheduledTasks, ...externalUnscheduledTasks] : unscheduledTasks),
+    [unscheduledTasks, externalUnscheduledTasks],
+  );
+
+  const classified = useMemo(
+    () =>
+      classifiedMilestonesProp ??
+      classifyMilestones({
+        milestones,
+        tasks: milestoneTasks ?? tasks,
+        unscheduledTasks,
+        projectTargetDate,
+        today,
+      }),
+    [classifiedMilestonesProp, milestones, milestoneTasks, tasks, unscheduledTasks, projectTargetDate, today],
+  );
+  const scheduledMilestones = classified.scheduled;
+  const unscheduledMilestones = classified.unscheduled;
+
+  const primaryProjectId = projectId || tasks.find((t) => !t.isExternal && t.projectId)?.projectId || '__primary__';
+  const primaryProjectName = projectName || tasks.find((t) => !t.isExternal && t.projectName)?.projectName || 'Project';
+
+  const projectGroups = useMemo(
+    () =>
+      buildProjectGroups({
+        primaryProject: {
+          id: primaryProjectId,
+          name: primaryProjectName,
+          startDate: projectStartDate,
+          targetDate: projectTargetDate,
+        },
+        tasks,
+        unscheduledTasks: allUnscheduledTasks,
+        scheduledMilestones,
+        unscheduledMilestones,
+        externalProjects,
+        today,
+      }),
+    [
+      primaryProjectId,
+      primaryProjectName,
+      projectStartDate,
+      projectTargetDate,
+      tasks,
+      allUnscheduledTasks,
+      scheduledMilestones,
+      unscheduledMilestones,
+      externalProjects,
+      today,
+    ],
+  );
+  const isGroupedByProject = projectGroups.length >= 2;
+
+  const unscheduledProjectGroups = useMemo(
+    () =>
+      buildUnscheduledProjectGroups({
+        primaryProject: {
+          id: primaryProjectId,
+          name: primaryProjectName,
+          startDate: projectStartDate,
+          targetDate: projectTargetDate,
+        },
+        unscheduledTasks: allUnscheduledTasks,
+        unscheduledMilestones,
+        externalProjects,
+        tasks,
+        today,
+      }),
+    [
+      primaryProjectId,
+      primaryProjectName,
+      projectStartDate,
+      projectTargetDate,
+      allUnscheduledTasks,
+      unscheduledMilestones,
+      externalProjects,
+      tasks,
+      today,
+    ],
+  );
+  const isUnscheduledGrouped = unscheduledProjectGroups.length >= 2;
+  const totalUnscheduledTasks = allUnscheduledTasks.length;
+  const totalUnscheduledMilestones = useMemo(
+    () =>
+      unscheduledProjectGroups.length > 0
+        ? unscheduledProjectGroups.reduce((sum, g) => sum + g.unscheduledMilestones.length, 0)
+        : unscheduledMilestones.length,
+    [unscheduledProjectGroups, unscheduledMilestones],
+  );
+
   const hierarchy = useMemo(() => buildTaskHierarchy(tasks), [tasks]);
-  const { rows: visibleRows, hiddenInto } = useMemo(
+  const { rows: visibleRows, hiddenInto: parentHiddenInto } = useMemo(
     () => applyCollapsedParents(hierarchy, ignoreCollapsed ? new Set() : collapsedParents),
     [hierarchy, collapsedParents, ignoreCollapsed],
   );
+  const hiddenInto = useMemo(() => {
+    if (!isGroupedByProject || collapsedProjects.size === 0) return parentHiddenInto;
+    const collapsedGroupHidden = buildCollapsedProjectHiddenInto(projectGroups, collapsedProjects);
+    if (collapsedGroupHidden.size === 0) return parentHiddenInto;
+    const merged = new Map(parentHiddenInto);
+    for (const [taskId, barId] of collapsedGroupHidden) {
+      merged.set(taskId, barId);
+    }
+    return merged;
+  }, [isGroupedByProject, collapsedProjects, projectGroups, parentHiddenInto]);
   const dependencyEdges = useMemo(
     () => resolveDependencyEdges(hierarchy.tasks, hiddenInto),
     [hierarchy.tasks, hiddenInto],
@@ -631,21 +756,6 @@ export default function GanttChart({
     saveCollapsedParents(collapsedParents);
   }, [collapsedParents]);
 
-  const classified = useMemo(
-    () =>
-      classifiedMilestonesProp ??
-      classifyMilestones({
-        milestones,
-        tasks: milestoneTasks ?? tasks,
-        unscheduledTasks,
-        projectTargetDate,
-        today,
-      }),
-    [classifiedMilestonesProp, milestones, milestoneTasks, tasks, unscheduledTasks, projectTargetDate, today],
-  );
-  const scheduledMilestones = classified.scheduled;
-  const unscheduledMilestones = classified.unscheduled;
-
   const { chartStart, totalDays } = useMemo(() => {
     if (!tasks.length) return { chartStart: today, totalDays: 0 };
 
@@ -667,6 +777,15 @@ export default function GanttChart({
       scheduledMilestones.forEach((m) => {
         allDates.push(new Date(m.effectiveTargetDate + 'T00:00:00').getTime());
       });
+      if (isGroupedByProject) {
+        for (const group of projectGroups) {
+          if (group.summaryStart) allDates.push(new Date(group.summaryStart + 'T00:00:00').getTime());
+          if (group.summaryEnd) allDates.push(new Date(group.summaryEnd + 'T00:00:00').getTime());
+          for (const m of group.scheduledMilestones) {
+            allDates.push(new Date(m.effectiveTargetDate + 'T00:00:00').getTime());
+          }
+        }
+      }
 
       const minDate = new Date(Math.min(...allDates));
       const maxDate = new Date(Math.max(...allDates));
@@ -708,6 +827,8 @@ export default function GanttChart({
   }, [
     tasks,
     scheduledMilestones,
+    isGroupedByProject,
+    projectGroups,
     today,
     visibleColumns,
     colWidths,
@@ -791,36 +912,36 @@ export default function GanttChart({
   // Issues per milestone — powers the drawer's progress bar and issue list
   const issuesByMilestone = useMemo(() => {
     const map = new Map<string, Task[]>();
-    for (const t of [...(milestoneTasks ?? tasks), ...unscheduledTasks]) {
+    for (const t of [...(milestoneTasks ?? tasks), ...allUnscheduledTasks]) {
       if (!t.milestoneId) continue;
       if (!map.has(t.milestoneId)) map.set(t.milestoneId, []);
       map.get(t.milestoneId)!.push(t);
     }
     return map;
-  }, [milestoneTasks, tasks, unscheduledTasks]);
+  }, [milestoneTasks, tasks, allUnscheduledTasks]);
 
   const statusTypeByStatus = useMemo(() => {
     if (propStatusTypeByStatus) return propStatusTypeByStatus;
     const map = new Map<string, string>();
-    for (const t of [...tasks, ...unscheduledTasks]) {
+    for (const t of [...tasks, ...allUnscheduledTasks]) {
       if (t.status && t.statusType) {
         map.set(t.status, t.statusType);
       }
     }
     return map;
-  }, [propStatusTypeByStatus, tasks, unscheduledTasks]);
+  }, [propStatusTypeByStatus, tasks, allUnscheduledTasks]);
 
   // Drag a milestone horizontally to reschedule it; a click without movement opens the drawer.
   const handleMilestoneMouseDown = useCallback(
-    (e: React.MouseEvent, milestone: ClassifiedMilestone & { dayOffset: number }) => {
+    (e: React.MouseEvent, milestone: ClassifiedMilestone & { dayOffset: number }, allowDrag = true) => {
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
 
       const issues = issuesByMilestone.get(milestone.id) || [];
 
-      // Read-only (no update handler): click still opens the drawer, no dragging.
-      if (!onUpdateMilestoneDate) {
+      // Read-only (no update handler or non-editable external milestone): click still opens the drawer, no dragging.
+      if (!onUpdateMilestoneDate || !allowDrag) {
         openMilestonePanel(milestone, issues);
         return;
       }
@@ -955,7 +1076,7 @@ export default function GanttChart({
     );
   }
 
-  if (!tasks.length && !unscheduledTasks.length && !unscheduledMilestones.length) {
+  if (!tasks.length && !totalUnscheduledTasks && !totalUnscheduledMilestones) {
     return (
       <div className="h-full w-full bg-bg-primary overflow-auto flex items-center justify-center">
         <div className="text-center py-16 px-6">
@@ -1010,7 +1131,7 @@ export default function GanttChart({
   }
 
   // No scheduled tasks but some unscheduled items — show a hint banner + the unscheduled subgroups
-  if (!tasks.length && (unscheduledTasks.length > 0 || unscheduledMilestones.length > 0)) {
+  if (!tasks.length && (totalUnscheduledTasks > 0 || totalUnscheduledMilestones > 0)) {
     return (
       <div className="h-full w-full bg-bg-primary overflow-auto">
         <div className="max-w-2xl mx-auto py-12 px-6">
@@ -1034,35 +1155,193 @@ export default function GanttChart({
             </div>
             <h3 className="text-base font-semibold text-text-primary mb-2">No issues with dates yet</h3>
             <p className="text-sm text-text-secondary max-w-md mx-auto">
-              {unscheduledTasks.length > 0
-                ? `${unscheduledTasks.length} ${unscheduledTasks.length === 1 ? 'issue' : 'issues'} need a due date — or add a target date to the project in Linear, and they'll all line up against it.`
-                : `${unscheduledMilestones.length} ${unscheduledMilestones.length === 1 ? 'milestone has' : 'milestones have'} no target date yet.`}
+              {totalUnscheduledTasks > 0
+                ? `${totalUnscheduledTasks} ${totalUnscheduledTasks === 1 ? 'issue' : 'issues'} need a due date — or add a target date to the project in Linear, and they'll all line up against it.`
+                : `${totalUnscheduledMilestones} ${totalUnscheduledMilestones === 1 ? 'milestone has' : 'milestones have'} no target date yet.`}
             </p>
           </div>
-          <div className="space-y-6">
-            {unscheduledTasks.length > 0 && (
-              <div data-testid="unscheduled-issues-group">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-2">Issues</div>
-                <UnscheduledList tasks={unscheduledTasks} onReschedule={onReschedule} expanded />
-              </div>
-            )}
-            {unscheduledMilestones.length > 0 && (
-              <div data-testid="unscheduled-milestones-group">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-2">
-                  Milestones
+          {isUnscheduledGrouped ? (
+            <div className="space-y-6">
+              {unscheduledProjectGroups.map((group) => (
+                <div key={group.id} data-unscheduled-project-group={group.id} className="space-y-3">
+                  <div className="text-xs font-semibold text-text-primary border-b border-border-primary pb-1">
+                    {group.name}
+                  </div>
+                  {group.unscheduledTasks.length > 0 && (
+                    <div data-testid="unscheduled-issues-group">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-2">
+                        Issues
+                      </div>
+                      <UnscheduledList
+                        tasks={group.unscheduledTasks}
+                        onReschedule={group.isPrimary || allowExternalEdits ? onReschedule : undefined}
+                        expanded
+                      />
+                    </div>
+                  )}
+                  {group.unscheduledMilestones.length > 0 && (
+                    <div data-testid="unscheduled-milestones-group">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-2">
+                        Milestones
+                      </div>
+                      <UnscheduledMilestoneList
+                        milestones={group.unscheduledMilestones}
+                        onUpdateMilestoneDate={
+                          group.isPrimary || allowExternalEdits ? onUpdateMilestoneDate : undefined
+                        }
+                        expanded
+                      />
+                    </div>
+                  )}
                 </div>
-                <UnscheduledMilestoneList
-                  milestones={unscheduledMilestones}
-                  onUpdateMilestoneDate={onUpdateMilestoneDate}
-                  expanded
-                />
-              </div>
-            )}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {totalUnscheduledTasks > 0 && (
+                <div data-testid="unscheduled-issues-group">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-2">Issues</div>
+                  <UnscheduledList tasks={allUnscheduledTasks} onReschedule={onReschedule} expanded />
+                </div>
+              )}
+              {unscheduledMilestones.length > 0 && (
+                <div data-testid="unscheduled-milestones-group">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-2">
+                    Milestones
+                  </div>
+                  <UnscheduledMilestoneList
+                    milestones={unscheduledMilestones}
+                    onUpdateMilestoneDate={onUpdateMilestoneDate}
+                    expanded
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     );
   }
+
+  const renderMilestoneDiamonds = (
+    items: Array<ClassifiedMilestone & { dayOffset: number }>,
+    lanes: Map<string, 0 | 1>,
+    canDrag: boolean,
+  ) =>
+    items.map((m) => {
+      const dragging = milestoneDrag?.id === m.id;
+      const dateLabel = draggedDateLabel(m);
+      const x = milestoneX(m);
+      const lane = lanes.get(m.id) ?? 0;
+      const labelText = dateLabel ?? m.name;
+      const width = estimateMilestoneWidth(labelText);
+      const flipLeft = isMilestoneLabelFlipped(x, totalDays * dayWidth, width);
+      const dateDisplay = m.isTargetImplicit
+        ? `~${m.effectiveTargetDate} (estimated from ${m.derivedIssueCount} ${m.derivedIssueCount === 1 ? 'issue' : 'issues'})`
+        : m.effectiveTargetDate;
+      const tooltip = canDrag
+        ? `${m.name} — ${dateDisplay} · drag to reschedule, click for details`
+        : `${m.name} — ${dateDisplay}`;
+      const ariaLabel = canDrag
+        ? `${m.name}, milestone target date ${dateDisplay}. Drag to reschedule, click for details.`
+        : `${m.name}, milestone target date ${dateDisplay}`;
+
+      return (
+        <div
+          key={m.id}
+          className="absolute select-none pointer-events-auto"
+          style={{
+            left: x,
+            top: lane === 0 ? 3 : 23,
+            height: 18,
+            zIndex: dragging ? 10 : 3,
+          }}
+        >
+          {/* Diamond interactive handle */}
+          <div
+            data-milestone-diamond={m.id}
+            data-milestone-implicit={m.isTargetImplicit ? 'true' : undefined}
+            role="button"
+            tabIndex={0}
+            className={`absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-accent rounded ${
+              canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+            }`}
+            onMouseDown={(e) => handleMilestoneMouseDown(e, m, canDrag)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                openMilestonePanel(m, issuesByMilestone.get(m.id) || []);
+              }
+            }}
+            title={tooltip}
+            aria-label={ariaLabel}
+          >
+            <span
+              className={`w-2.5 h-2.5 rotate-45 rounded-[2px] transition-transform ${
+                dragging
+                  ? 'bg-accent border-2 border-accent scale-125 shadow-md'
+                  : m.isTargetImplicit
+                    ? 'bg-amber-500/40 border border-dashed border-amber-500 opacity-80 hover:scale-125'
+                    : 'bg-amber-500 border border-amber-600 dark:border-amber-400 shadow-sm hover:scale-125'
+              }`}
+            />
+          </div>
+
+          {/* Milestone name beside the diamond */}
+          <span
+            className={`absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-[11px] max-w-[150px] truncate ${
+              flipLeft ? 'right-[11px] text-right' : 'left-[11px] text-left'
+            } ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
+              dragging
+                ? 'font-bold text-accent dark:text-accent'
+                : m.isTargetImplicit
+                  ? 'font-normal italic text-text-secondary hover:text-accent transition-colors'
+                  : 'font-medium text-text-primary hover:text-accent transition-colors'
+            }`}
+            onMouseDown={(e) => handleMilestoneMouseDown(e, m, canDrag)}
+            title={tooltip}
+          >
+            {labelText}
+          </span>
+        </div>
+      );
+    });
+
+  const renderTaskRow = (task: Task) => (
+    <GanttRow
+      key={task.id}
+      task={task}
+      depth={hierarchy.depthById.get(task.id) ?? 0}
+      childCount={hierarchy.childIdsById.get(task.id)?.length ?? 0}
+      showTreeGutter={hierarchy.childIdsById.size > 0}
+      collapsed={!ignoreCollapsed && collapsedParents.has(task.id)}
+      toggleLocked={ignoreCollapsed}
+      onToggleCollapse={toggleCollapsed}
+      chartStart={chartStart}
+      totalDays={totalDays}
+      today={today}
+      dayWidth={dayWidth}
+      timeScale={timeScale}
+      visibleColumns={visibleColumns}
+      colWidths={colWidths}
+      stickyOffsets={stickyColumnInfo.offsets}
+      lastFrozenColumn={stickyColumnInfo.lastFrozenKey}
+      onReschedule={onReschedule}
+      onRescheduleStart={onRescheduleStart}
+      onRescheduleRange={onRescheduleRange}
+      inlineEdit={inlineEdit}
+      onConnectStart={onCreateRelation ? handleConnectStart : undefined}
+      isConnecting={isConnecting}
+      depViolation={depViolations.get(task.id)}
+      baseline={baselines?.get(task.id)}
+      onReorder={onReorder}
+      isExternalReadOnly={Boolean(task.isExternal && !allowExternalEdits)}
+      isHighlighted={highlightedTaskIds?.has(task.id)}
+      isNarrow={isNarrowViewport}
+      daysOff={daysOff}
+      bgCells={bgCells}
+    />
+  );
 
   const thBase =
     'h-[52px] text-[11px] font-bold uppercase tracking-[0.07em] text-text-muted text-left border-b-2 border-border-primary bg-bg-header relative select-none border-r border-border-primary';
@@ -1075,7 +1354,7 @@ export default function GanttChart({
       className="h-full w-full bg-bg-primary overflow-auto print:overflow-visible print:border-0"
     >
       {/* Unscheduled section sits above the table, outside innerRef, so chart geometry is unchanged */}
-      {(unscheduledTasks.length > 0 || unscheduledMilestones.length > 0) && (
+      {(totalUnscheduledTasks > 0 || totalUnscheduledMilestones > 0) && (
         <div
           data-testid="unscheduled-section"
           data-export-hide
@@ -1118,21 +1397,21 @@ export default function GanttChart({
               <span className="font-medium">Unscheduled</span>
               <span
                 className="inline-flex items-center gap-1 text-xs text-text-muted bg-bg-hover rounded-[4px] px-1.5 py-0.5"
-                title={`${unscheduledTasks.length} unscheduled ${unscheduledTasks.length === 1 ? 'issue' : 'issues'}`}
+                title={`${totalUnscheduledTasks} unscheduled ${totalUnscheduledTasks === 1 ? 'issue' : 'issues'}`}
               >
                 <span data-testid="unscheduled-count" className="font-mono tabular-nums">
-                  {unscheduledTasks.length}
+                  {totalUnscheduledTasks}
                 </span>
-                <span>{unscheduledTasks.length === 1 ? 'issue' : 'issues'}</span>
+                <span>{totalUnscheduledTasks === 1 ? 'issue' : 'issues'}</span>
               </span>
               <span
                 className="inline-flex items-center gap-1 text-xs text-text-muted bg-bg-hover rounded-[4px] px-1.5 py-0.5"
-                title={`${unscheduledMilestones.length} unscheduled ${unscheduledMilestones.length === 1 ? 'milestone' : 'milestones'}`}
+                title={`${totalUnscheduledMilestones} unscheduled ${totalUnscheduledMilestones === 1 ? 'milestone' : 'milestones'}`}
               >
                 <span data-testid="unscheduled-milestones-count" className="font-mono tabular-nums">
-                  {unscheduledMilestones.length}
+                  {totalUnscheduledMilestones}
                 </span>
-                <span>{unscheduledMilestones.length === 1 ? 'milestone' : 'milestones'}</span>
+                <span>{totalUnscheduledMilestones === 1 ? 'milestone' : 'milestones'}</span>
               </span>
               <span className="text-[11px] text-text-muted ml-1">— no date set</span>
             </div>
@@ -1141,24 +1420,60 @@ export default function GanttChart({
 
           {unscheduledVisible && (
             <div data-testid="unscheduled-list-container" className="px-4 pb-4 max-h-[240px] overflow-y-auto space-y-3">
-              {unscheduledTasks.length > 0 && (
-                <div data-testid="unscheduled-issues-group">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
-                    Issues
+              {isUnscheduledGrouped ? (
+                unscheduledProjectGroups.map((group) => (
+                  <div key={group.id} data-unscheduled-project-group={group.id} className="space-y-2">
+                    <div className="text-xs font-semibold text-text-primary border-b border-border-primary/60 pb-1">
+                      {group.name}
+                    </div>
+                    {group.unscheduledTasks.length > 0 && (
+                      <div data-testid="unscheduled-issues-group">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
+                          Issues
+                        </div>
+                        <UnscheduledList
+                          tasks={group.unscheduledTasks}
+                          onReschedule={group.isPrimary || allowExternalEdits ? onReschedule : undefined}
+                        />
+                      </div>
+                    )}
+                    {group.unscheduledMilestones.length > 0 && (
+                      <div data-testid="unscheduled-milestones-group">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
+                          Milestones
+                        </div>
+                        <UnscheduledMilestoneList
+                          milestones={group.unscheduledMilestones}
+                          onUpdateMilestoneDate={
+                            group.isPrimary || allowExternalEdits ? onUpdateMilestoneDate : undefined
+                          }
+                        />
+                      </div>
+                    )}
                   </div>
-                  <UnscheduledList tasks={unscheduledTasks} onReschedule={onReschedule} />
-                </div>
-              )}
-              {unscheduledMilestones.length > 0 && (
-                <div data-testid="unscheduled-milestones-group">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
-                    Milestones
-                  </div>
-                  <UnscheduledMilestoneList
-                    milestones={unscheduledMilestones}
-                    onUpdateMilestoneDate={onUpdateMilestoneDate}
-                  />
-                </div>
+                ))
+              ) : (
+                <>
+                  {totalUnscheduledTasks > 0 && (
+                    <div data-testid="unscheduled-issues-group">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
+                        Issues
+                      </div>
+                      <UnscheduledList tasks={allUnscheduledTasks} onReschedule={onReschedule} />
+                    </div>
+                  )}
+                  {unscheduledMilestones.length > 0 && (
+                    <div data-testid="unscheduled-milestones-group">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
+                        Milestones
+                      </div>
+                      <UnscheduledMilestoneList
+                        milestones={unscheduledMilestones}
+                        onUpdateMilestoneDate={onUpdateMilestoneDate}
+                      />
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -1312,193 +1627,257 @@ export default function GanttChart({
             </tr>
           </thead>
           <tbody>
-            <tr data-milestone-row role="row">
-              {visibleColumns.map((key, i) => {
-                const stickyLeft = stickyColumnInfo.offsets[key];
-                const isSticky = stickyLeft !== undefined;
-                const isLastFrozen = key === stickyColumnInfo.lastFrozenKey;
-                const isFirstCol = i === 0;
+            {!isGroupedByProject ? (
+              <>
+                <tr data-milestone-row role="row">
+                  {visibleColumns.map((key, i) => {
+                    const stickyLeft = stickyColumnInfo.offsets[key];
+                    const isSticky = stickyLeft !== undefined;
+                    const isLastFrozen = key === stickyColumnInfo.lastFrozenKey;
+                    const isFirstCol = i === 0;
 
-                return (
+                    return (
+                      <td
+                        key={key}
+                        data-column-key={key}
+                        data-frozen={isSticky ? 'true' : undefined}
+                        className={`border-b-2 border-r border-border-primary align-middle overflow-hidden bg-bg-primary gantt-sticky-cell sticky ${
+                          key === 'task' ? 'px-[18px]' : 'px-3'
+                        } ${isSticky ? 'z-[8]' : 'z-[7]'} ${isFirstCol ? 'border-l-2 border-l-transparent' : ''} ${
+                          isLastFrozen ? 'border-r-border-secondary shadow-[2px_0_4px_-1px_rgba(0,0,0,0.2)]' : ''
+                        }`}
+                        style={{
+                          width: colWidths[key],
+                          minWidth: Math.min(getColumnDef(key).minWidth, colWidths[key]),
+                          maxWidth: colWidths[key],
+                          left: isSticky ? stickyLeft : undefined,
+                          top: headerHeight,
+                          height: MILESTONE_ROW_HEIGHT,
+                        }}
+                      >
+                        {key === 'task' && (
+                          <div className="flex items-center min-w-0">
+                            <span className="text-[12px] font-semibold text-text-secondary uppercase tracking-wider truncate">
+                              Milestones
+                            </span>
+                          </div>
+                        )}
+                      </td>
+                    );
+                  })}
                   <td
-                    key={key}
-                    data-column-key={key}
-                    data-frozen={isSticky ? 'true' : undefined}
-                    className={`border-b-2 border-r border-border-primary align-middle overflow-hidden bg-bg-primary gantt-sticky-cell sticky ${
-                      key === 'task' ? 'px-[18px]' : 'px-3'
-                    } ${isSticky ? 'z-[8]' : 'z-[7]'} ${isFirstCol ? 'border-l-2 border-l-transparent' : ''} ${
-                      isLastFrozen ? 'border-r-border-secondary shadow-[2px_0_4px_-1px_rgba(0,0,0,0.2)]' : ''
-                    }`}
+                    className="p-0 border-b-2 border-border-primary align-middle bg-bg-primary sticky z-[7]"
                     style={{
-                      width: colWidths[key],
-                      minWidth: Math.min(getColumnDef(key).minWidth, colWidths[key]),
-                      maxWidth: colWidths[key],
-                      left: isSticky ? stickyLeft : undefined,
                       top: headerHeight,
                       height: MILESTONE_ROW_HEIGHT,
                     }}
                   >
-                    {key === 'task' && (
-                      <div className="flex items-center min-w-0">
-                        <span className="text-[12px] font-semibold text-text-secondary uppercase tracking-wider truncate">
-                          Milestones
-                        </span>
+                    <div className="relative h-full" style={{ width: totalDays * dayWidth }}>
+                      {/* Background grid for panning and visual continuity */}
+                      <div data-timeline-background className="absolute inset-0 flex cursor-grab">
+                        {bottomCells.map((d, i) => {
+                          const isToday = timeScale === 'day' && d.isCurrent;
+                          return (
+                            <div
+                              key={i}
+                              className={`shrink-0 h-full border-r border-border-primary/30 ${
+                                isToday ? 'bg-accent/[0.08]' : d.isWeekend ? 'bg-bg-hover/30' : ''
+                              } ${d.dayOff ? 'nonwork-company' : ''}`}
+                              style={{ width: d.days * dayWidth }}
+                            />
+                          );
+                        })}
                       </div>
-                    )}
-                  </td>
-                );
-              })}
-              <td
-                className="p-0 border-b-2 border-border-primary align-middle bg-bg-primary sticky z-[7]"
-                style={{
-                  top: headerHeight,
-                  height: MILESTONE_ROW_HEIGHT,
-                }}
-              >
-                <div className="relative h-full" style={{ width: totalDays * dayWidth }}>
-                  {/* Background grid for panning and visual continuity */}
-                  <div data-timeline-background className="absolute inset-0 flex cursor-grab">
-                    {bottomCells.map((d, i) => {
-                      const isToday = timeScale === 'day' && d.isCurrent;
-                      return (
+
+                      {/* Today line marker */}
+                      {showTodayLine && (
                         <div
-                          key={i}
-                          className={`shrink-0 h-full border-r border-border-primary/30 ${
-                            isToday ? 'bg-accent/[0.08]' : d.isWeekend ? 'bg-bg-hover/30' : ''
-                          } ${d.dayOff ? 'nonwork-company' : ''}`}
-                          style={{ width: d.days * dayWidth }}
+                          className="absolute top-0 bottom-0 w-px bg-accent/50 pointer-events-none z-[1]"
+                          style={{ left: todayOffset * dayWidth + dayWidth / 2 }}
                         />
-                      );
-                    })}
-                  </div>
+                      )}
 
-                  {/* Today line marker */}
-                  {showTodayLine && (
-                    <div
-                      className="absolute top-0 bottom-0 w-px bg-accent/50 pointer-events-none z-[1]"
-                      style={{ left: todayOffset * dayWidth + dayWidth / 2 }}
-                    />
-                  )}
+                      {/* Staggered milestone diamonds and labels */}
+                      {renderMilestoneDiamonds(milestonesInRange, milestoneLanes, Boolean(onUpdateMilestoneDate))}
+                    </div>
+                  </td>
+                </tr>
+                {visibleRows.map(renderTaskRow)}
+              </>
+            ) : (
+              projectGroups.map((group) => {
+                const isGroupCollapsed = collapsedProjects.has(group.id);
+                const groupMilestonesInRange = group.scheduledMilestones
+                  .map((m) => {
+                    const mDate = new Date(m.effectiveTargetDate + 'T00:00:00');
+                    const dayOffset = daysBetween(chartStart, mDate);
+                    return { ...m, dayOffset };
+                  })
+                  .filter((m) => m.dayOffset >= 0 && m.dayOffset <= totalDays);
+                const groupLanes = assignMilestoneLanes(groupMilestonesInRange, dayWidth, totalDays * dayWidth);
+                const groupTaskUuids = new Set(group.tasks.map((t) => t.uuid));
+                const groupVisibleRows = isGroupCollapsed ? [] : visibleRows.filter((t) => groupTaskUuids.has(t.uuid));
 
-                  {/* Staggered milestone diamonds and labels */}
-                  {milestonesInRange.map((m) => {
-                    const dragging = milestoneDrag?.id === m.id;
-                    const dateLabel = draggedDateLabel(m);
-                    const x = milestoneX(m);
-                    const lane = milestoneLanes.get(m.id) ?? 0;
-                    const labelText = dateLabel ?? m.name;
-                    const width = estimateMilestoneWidth(labelText);
-                    const flipLeft = isMilestoneLabelFlipped(x, totalDays * dayWidth, width);
-                    const dateDisplay = m.isTargetImplicit
-                      ? `~${m.effectiveTargetDate} (estimated from ${m.derivedIssueCount} ${m.derivedIssueCount === 1 ? 'issue' : 'issues'})`
-                      : m.effectiveTargetDate;
-                    const tooltip = onUpdateMilestoneDate
-                      ? `${m.name} — ${dateDisplay} · drag to reschedule, click for details`
-                      : `${m.name} — ${dateDisplay}`;
-                    const ariaLabel = onUpdateMilestoneDate
-                      ? `${m.name}, milestone target date ${dateDisplay}. Drag to reschedule, click for details.`
-                      : `${m.name}, milestone target date ${dateDisplay}`;
+                const hasSummarySpan = Boolean(group.summaryStart && group.summaryEnd);
+                const summaryStartOffset = hasSummarySpan
+                  ? daysBetween(chartStart, new Date(group.summaryStart! + 'T00:00:00'))
+                  : 0;
+                const summaryEndOffset = hasSummarySpan
+                  ? daysBetween(chartStart, new Date(group.summaryEnd! + 'T00:00:00'))
+                  : 0;
+                const summaryLeft = summaryStartOffset * dayWidth;
+                const summaryWidth = Math.max((summaryEndOffset - summaryStartOffset + 1) * dayWidth, dayWidth);
 
-                    return (
-                      <div
-                        key={m.id}
-                        className="absolute select-none pointer-events-auto"
-                        style={{
-                          left: x,
-                          top: lane === 0 ? 3 : 23,
-                          height: 18,
-                          zIndex: dragging ? 10 : 2,
-                        }}
-                      >
-                        {/* Diamond interactive handle */}
-                        <div
-                          data-milestone-diamond={m.id}
-                          data-milestone-implicit={m.isTargetImplicit ? 'true' : undefined}
-                          role="button"
-                          tabIndex={0}
-                          className={`absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-accent rounded ${
-                            onUpdateMilestoneDate ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
-                          }`}
-                          onMouseDown={(e) => handleMilestoneMouseDown(e, m)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              openMilestonePanel(m, issuesByMilestone.get(m.id) || []);
-                            }
-                          }}
-                          title={tooltip}
-                          aria-label={ariaLabel}
-                        >
-                          <span
-                            className={`w-2.5 h-2.5 rotate-45 rounded-[2px] transition-transform ${
-                              dragging
-                                ? 'bg-accent border-2 border-accent scale-125 shadow-md'
-                                : m.isTargetImplicit
-                                  ? 'bg-amber-500/40 border border-dashed border-amber-500 opacity-80 hover:scale-125'
-                                  : 'bg-amber-500 border border-amber-600 dark:border-amber-400 shadow-sm hover:scale-125'
+                return (
+                  <Fragment key={group.id}>
+                    <tr
+                      data-project-group={group.id}
+                      data-project-collapsed={isGroupCollapsed ? 'true' : undefined}
+                      role="row"
+                      tabIndex={0}
+                      aria-label={`${group.name}, ${group.tasks.length} ${group.tasks.length === 1 ? 'issue' : 'issues'}`}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          (e.currentTarget.nextElementSibling as HTMLElement | null)?.focus();
+                        } else if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          (e.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
+                        } else if (e.key === 'Enter' || e.key === ' ') {
+                          if ((e.target as HTMLElement).closest('button')) return;
+                          e.preventDefault();
+                          toggleProjectCollapsed(group.id);
+                        }
+                      }}
+                      className="bg-bg-header/70 hover:bg-bg-hover/40 transition-colors"
+                    >
+                      {visibleColumns.map((key, i) => {
+                        const stickyLeft = stickyColumnInfo.offsets[key];
+                        const isSticky = stickyLeft !== undefined;
+                        const isLastFrozen = key === stickyColumnInfo.lastFrozenKey;
+                        const isFirstCol = i === 0;
+
+                        return (
+                          <td
+                            key={key}
+                            data-column-key={key}
+                            data-frozen={isSticky ? 'true' : undefined}
+                            className={`border-b border-r border-border-primary align-middle overflow-hidden bg-bg-header gantt-sticky-cell ${
+                              key === 'task' ? 'px-[18px]' : 'px-3'
+                            } ${isSticky ? 'sticky z-[5]' : 'relative z-[4]'} ${
+                              isFirstCol ? 'border-l-2 border-l-transparent' : ''
+                            } ${
+                              isLastFrozen ? 'border-r-border-secondary shadow-[2px_0_4px_-1px_rgba(0,0,0,0.2)]' : ''
                             }`}
-                          />
-                        </div>
+                            style={{
+                              width: colWidths[key],
+                              minWidth: Math.min(getColumnDef(key).minWidth, colWidths[key]),
+                              maxWidth: colWidths[key],
+                              left: isSticky ? stickyLeft : undefined,
+                              height: MILESTONE_ROW_HEIGHT,
+                            }}
+                          >
+                            {key === 'task' && (
+                              <div className="flex items-center gap-2 min-w-0">
+                                <button
+                                  type="button"
+                                  data-project-group-toggle={group.id}
+                                  aria-expanded={!isGroupCollapsed}
+                                  aria-label={`${isGroupCollapsed ? 'Expand' : 'Collapse'} ${group.name} (${group.tasks.length} ${group.tasks.length === 1 ? 'issue' : 'issues'})`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleProjectCollapsed(group.id);
+                                  }}
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center justify-center w-5 h-5 -ml-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                                >
+                                  <svg
+                                    width="12"
+                                    height="12"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    className="transition-transform duration-150"
+                                    style={{ transform: isGroupCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}
+                                  >
+                                    <polyline points="9 18 15 12 9 6" />
+                                  </svg>
+                                </button>
+                                <span className="text-[12px] font-semibold text-text-primary truncate">
+                                  {group.name}
+                                </span>
+                                <span
+                                  data-project-group-count={group.id}
+                                  className="text-[10.5px] font-mono tabular-nums text-text-muted bg-bg-hover rounded-[4px] px-1.5 py-0.5 shrink-0"
+                                >
+                                  {group.tasks.length}
+                                </span>
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td
+                        className="p-0 relative border-b border-border-primary align-middle bg-bg-header/40"
+                        style={{ height: MILESTONE_ROW_HEIGHT }}
+                      >
+                        <div className="relative h-full" style={{ width: totalDays * dayWidth }}>
+                          {/* Background grid shared across rows */}
+                          <div data-timeline-background className="absolute inset-0 flex cursor-grab">
+                            {bgCells.map((d, i) => (
+                              <div
+                                key={i}
+                                data-today-cell={d.isToday ? 'true' : undefined}
+                                className={`shrink-0 h-full border-r border-border-primary/30 ${
+                                  d.isToday ? 'bg-accent/[0.08]' : d.isWeekend ? 'bg-bg-hover/30' : ''
+                                }`}
+                                style={{ width: d.days * dayWidth }}
+                              />
+                            ))}
+                          </div>
 
-                        {/* Milestone name beside the diamond */}
-                        <span
-                          className={`absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-[11px] max-w-[150px] truncate ${
-                            flipLeft ? 'right-[11px] text-right' : 'left-[11px] text-left'
-                          } ${onUpdateMilestoneDate ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
-                            dragging
-                              ? 'font-bold text-accent dark:text-accent'
-                              : m.isTargetImplicit
-                                ? 'font-normal italic text-text-secondary hover:text-accent transition-colors'
-                                : 'font-medium text-text-primary hover:text-accent transition-colors'
-                          }`}
-                          onMouseDown={(e) => handleMilestoneMouseDown(e, m)}
-                          title={tooltip}
-                        >
-                          {labelText}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </td>
-            </tr>
-            {visibleRows.map((task) => (
-              <GanttRow
-                key={task.id}
-                task={task}
-                depth={hierarchy.depthById.get(task.id) ?? 0}
-                childCount={hierarchy.childIdsById.get(task.id)?.length ?? 0}
-                showTreeGutter={hierarchy.childIdsById.size > 0}
-                collapsed={!ignoreCollapsed && collapsedParents.has(task.id)}
-                toggleLocked={ignoreCollapsed}
-                onToggleCollapse={toggleCollapsed}
-                chartStart={chartStart}
-                totalDays={totalDays}
-                today={today}
-                dayWidth={dayWidth}
-                timeScale={timeScale}
-                visibleColumns={visibleColumns}
-                colWidths={colWidths}
-                stickyOffsets={stickyColumnInfo.offsets}
-                lastFrozenColumn={stickyColumnInfo.lastFrozenKey}
-                projectName={projectName}
-                onReschedule={onReschedule}
-                onRescheduleStart={onRescheduleStart}
-                onRescheduleRange={onRescheduleRange}
-                inlineEdit={inlineEdit}
-                onConnectStart={onCreateRelation ? handleConnectStart : undefined}
-                isConnecting={isConnecting}
-                depViolation={depViolations.get(task.id)}
-                baseline={baselines?.get(task.id)}
-                onReorder={onReorder}
-                isExternalReadOnly={Boolean(task.isExternal && !allowExternalEdits)}
-                onSelectProject={onSelectProject}
-                isHighlighted={highlightedTaskIds?.has(task.id)}
-                isNarrow={isNarrowViewport}
-                daysOff={daysOff}
-                bgCells={bgCells}
-              />
-            ))}
+                          {/* Today line marker */}
+                          {showTodayLine && (
+                            <div
+                              data-today-line
+                              className="absolute top-0 bottom-0 w-px bg-accent/50 pointer-events-none z-[1]"
+                              style={{ left: todayOffset * dayWidth + dayWidth / 2 }}
+                            />
+                          )}
+
+                          {/* Project summary span bar (also serves as collapsed arrow anchor) */}
+                          {hasSummarySpan && (
+                            <div
+                              data-task-bar={projectBarId(group.id)}
+                              data-project-summary-bar={group.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleProjectCollapsed(group.id);
+                              }}
+                              onMouseDown={(e) => e.stopPropagation()}
+                              title={`${group.name}: ${group.summaryStart} → ${group.summaryEnd}`}
+                              className="absolute top-1/2 -translate-y-1/2 h-[22px] rounded-[4px] bg-bg-hover/90 border border-border-secondary/80 z-[2] cursor-pointer hover:border-accent/60 transition-colors"
+                              style={{ left: summaryLeft, width: summaryWidth }}
+                            />
+                          )}
+
+                          {/* Project milestone diamonds */}
+                          {renderMilestoneDiamonds(
+                            groupMilestonesInRange,
+                            groupLanes,
+                            Boolean(onUpdateMilestoneDate) && (group.isPrimary || allowExternalEdits),
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                    {groupVisibleRows.map(renderTaskRow)}
+                  </Fragment>
+                );
+              })
+            )}
           </tbody>
         </table>
 

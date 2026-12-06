@@ -463,5 +463,28 @@ describe('reorderWithinHierarchy', () => {
       const hiddenChild = new Set(['u-A', 'u-B', 'u-C']);
       expect(uuids(reorderWithinHierarchy(all, 'u-A', 'u-C', true, hiddenChild))).toEqual(['B', 'C', 'A', 'A1', 'A2']);
     });
+
+    it('rejects cross-project reordering while allowing reordering within the same project', () => {
+      const multi = [
+        makeTask({ id: 'ENG-1', uuid: 'u-e1', projectId: 'proj-1' }),
+        makeTask({ id: 'ENG-2', uuid: 'u-e2', projectId: 'proj-1' }),
+        makeTask({ id: 'CTRL-1', uuid: 'u-c1', projectId: 'proj-2', isExternal: true }),
+        makeTask({ id: 'CTRL-2', uuid: 'u-c2', projectId: 'proj-2', isExternal: true }),
+      ];
+      expect(reorderWithinHierarchy(multi, 'u-e1', 'u-c1', true)).toBeNull();
+      expect(reorderWithinHierarchy(multi, 'u-c1', 'u-e1', false)).toBeNull();
+      expect(reorderWithinHierarchy(multi, 'u-c1', 'u-c2', true)?.map((u) => u)).toEqual([
+        'u-e1',
+        'u-e2',
+        'u-c2',
+        'u-c1',
+      ]);
+      expect(reorderWithinHierarchy(multi, 'u-e1', 'u-e2', true)?.map((u) => u)).toEqual([
+        'u-e2',
+        'u-e1',
+        'u-c1',
+        'u-c2',
+      ]);
+    });
   });
 });

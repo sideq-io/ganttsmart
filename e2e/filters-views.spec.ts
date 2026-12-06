@@ -1923,8 +1923,11 @@ test.describe('GanttSmart GCP app', () => {
     await pickerButton.click();
     await expect(picker).toBeVisible();
 
+    // Project column is removed from the ColumnPicker
+    await expect(picker.getByRole('checkbox', { name: 'Project' })).toHaveCount(0);
+
     // Every optional column can be shown, and lands in the canonical order
-    for (const label of ['Start date', 'Priority', 'Project', 'Sub-issue progress']) {
+    for (const label of ['Start date', 'Priority', 'Sub-issue progress']) {
       await picker.getByRole('checkbox', { name: label }).check();
     }
     expect(await headerLabels()).toEqual([
@@ -1935,10 +1938,8 @@ test.describe('GanttSmart GCP app', () => {
       'START',
       'DUE',
       'PRIORITY',
-      'PROJECT',
       'SUB-ISSUES',
     ]);
-    await expect(page.locator('tr[data-task-id="ENG-101"]')).toContainText('Demo Project');
     await expect(page.locator('tr[data-task-id="ENG-101"] td').nth(0)).toContainText('ENG-101');
 
     // ...and hidden again
@@ -1953,7 +1954,7 @@ test.describe('GanttSmart GCP app', () => {
     await picker.getByRole('checkbox', { name: 'Status' }).check();
 
     // The last optional column can't be hidden: that would leave only the issue column
-    for (const label of ['Assignee', 'Status', 'Start date', 'Due date', 'Priority', 'Project', 'Sub-issue progress']) {
+    for (const label of ['Assignee', 'Status', 'Start date', 'Due date', 'Priority', 'Sub-issue progress']) {
       await picker.getByRole('checkbox', { name: label }).uncheck();
     }
     expect(await headerLabels()).toEqual(['ID', 'ISSUE']);
@@ -1963,7 +1964,7 @@ test.describe('GanttSmart GCP app', () => {
 
     // Back to a full set for the resize and reload checks below
     await page.getByRole('button', { name: 'Reset to defaults' }).click();
-    for (const label of ['Start date', 'Priority', 'Project', 'Sub-issue progress']) {
+    for (const label of ['Start date', 'Priority', 'Sub-issue progress']) {
       await picker.getByRole('checkbox', { name: label }).check();
     }
     await page.keyboard.press('Escape');
@@ -1989,7 +1990,6 @@ test.describe('GanttSmart GCP app', () => {
       'START',
       'DUE',
       'PRIORITY',
-      'PROJECT',
       'SUB-ISSUES',
     ]);
     expect((await headers.nth(3).boundingBox())!.width).toBeCloseTo(after.width, 0);
@@ -2523,11 +2523,9 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.locator('tr[data-task-id="LOC-310"] td[data-column-key="task"] svg[aria-label]')).toHaveCount(0);
     await expect(page.locator('tr[data-task-id="LOC-300"] td[data-column-key="task"]')).not.toContainText(/\d\/\d/);
 
-    // The external row shows its project badge alongside the warning and dot without being squeezed out
-    const badgeBox = (await page
-      .locator('tr[data-task-id="CTRL-42"] td[data-column-key="task"] [data-external-project-jump]')
-      .boundingBox())!;
-    expect(badgeBox.width).toBeGreaterThan(20);
+    // External rows are grouped under their project header instead of showing an inline project pill
+    await expect(page.locator('tr[data-project-group="proj-2"]')).toContainText('Controls and Instrumentation Rollout');
+    await expect(page.locator('[data-external-project-jump]')).toHaveCount(0);
 
     // Renaming hides the project badge, warning, and status dot so the input gets all available room,
     // and they return afterwards.
@@ -2594,20 +2592,14 @@ test.describe('GanttSmart GCP app', () => {
     await editExternalBtn.click();
     await expect(page.getByRole('button', { name: 'Editing external' })).toHaveAttribute('aria-pressed', 'true');
 
-    // Renaming an external row hides its project badge and status dot so the input gets the room
-    const ctrlBadge = page.locator(
-      'tr[data-task-id="CTRL-42"] td[data-column-key="task"] [data-external-project-jump]',
-    );
-    await expect(ctrlBadge).toBeVisible();
+    // Renaming an external row hides its status dot so the input gets the room
     await expect(page.locator('[data-status-bubble="CTRL-42"]')).toBeVisible();
     await page.locator('[data-task-title="CTRL-42"]').dblclick();
     const ctrlInput = page.locator('input[data-inline-edit="title"]');
     await expect(ctrlInput).toBeFocused();
-    await expect(ctrlBadge).toHaveCount(0);
     await expect(page.locator('[data-status-bubble="CTRL-42"]')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(ctrlInput).toHaveCount(0);
-    await expect(ctrlBadge).toBeVisible();
     await expect(page.locator('[data-status-bubble="CTRL-42"]')).toBeVisible();
 
     // Lock external editing again

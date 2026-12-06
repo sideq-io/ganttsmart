@@ -280,6 +280,9 @@ export function reorderWithinHierarchy(
   const target = byUuid.get(targetUuid);
   if (!dragged || !target) return null;
 
+  const projectKeyOf = (t: Task): string =>
+    t.isExternal ? t.projectId || t.projectName || '__external__' : t.projectId || '__local__';
+
   const shownParent = (t: Task): string | undefined => hierarchy.parentById.get(t.id);
 
   const draggedParent = shownParent(dragged);
@@ -289,6 +292,7 @@ export function reorderWithinHierarchy(
     anchor = up ? byId.get(up) : undefined;
   }
   if (!anchor || anchor.id === dragged.id) return null;
+  if (projectKeyOf(dragged) !== projectKeyOf(anchor)) return null;
 
   const isDescendantOf = (t: Task, ancestorId: string) => {
     for (let up = hierarchy.parentById.get(t.id); up; up = hierarchy.parentById.get(up)) {

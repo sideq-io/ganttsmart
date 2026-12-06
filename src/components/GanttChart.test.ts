@@ -394,3 +394,120 @@ describe('GanttChart column header filters', () => {
     expect(html).toContain('<button type="button" class="px-2 py-1 bg-bg-hover');
   });
 });
+
+describe('GanttChart project grouping (IT-172)', () => {
+  const localTask = makeTask({
+    id: 'COMM-1',
+    uuid: 'u-comm-1',
+    projectId: 'proj-1',
+    projectName: 'Commissioning',
+    startDate: '2026-05-01',
+    due: '2026-05-15',
+  });
+  const extTask = makeTask({
+    id: 'CTRL-1',
+    uuid: 'u-ctrl-1',
+    isExternal: true,
+    projectId: 'proj-2',
+    projectName: 'Controls',
+    startDate: '2026-05-03',
+    due: '2026-05-12',
+  });
+
+  it('groups rows by project, hides the top milestone row, and renders project summary bars + milestones when 2+ projects are visible', () => {
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [localTask, extTask],
+        unscheduledTasks: [],
+        milestones: [baseMilestone],
+        projectId: 'proj-1',
+        projectName: 'Commissioning',
+        projectStartDate: '2026-05-01',
+        projectTargetDate: '2026-05-20',
+        externalProjects: [
+          {
+            id: 'proj-2',
+            name: 'Controls',
+            startDate: '2026-05-02',
+            targetDate: '2026-05-18',
+            milestones: [{ id: 'ms-ext-1', name: 'PLC Freeze', targetDate: '2026-05-11' }],
+          },
+        ],
+        loading: false,
+        error: '',
+        dayWidth: 30,
+      }),
+    );
+
+    expect(html).not.toContain('data-milestone-row');
+    expect(html).toContain('data-project-group="proj-1"');
+    expect(html).toContain('data-project-group="proj-2"');
+    expect(html).toContain('data-project-summary-bar="proj-1"');
+    expect(html).toContain('data-project-summary-bar="proj-2"');
+    expect(html).toContain('data-task-bar="project-group:proj-1"');
+    expect(html).toContain('data-task-bar="project-group:proj-2"');
+    expect(html).toContain('data-milestone-diamond="ms-1"');
+    expect(html).toContain('data-milestone-diamond="ms-ext-1"');
+    expect(html).toContain('PLC Freeze');
+    expect(html).not.toContain('data-external-project-jump');
+  });
+
+  it('groups unscheduled issues and milestones by project when 2+ projects have unscheduled items', () => {
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [localTask, extTask],
+        unscheduledTasks: [makeUnscheduledTask('COMM-2', 'u-comm-2', 'Local Unsched')],
+        externalUnscheduledTasks: [
+          makeTask({
+            id: 'CTRL-2',
+            uuid: 'u-ctrl-2',
+            title: 'Ext Unsched',
+            due: '',
+            startDate: null,
+            isExternal: true,
+            projectId: 'proj-2',
+            projectName: 'Controls',
+          }),
+        ],
+        milestones: [{ id: 'ms-unsched', name: 'Local Unsched MS', targetDate: null }],
+        projectId: 'proj-1',
+        projectName: 'Commissioning',
+        externalProjects: [
+          {
+            id: 'proj-2',
+            name: 'Controls',
+            startDate: null,
+            targetDate: null,
+            milestones: [{ id: 'ms-ext-unsched', name: 'Controls Unsched MS', targetDate: null }],
+          },
+        ],
+        loading: false,
+        error: '',
+        dayWidth: 30,
+      }),
+    );
+
+    expect(html).toContain('data-unscheduled-project-group="proj-1"');
+    expect(html).toContain('data-unscheduled-project-group="proj-2"');
+    expect(html).toContain('Local Unsched MS');
+    expect(html).toContain('Controls Unsched MS');
+  });
+
+  it('stays flat with the top milestone row when only 1 project is visible', () => {
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [localTask],
+        unscheduledTasks: [],
+        milestones: [baseMilestone],
+        projectId: 'proj-1',
+        projectName: 'Commissioning',
+        loading: false,
+        error: '',
+        dayWidth: 30,
+      }),
+    );
+
+    expect(html).toContain('data-milestone-row');
+    expect(html).not.toContain('data-project-group=');
+  });
+});

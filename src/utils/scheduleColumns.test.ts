@@ -46,9 +46,10 @@ describe('column definitions', () => {
     expect(keys.indexOf('id')).toBeLessThan(keys.indexOf('task'));
   });
 
-  it('offers start date, priority, project and sub-issue progress as extras', () => {
+  it('offers start date, priority and sub-issue progress as extras (Project column removed)', () => {
     const optional = COLUMN_DEFS.filter((c) => !DEFAULT_VISIBLE_COLUMNS.includes(c.key)).map((c) => c.key);
-    expect(optional).toEqual(['start', 'priority', 'project', 'progress']);
+    expect(optional).toEqual(['start', 'priority', 'progress']);
+    expect(COLUMN_DEFS.some((c) => (c.key as string) === 'project')).toBe(false);
   });
 });
 
@@ -61,8 +62,8 @@ describe('normalizeVisibleColumns', () => {
     expect(normalizeVisibleColumns(['due', 'id'])).toContain('task');
   });
 
-  it('drops unknown keys', () => {
-    expect(normalizeVisibleColumns(['task', 'due', 'nonsense', 42])).toEqual(['task', 'due']);
+  it('drops unknown and legacy project keys', () => {
+    expect(normalizeVisibleColumns(['task', 'due', 'project', 'nonsense', 42])).toEqual(['task', 'due']);
   });
 
   it('falls back to the defaults for unusable values', () => {

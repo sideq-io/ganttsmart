@@ -20,7 +20,7 @@ import {
   updateMilestoneTargetDate,
 } from '@/api/linear';
 import { toast, toastError, toastSuccess } from '@/components/toastStore';
-import type { AssignableUser, Filters, Milestone, DayOff, Project, Task, WorkflowState } from '@/types';
+import type { AssignableUser, DayOff, Filters, Milestone, Project, ProjectSummary, Task, WorkflowState } from '@/types';
 import { buildProjectDeepLink, resolveProjectId } from '@/utils/projectDeepLink';
 import { clampDayWidth, DEFAULT_DAY_WIDTH, deriveTimeScale, ZOOM_STEP, zoomDayWidth } from '@/utils/timelineZoom';
 import { filterExternalTasks, mergeTasksWithExternalOrder, pruneUnlinkedExternalTasks } from '@/utils/crossProject';
@@ -82,7 +82,9 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [projectName, setProjectName] = useState('');
+  const [projectStartDate, setProjectStartDate] = useState<string | null>(null);
   const [projectTargetDate, setProjectTargetDate] = useState<string | null>(null);
+  const [externalProjects, setExternalProjects] = useState<ProjectSummary[]>([]);
   const [linearProjectUrl, setLinearProjectUrl] = useState<string | null>(null);
   const [projectExternalLinks, setProjectExternalLinks] = useState<ProjectExternalLink[]>([]);
   const [linkingToLinear, setLinkingToLinear] = useState(false);
@@ -188,7 +190,15 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
       if (draggedUuid === targetUuid) return;
       const order = reorderWithinHierarchy(orderedAllTasks, draggedUuid, targetUuid, placeAfter, visibleUuids);
       if (!order) {
-        toast('Sub-issues can only be reordered within their parent');
+        const dragged = orderedAllTasks.find((t) => t.uuid === draggedUuid);
+        const target = orderedAllTasks.find((t) => t.uuid === targetUuid);
+        const projectKeyOf = (t: Task): string =>
+          t.isExternal ? t.projectId || t.projectName || '__external__' : t.projectId || '__local__';
+        if (dragged && target && projectKeyOf(dragged) !== projectKeyOf(target)) {
+          toast('Issues can only be reordered within their project');
+        } else {
+          toast('Sub-issues can only be reordered within their parent');
+        }
         return;
       }
       setCustomOrder(order);
@@ -307,8 +317,10 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
       setExternalTasks(result.externalTasks);
       setExternalUnscheduledTasks(result.externalUnscheduledTasks);
       setProjectName(result.projectName);
+      setProjectStartDate(result.projectStartDate ?? null);
       setProjectTargetDate(result.projectTargetDate ?? null);
       setMilestones(result.milestones);
+      setExternalProjects(result.externalProjects ?? []);
       setLastSynced(new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }));
     } catch (e) {
       // Auto-disconnect on auth expiry, otherwise silent
@@ -331,8 +343,10 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
         setExternalTasks(result.externalTasks);
         setExternalUnscheduledTasks(result.externalUnscheduledTasks);
         setProjectName(result.projectName);
+        setProjectStartDate(result.projectStartDate ?? null);
         setProjectTargetDate(result.projectTargetDate ?? null);
         setMilestones(result.milestones);
+        setExternalProjects(result.externalProjects ?? []);
         setLastSynced(new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }));
         const teamIds = [
           ...new Set([...result.tasks, ...result.unscheduledTasks].map((t) => t.teamId).filter(Boolean)),
@@ -362,6 +376,7 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
         setUnscheduledTasks([]);
         setExternalTasks([]);
         setExternalUnscheduledTasks([]);
+        setExternalProjects([]);
         setMilestones([]);
         if (msg.includes('authentication expired')) {
           toastError('Linear session expired. Reconnecting...');
@@ -402,6 +417,8 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
       setProjectExternalLinks([]);
       setExternalTasks([]);
       setExternalUnscheduledTasks([]);
+      setExternalProjects([]);
+      setProjectStartDate(null);
       setAllowExternalEdits(false);
       localStorage.setItem('linear_selected_project', id);
       setFilters({
@@ -1268,7 +1285,9 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
     projects,
     selectedProjectId,
     projectName,
+    projectStartDate,
     projectTargetDate,
+    externalProjects,
     linearProjectUrl,
     isLinkedInLinear,
     linkingToLinear,

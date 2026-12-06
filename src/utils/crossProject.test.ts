@@ -38,7 +38,7 @@ function defaultFilters(overrides: Partial<Filters> = {}): Filters {
 }
 
 describe('mergeTasksWithExternalOrder', () => {
-  it('places external blockers directly above the local task they block and external blocked tasks directly below', () => {
+  it('keeps primary project tasks first and groups external tasks by project sorted alphabetically', () => {
     const local1 = makeTask({ id: 'ENG-1', blockedBy: ['CTRL-1'], blocks: ['COMM-1'] });
     const local2 = makeTask({ id: 'ENG-2' });
     const extBlocker = makeTask({
@@ -56,59 +56,37 @@ describe('mergeTasksWithExternalOrder', () => {
       blockedBy: ['ENG-1'],
     });
 
-    const ordered = mergeTasksWithExternalOrder([local1, local2], [extBlocked, extBlocker], []);
-    expect(ordered.map((t) => t.id)).toEqual(['CTRL-1', 'ENG-1', 'COMM-1', 'ENG-2']);
+    const ordered = mergeTasksWithExternalOrder([local1, local2], [extBlocker, extBlocked], []);
+    expect(ordered.map((t) => t.id)).toEqual(['ENG-1', 'ENG-2', 'COMM-1', 'CTRL-1']);
   });
 
-  it('keeps multiple unpositioned external tasks sorted around their linked local task', () => {
-    const local1 = makeTask({ id: 'ENG-1', blockedBy: ['CTRL-2', 'CTRL-1'], blocks: ['COMM-2', 'COMM-1'] });
-    const extBlocker1 = makeTask({
+  it('orders external tasks within each project group by customOrder and default priority/due', () => {
+    const local1 = makeTask({ id: 'ENG-1' });
+    const ctrl1 = makeTask({
       id: 'CTRL-1',
       priorityVal: 1,
       isExternal: true,
-      blocks: ['ENG-1'],
+      projectId: 'proj-ctrl',
+      projectName: 'Controls',
     });
-    const extBlocker2 = makeTask({
+    const ctrl2 = makeTask({
       id: 'CTRL-2',
       priorityVal: 3,
       isExternal: true,
-      blocks: ['ENG-1'],
-    });
-    const extBlocked1 = makeTask({
-      id: 'COMM-1',
-      priorityVal: 1,
-      isExternal: true,
-      blockedBy: ['ENG-1'],
-    });
-    const extBlocked2 = makeTask({
-      id: 'COMM-2',
-      priorityVal: 3,
-      isExternal: true,
-      blockedBy: ['ENG-1'],
+      projectId: 'proj-ctrl',
+      projectName: 'Controls',
     });
 
-    const ordered = mergeTasksWithExternalOrder([local1], [extBlocker2, extBlocked2, extBlocker1, extBlocked1], []);
-    expect(ordered.map((t) => t.id)).toEqual(['CTRL-1', 'CTRL-2', 'ENG-1', 'COMM-1', 'COMM-2']);
-  });
+    const defaultOrdered = mergeTasksWithExternalOrder([local1], [ctrl2, ctrl1], []);
+    expect(defaultOrdered.map((t) => t.id)).toEqual(['ENG-1', 'CTRL-1', 'CTRL-2']);
 
-  it('respects customOrder when ghost rows have been manually moved up or down', () => {
-    const local1 = makeTask({ id: 'ENG-1', blockedBy: ['CTRL-1'] });
-    const local2 = makeTask({ id: 'ENG-2' });
-    const ext = makeTask({ id: 'CTRL-1', isExternal: true, blocks: ['ENG-1'] });
-
-    // User moved CTRL-1 down to the bottom below ENG-2
-    const ordered = mergeTasksWithExternalOrder([local1, local2], [ext], ['uuid-ENG-1', 'uuid-ENG-2', 'uuid-CTRL-1']);
-    expect(ordered.map((t) => t.id)).toEqual(['ENG-1', 'ENG-2', 'CTRL-1']);
-  });
-
-  it('slots newly added external tasks inline even when local tasks already have a customOrder', () => {
-    const local1 = makeTask({ id: 'ENG-1' });
-    const local2 = makeTask({ id: 'ENG-2', blockedBy: ['CTRL-1'] });
-    const ext = makeTask({ id: 'CTRL-1', isExternal: true, blocks: ['ENG-2'] });
-
-    // User previously reordered ENG-2 above ENG-1; CTRL-1 is new and not in customOrder
-    const ordered = mergeTasksWithExternalOrder([local1, local2], [ext], ['uuid-ENG-2', 'uuid-ENG-1']);
-    expect(ordered.map((t) => t.id)).toEqual(['CTRL-1', 'ENG-2', 'ENG-1']);
+    // Custom order reorders within Controls without mixing into primary project
+    const customOrdered = mergeTasksWithExternalOrder(
+      [local1],
+      [ctrl1, ctrl2],
+      ['uuid-CTRL-2', 'uuid-ENG-1', 'uuid-CTRL-1'],
+    );
+    expect(customOrdered.map((t) => t.id)).toEqual(['ENG-1', 'CTRL-2', 'CTRL-1']);
   });
 
   it('returns local tasks in customOrder when there are no external tasks', () => {

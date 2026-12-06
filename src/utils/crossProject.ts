@@ -2,66 +2,38 @@ import type { Filters, Task } from '@/types';
 import { applyCustomOrder, isTaskDone, sortTasks } from './tasks';
 
 /**
- * Combine local project tasks with cross-project dependency ghost tasks in display order:
- * - Tasks (local or external) present in `customOrder` keep their saved relative order.
- * - Unpositioned local tasks are appended after positioned tasks (preserving `applyCustomOrder`).
- * - Unpositioned external tasks are placed inline next to their linked local task:
- *   directly above the first local task they block, or directly below the first local task
- *   that blocks them.
+ * Combine local project tasks with cross-project dependency tasks, grouped by project:
+ * - Primary project (`localTasks`) comes first, ordered via `customOrder`.
+ * - External projects follow, sorted alphabetically by project name, with tasks inside
+ *   each project ordered via `customOrder` (and unpositioned tasks sorted by default priority/due).
  */
 export function mergeTasksWithExternalOrder(localTasks: Task[], externalTasks: Task[], customOrder: string[]): Task[] {
+  const orderedLocals = applyCustomOrder(localTasks, customOrder);
   if (externalTasks.length === 0) {
-    return applyCustomOrder(localTasks, customOrder);
+    return orderedLocals;
   }
 
-  const orderPos = new Map(customOrder.map((uuid, i) => [uuid, i]));
-
-  const positioned: Task[] = [];
-  const unpositionedLocals: Task[] = [];
-  const unpositionedExternals: Task[] = [];
-
-  for (const t of localTasks) {
-    if (orderPos.has(t.uuid)) positioned.push(t);
-    else unpositionedLocals.push(t);
-  }
-
+  const byProject = new Map<string, { name: string; tasks: Task[] }>();
   for (const ext of externalTasks) {
-    if (orderPos.has(ext.uuid)) positioned.push(ext);
-    else unpositionedExternals.push(ext);
+    const key = ext.projectId || ext.projectName || '__external__';
+    const name = ext.projectName || 'External';
+    let entry = byProject.get(key);
+    if (!entry) {
+      entry = { name, tasks: [] };
+      byProject.set(key, entry);
+    }
+    entry.tasks.push(ext);
   }
 
-  positioned.sort((a, b) => orderPos.get(a.uuid)! - orderPos.get(b.uuid)!);
+  const sortedGroups = [...byProject.entries()].sort(([ka, a], [kb, b]) => {
+    const cmp = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    return cmp !== 0 ? cmp : ka.localeCompare(kb);
+  });
 
-  const result: Task[] = [...positioned, ...unpositionedLocals];
-  const sortedUnpositionedExt = sortTasks(unpositionedExternals);
-
-  for (const ext of sortedUnpositionedExt) {
-    const blocksLocalIdx = result.findIndex(
-      (t) => !t.isExternal && (ext.blocks.includes(t.id) || t.blockedBy.includes(ext.id)),
-    );
-    if (blocksLocalIdx !== -1) {
-      result.splice(blocksLocalIdx, 0, ext);
-      continue;
-    }
-
-    const blockedByLocalIdx = result.findIndex(
-      (t) => !t.isExternal && (ext.blockedBy.includes(t.id) || t.blocks.includes(ext.id)),
-    );
-    if (blockedByLocalIdx !== -1) {
-      const anchor = result[blockedByLocalIdx];
-      let insertIdx = blockedByLocalIdx + 1;
-      while (
-        insertIdx < result.length &&
-        result[insertIdx].isExternal &&
-        (result[insertIdx].blockedBy.includes(anchor.id) || anchor.blocks.includes(result[insertIdx].id))
-      ) {
-        insertIdx++;
-      }
-      result.splice(insertIdx, 0, ext);
-      continue;
-    }
-
-    result.push(ext);
+  const result: Task[] = [...orderedLocals];
+  for (const [, group] of sortedGroups) {
+    const orderedGroup = applyCustomOrder(sortTasks(group.tasks), customOrder);
+    result.push(...orderedGroup);
   }
 
   return result;

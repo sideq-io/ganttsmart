@@ -1022,4 +1022,136 @@ describe('useLinearData unified mutations and undo', () => {
     // State correctly reflects the undone revert (2026-03-05)
     expect(result.current.tasks.find((t) => t.uuid === 'u-1')?.due).toBe('2026-03-05');
   });
+
+  it('exposes projectStartDate and externalProjects from loadIssues and silentRefresh', async () => {
+    mockLinear.fetchIssues.mockReset();
+    const extProjectsInitial = [
+      {
+        id: 'proj-ext-1',
+        name: 'Controls',
+        startDate: '2026-02-15',
+        targetDate: '2026-03-25',
+        milestones: [{ id: 'ms-ext-1', name: 'PLC Ready', targetDate: '2026-03-10' }],
+      },
+    ];
+    mockLinear.fetchIssues.mockResolvedValueOnce({
+      tasks: [makeTask({ id: 'ENG-1', uuid: 'u-1', projectId: 'proj-1', projectName: 'Project Alpha' })],
+      unscheduledTasks: [],
+      externalTasks: [
+        makeTask({
+          id: 'CTRL-1',
+          uuid: 'u-ext-1',
+          isExternal: true,
+          projectId: 'proj-ext-1',
+          projectName: 'Controls',
+          blocks: ['ENG-1'],
+        }),
+      ],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      projectStartDate: '2026-02-01',
+      projectTargetDate: '2026-04-01',
+      milestones: [],
+      externalProjects: extProjectsInitial,
+    });
+
+    const { result } = await renderHook(() => useLinearData('token-123'));
+
+    expect(result.current.projectStartDate).toBe('2026-02-01');
+    expect(result.current.projectTargetDate).toBe('2026-04-01');
+    expect(result.current.externalProjects).toEqual(extProjectsInitial);
+
+    // silentRefresh via visibilitychange updates projectStartDate and externalProjects
+    const extProjectsRefreshed = [
+      {
+        id: 'proj-ext-1',
+        name: 'Controls',
+        startDate: '2026-02-20',
+        targetDate: '2026-03-30',
+        milestones: [],
+      },
+    ];
+    mockLinear.fetchIssues.mockResolvedValueOnce({
+      tasks: [makeTask({ id: 'ENG-1', uuid: 'u-1', projectId: 'proj-1', projectName: 'Project Alpha' })],
+      unscheduledTasks: [],
+      externalTasks: [],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      projectStartDate: '2026-02-10',
+      projectTargetDate: '2026-04-15',
+      milestones: [],
+      externalProjects: extProjectsRefreshed,
+    });
+
+    await act(async () => {
+      visibilityListener?.();
+    });
+
+    expect(result.current.projectStartDate).toBe('2026-02-10');
+    expect(result.current.externalProjects).toEqual(extProjectsRefreshed);
+  });
+
+  it('rejects cross-project reorderTask with project toast while keeping sub-issue parent toast for same-project moves', async () => {
+    mockLinear.fetchIssues.mockReset();
+    mockLinear.fetchIssues.mockResolvedValueOnce({
+      tasks: [
+        makeTask({ id: 'ENG-1', uuid: 'u-1', projectId: 'proj-1', projectName: 'Project Alpha' }),
+        makeTask({
+          id: 'ENG-2',
+          uuid: 'u-2',
+          parentId: 'ENG-1',
+          projectId: 'proj-1',
+          projectName: 'Project Alpha',
+        }),
+        makeTask({ id: 'ENG-3', uuid: 'u-3', projectId: 'proj-1', projectName: 'Project Alpha' }),
+      ],
+      unscheduledTasks: [],
+      externalTasks: [
+        makeTask({
+          id: 'CTRL-1',
+          uuid: 'u-ext-1',
+          isExternal: true,
+          projectId: 'proj-ctrl',
+          projectName: 'Controls',
+          blocks: ['ENG-1'],
+        }),
+        makeTask({
+          id: 'OPS-1',
+          uuid: 'u-ext-2',
+          isExternal: true,
+          projectId: 'proj-ops',
+          projectName: 'Operations',
+          blocks: ['ENG-3'],
+        }),
+      ],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      projectStartDate: null,
+      projectTargetDate: null,
+      milestones: [],
+      externalProjects: [],
+    });
+
+    const { result } = await renderHook(() => useLinearData('token-123'));
+
+    // Cross-project: local task -> external task
+    act(() => {
+      result.current.reorderTask('u-1', 'u-ext-1', false);
+    });
+    expect(toastMocks.toast).toHaveBeenCalledWith('Issues can only be reordered within their project');
+
+    // Cross-project: external task -> different external project task
+    toastMocks.toast.mockClear();
+    act(() => {
+      result.current.reorderTask('u-ext-1', 'u-ext-2', true);
+    });
+    expect(toastMocks.toast).toHaveBeenCalledWith('Issues can only be reordered within their project');
+
+    // Same-project hierarchy violation: sub-issue ENG-2 dragged next to top-level ENG-3
+    toastMocks.toast.mockClear();
+    act(() => {
+      result.current.reorderTask('u-2', 'u-3', false);
+    });
+    expect(toastMocks.toast).toHaveBeenCalledWith('Sub-issues can only be reordered within their parent');
+  });
 });

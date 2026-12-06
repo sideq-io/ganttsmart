@@ -43,8 +43,6 @@ interface Props {
   colWidths: ColumnWidths;
   stickyOffsets?: Partial<Record<ColumnKey, number>>;
   lastFrozenColumn?: ColumnKey;
-  /** Name of the project being viewed, used by the Project column for local tasks */
-  projectName?: string;
   onReschedule?: (taskUuid: string, newDueDate: string) => Promise<void>;
   onRescheduleStart?: (taskUuid: string, newStartDate: string | null) => Promise<void>;
   onRescheduleRange?: (taskUuid: string, newDueDate: string, newStartDate: string | null) => Promise<void>;
@@ -56,7 +54,6 @@ interface Props {
   baseline?: TaskBaseline;
   onReorder?: (draggedUuid: string, targetUuid: string, placeAfter: boolean) => void;
   isExternalReadOnly?: boolean;
-  onSelectProject?: (projectId: string) => void;
   isHighlighted?: boolean;
   /** Nesting level under parent rows (0 = top level) */
   depth?: number;
@@ -89,7 +86,6 @@ export default function GanttRow({
   colWidths,
   stickyOffsets,
   lastFrozenColumn,
-  projectName,
   onReschedule,
   onRescheduleStart,
   onRescheduleRange,
@@ -100,7 +96,6 @@ export default function GanttRow({
   baseline,
   onReorder,
   isExternalReadOnly = false,
-  onSelectProject,
   isHighlighted = false,
   depth = 0,
   childCount = 0,
@@ -673,34 +668,7 @@ export default function GanttRow({
             >
               {showTreeGutter && treeGutter}
               <div className="min-w-0 flex-1 flex items-center gap-1.5">
-                {/* The badge and warning are purely informational: they step aside while renaming to give the input room.
-                    The badge is capped at 40% of the line and never shrinks, so a short title beside a long project name
-                    keeps its whole text instead of splitting the squeeze by natural width (the tooltip has the full name). */}
-                {!isEditingTitle &&
-                  task.isExternal &&
-                  !showsColumn('project') &&
-                  (task.projectId && onSelectProject ? (
-                    <button
-                      type="button"
-                      data-external-project-jump={task.projectId}
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectProject(task.projectId!);
-                      }}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-accent/10 border border-accent/25 text-[9.5px] font-medium text-accent hover:bg-accent/20 transition-colors shrink-0 min-w-0 max-w-[min(110px,40%)] truncate cursor-pointer"
-                      title={`From ${task.projectName || 'External project'} — click to open project`}
-                    >
-                      <span className="truncate">{task.projectName || 'External'}</span>
-                    </button>
-                  ) : (
-                    <span
-                      className="inline-flex items-center px-1.5 py-0.5 rounded bg-bg-hover border border-border-primary text-[9.5px] font-medium text-text-muted shrink-0 min-w-0 max-w-[min(110px,40%)] truncate"
-                      title={`External issue · ${task.projectName || 'No Project'}`}
-                    >
-                      {task.projectName || 'External'}
-                    </span>
-                  ))}
+                {/* Dependency violation warning steps aside while renaming to give the input room. */}
                 {!isEditingTitle && depViolation && depViolation.length > 0 && (
                   <span
                     className="inline-flex items-center gap-0.5 shrink-0 cursor-help text-high"
@@ -959,37 +927,6 @@ export default function GanttRow({
           </span>
         );
 
-      case 'project': {
-        const name = task.projectName || projectName || '';
-        if (!name) return <span className="text-[11.5px] text-text-muted">—</span>;
-        return task.isExternal && task.projectId && onSelectProject ? (
-          <button
-            type="button"
-            data-external-project-jump={task.projectId}
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectProject(task.projectId!);
-            }}
-            className="inline-flex items-center max-w-full px-1.5 py-0.5 rounded bg-accent/10 border border-accent/25 text-[10.5px] font-medium text-accent hover:bg-accent/20 transition-colors truncate cursor-pointer"
-            title={`From ${name} — click to open project`}
-          >
-            <span className="truncate">{name}</span>
-          </button>
-        ) : task.isExternal ? (
-          <span
-            className="inline-flex items-center max-w-full px-1.5 py-0.5 rounded bg-bg-hover border border-border-primary text-[10.5px] font-medium text-text-muted truncate"
-            title={`External issue · ${name}`}
-          >
-            <span className="truncate">{name}</span>
-          </span>
-        ) : (
-          <span className="block text-[11.5px] text-text-secondary truncate" title={name}>
-            {name}
-          </span>
-        );
-      }
-
       case 'progress':
         return task.totalChildren > 0 ? (
           <div
@@ -1095,6 +1032,7 @@ export default function GanttRow({
           while (e.key === 'ArrowDown' && sibling && Number(sibling.dataset.taskDepth ?? 0) > depth) {
             sibling = sibling.nextElementSibling as HTMLElement | null;
           }
+          if (sibling?.hasAttribute('data-project-group')) return;
           const siblingUuid = sibling?.dataset.taskUuid;
           if (siblingUuid) {
             onReorder(task.uuid, siblingUuid, e.key === 'ArrowDown');

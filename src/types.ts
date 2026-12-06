@@ -55,6 +55,14 @@ export interface Project {
   name: string;
 }
 
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  startDate: string | null;
+  targetDate: string | null;
+  milestones: Milestone[];
+}
+
 export interface Milestone {
   id: string;
   name: string;
