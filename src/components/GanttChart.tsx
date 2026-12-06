@@ -339,25 +339,27 @@ export default function GanttChart({
   const innerRef = useRef<HTMLDivElement>(null);
   const connectionSvgRef = useRef<SVGSVGElement>(null);
   const connectionPathRef = useRef<SVGPathElement>(null);
-  const connectingFromRef = useRef<string | null>(null);
   const connectingSourcePos = useRef<{ x: number; y: number } | null>(null);
+  const connectCleanupRef = useRef<(() => void) | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
 
   const handleConnectStart = useCallback(
-    (taskId: string, _e: React.MouseEvent) => {
+    (taskId: string, direction: 'blocks' | 'blockedBy', _e: React.MouseEvent) => {
       const container = innerRef.current;
       if (!container) return;
 
-      connectingFromRef.current = taskId;
-      setIsConnecting(true);
+      connectCleanupRef.current?.();
 
       // Find source bar position
       const bar = container.querySelector(`[data-task-bar="${taskId}"]`) as HTMLElement | null;
       if (!bar) return;
+
+      setIsConnecting(true);
+
       const containerRect = container.getBoundingClientRect();
       const barRect = bar.getBoundingClientRect();
       connectingSourcePos.current = {
-        x: barRect.right - containerRect.left,
+        x: (direction === 'blocks' ? barRect.right : barRect.left) - containerRect.left,
         y: barRect.top + barRect.height / 2 - containerRect.top,
       };
 
@@ -374,6 +376,29 @@ export default function GanttChart({
 
       document.body.style.cursor = 'crosshair';
 
+      let lastHighlightedBar: HTMLElement | null = null;
+      const targetSelector = '[data-task-bar]:not([data-project-summary-bar])';
+
+      const cleanupDrag = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        window.removeEventListener('keydown', onKeyDown, true);
+        document.body.style.cursor = '';
+
+        if (lastHighlightedBar) {
+          lastHighlightedBar.classList.remove('ring-2', 'ring-accent');
+          lastHighlightedBar = null;
+        }
+
+        const svgEl = connectionSvgRef.current;
+        if (svgEl) svgEl.style.display = 'none';
+        connectionPathRef.current?.removeAttribute('d');
+
+        connectingSourcePos.current = null;
+        setIsConnecting(false);
+        connectCleanupRef.current = null;
+      };
+
       const onMove = (ev: MouseEvent) => {
         const src = connectingSourcePos.current;
         const path = connectionPathRef.current;
@@ -384,46 +409,56 @@ export default function GanttChart({
         const my = ev.clientY - rect.top;
 
         // Same routing as a committed arrow, so the preview predicts the result
-        path.setAttribute('d', buildArrowPath({ fromX: src.x, fromY: src.y, toX: mx, toY: my }));
+        path.setAttribute(
+          'd',
+          direction === 'blocks'
+            ? buildArrowPath({ fromX: src.x, fromY: src.y, toX: mx, toY: my })
+            : buildArrowPath({ fromX: mx, fromY: my, toX: src.x, toY: src.y }),
+        );
 
-        // Highlight target bar under cursor
+        // Highlight target bar under cursor (O(1) DOM class toggle)
         const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
-        const targetBar = el?.closest('[data-task-bar]') as HTMLElement | null;
-        container.querySelectorAll('[data-task-bar]').forEach((b) => b.classList.remove('ring-2', 'ring-accent'));
-        if (targetBar && targetBar.getAttribute('data-task-bar') !== taskId) {
-          targetBar.classList.add('ring-2', 'ring-accent');
+        const targetBar = el?.closest(targetSelector) as HTMLElement | null;
+        const nextBar = targetBar && targetBar.getAttribute('data-task-bar') !== taskId ? targetBar : null;
+
+        if (lastHighlightedBar && lastHighlightedBar !== nextBar) {
+          lastHighlightedBar.classList.remove('ring-2', 'ring-accent');
+        }
+        if (nextBar && nextBar !== lastHighlightedBar) {
+          nextBar.classList.add('ring-2', 'ring-accent');
+        }
+        lastHighlightedBar = nextBar;
+      };
+
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          cleanupDrag();
         }
       };
 
       const onUp = (ev: MouseEvent) => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
-        document.body.style.cursor = '';
-
-        // Clean up highlights
-        container.querySelectorAll('[data-task-bar]').forEach((b) => b.classList.remove('ring-2', 'ring-accent'));
-
-        // Hide connection SVG
-        const svg = connectionSvgRef.current;
-        if (svg) svg.style.display = 'none';
+        cleanupDrag();
 
         // Check if dropped on a valid target
         const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
-        const targetBar = el?.closest('[data-task-bar]') as HTMLElement | null;
+        const targetBar = el?.closest(targetSelector) as HTMLElement | null;
         const targetId = targetBar?.getAttribute('data-task-bar');
 
-        connectingFromRef.current = null;
-        connectingSourcePos.current = null;
-        setIsConnecting(false);
-
         if (targetId && targetId !== taskId && onCreateRelation) {
-          // Source blocks target
-          onCreateRelation(taskId, targetId);
+          if (direction === 'blocks') {
+            onCreateRelation(taskId, targetId);
+          } else {
+            onCreateRelation(targetId, taskId);
+          }
         }
       };
 
+      connectCleanupRef.current = cleanupDrag;
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
+      window.addEventListener('keydown', onKeyDown, true);
     },
     [onCreateRelation],
   );
@@ -431,6 +466,7 @@ export default function GanttChart({
   // Clean up connection state on unmount
   useEffect(() => {
     return () => {
+      connectCleanupRef.current?.();
       document.body.style.cursor = '';
     };
   }, []);

@@ -511,3 +511,90 @@ describe('GanttChart project grouping (IT-172)', () => {
     expect(html).not.toContain('data-project-group=');
   });
 });
+
+describe('GanttChart connection dots and summary bar exclusion', () => {
+  it('renders data-project-summary-bar alongside data-task-bar without data-connect-dot on summary bars', () => {
+    const localTask = makeTask({
+      id: 'COMM-1',
+      uuid: 'u-comm-1',
+      projectId: 'proj-1',
+      projectName: 'Commissioning',
+      startDate: '2026-05-01',
+      due: '2026-05-15',
+    });
+    const extTask = makeTask({
+      id: 'CTRL-1',
+      uuid: 'u-ctrl-1',
+      isExternal: true,
+      projectId: 'proj-2',
+      projectName: 'Controls',
+      startDate: '2026-05-03',
+      due: '2026-05-12',
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [localTask, extTask],
+        unscheduledTasks: [],
+        milestones: [baseMilestone],
+        projectId: 'proj-1',
+        projectName: 'Commissioning',
+        projectStartDate: '2026-05-01',
+        projectTargetDate: '2026-05-20',
+        externalProjects: [
+          {
+            id: 'proj-2',
+            name: 'Controls',
+            startDate: '2026-05-02',
+            targetDate: '2026-05-18',
+            milestones: [{ id: 'ms-ext-1', name: 'PLC Freeze', targetDate: '2026-05-11' }],
+          },
+        ],
+        loading: false,
+        error: '',
+        dayWidth: 30,
+        onCreateRelation: vi.fn().mockResolvedValue(undefined),
+      }),
+    );
+
+    const summaryBarMatch = html.match(/<div[^>]*data-project-summary-bar="proj-1"[^>]*>/);
+    expect(summaryBarMatch).not.toBeNull();
+    expect(summaryBarMatch![0]).toContain('data-task-bar="project-group:proj-1"');
+
+    const projectGroupRowMatch = html.match(/<tr[^>]*data-project-group="proj-1"[\s\S]*?<\/tr>/);
+    expect(projectGroupRowMatch).not.toBeNull();
+    expect(projectGroupRowMatch![0]).toContain('data-project-summary-bar="proj-1"');
+    expect(projectGroupRowMatch![0]).not.toContain('data-connect-dot');
+  });
+
+  it('renders both blockedBy and blocks connection dots on editable task bars and omits them in read-only mode', () => {
+    const editableHtml = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [makeTask({ id: 'ENG-1', uuid: 'uuid-1' })],
+        unscheduledTasks: [],
+        milestones: [],
+        loading: false,
+        error: '',
+        dayWidth: 30,
+        onCreateRelation: vi.fn().mockResolvedValue(undefined),
+      }),
+    );
+
+    expect(editableHtml).toContain('data-connect-dot="blockedBy"');
+    expect(editableHtml).toContain('data-connect-dot="blocks"');
+
+    const readOnlyHtml = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [makeTask({ id: 'ENG-1', uuid: 'uuid-1' })],
+        unscheduledTasks: [],
+        milestones: [],
+        loading: false,
+        error: '',
+        dayWidth: 30,
+      }),
+    );
+
+    expect(readOnlyHtml).not.toContain('data-connect-dot="blockedBy"');
+    expect(readOnlyHtml).not.toContain('data-connect-dot="blocks"');
+  });
+});

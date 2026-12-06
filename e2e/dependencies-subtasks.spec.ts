@@ -803,4 +803,409 @@ test.describe('GanttSmart GCP app', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('creates dependencies from both left and right bar connection dots, cancels on Escape, and clears narrow bar labels', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    const relationCreates: Array<{ issueId: string; relatedIssueId: string }> = [];
+
+    await page.addInitScript(() => {
+      localStorage.setItem('gantt_onboarding_done', '1');
+      localStorage.setItem('gantt_theme', 'dark');
+      localStorage.setItem('linear_selected_project', 'proj-1');
+    });
+
+    await page.route('**/api/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
+      });
+    });
+
+    const dotIssue = (
+      n: number,
+      start: number,
+      due: number,
+      state: { name: string; type: string } = { name: 'Todo', type: 'unstarted' },
+      completedAt: string | null = null,
+    ) => ({
+      id: `uuid-dot-${n}`,
+      identifier: `DOT-${n}`,
+      title: `Dot task ${n}`,
+      description: `${startTagOffsetDays(start)}\nDetails`,
+      dueDate: isoOffsetDays(due),
+      url: `https://linear.app/bluecoreenergy/issue/DOT-${n}`,
+      priority: 3,
+      state,
+      createdAt: '2026-01-01T00:00:00Z',
+      completedAt,
+      assignee: { name: 'Andrew Phillips' },
+      team: { id: 'team-1' },
+      projectMilestone: null,
+    });
+
+    await page.route('**/api/linear/graphql', async (route) => {
+      const payload = route.request().postDataJSON() as {
+        query?: string;
+        variables?: { issueId?: string; relatedIssueId?: string };
+      } | null;
+      if (await defaultScheduleMock.handle(route, payload)) return;
+      const query = payload?.query ?? '';
+      const respond = (data: unknown) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+
+      if (query.includes('projects(')) {
+        await respond({ projects: { nodes: [{ id: 'proj-1', name: 'Dot Roadmap' }] } });
+        return;
+      }
+
+      if (query.includes('externalLinks')) {
+        await respond({
+          project: { url: 'https://linear.app/bluecoreenergy/project/dot-roadmap', externalLinks: { nodes: [] } },
+        });
+        return;
+      }
+
+      if (query.includes('project(id:')) {
+        await respond({
+          project: {
+            name: 'Dot Roadmap',
+            startDate: isoOffsetDays(-14),
+            targetDate: isoOffsetDays(30),
+            projectMilestones: { nodes: [] },
+            issues: { nodes: [dotIssue(1, -6, 0), dotIssue(2, 2, 8), dotIssue(3, 4, 4)] },
+            doneIssues: {
+              nodes: [dotIssue(4, -4, -1, { name: 'Done', type: 'completed' }, '2026-01-05T00:00:00Z')],
+            },
+          },
+        });
+        return;
+      }
+
+      if (query.includes('relations')) {
+        await respond({
+          issues: {
+            nodes: [
+              {
+                id: 'uuid-dot-1',
+                identifier: 'DOT-1',
+                relations: { nodes: [{ type: 'blocks', relatedIssue: { identifier: 'DOT-2' } }] },
+                children: { nodes: [] },
+              },
+              {
+                id: 'uuid-dot-2',
+                identifier: 'DOT-2',
+                relations: { nodes: [{ type: 'blocked_by', relatedIssue: { identifier: 'DOT-1' } }] },
+                children: { nodes: [] },
+              },
+            ],
+          },
+        });
+        return;
+      }
+
+      if (query.includes('workflowStates')) {
+        await respond({
+          workflowStates: {
+            nodes: [
+              { id: 'st-1', name: 'Todo', type: 'unstarted', position: 0 },
+              { id: 'st-2', name: 'In Progress', type: 'started', position: 1 },
+              { id: 'st-3', name: 'Done', type: 'completed', position: 2 },
+            ],
+          },
+        });
+        return;
+      }
+
+      if (query.includes('issueRelationCreate')) {
+        relationCreates.push({
+          issueId: String(payload?.variables?.issueId ?? ''),
+          relatedIssueId: String(payload?.variables?.relatedIssueId ?? ''),
+        });
+        await respond({ issueRelationCreate: { success: true } });
+        return;
+      }
+
+      await route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
+    });
+
+    await page.goto('/app');
+
+    await expect(page.locator('tr[data-task-id]')).toHaveCount(4);
+
+    // Done tasks render no connection dots; active tasks render both left and right dots
+    await expect(page.locator('[data-task-id="DOT-4"] [data-connect-dot]')).toHaveCount(0);
+    await expect(page.locator('[data-task-id="DOT-1"] [data-connect-dot="blockedBy"]')).toHaveCount(1);
+    await expect(page.locator('[data-task-id="DOT-1"] [data-connect-dot="blocks"]')).toHaveCount(1);
+
+    // Existing dependencies keep the relevant dot partially visible at rest (opacity-55)
+    await expect(page.locator('[data-task-id="DOT-1"] [data-connect-dot="blocks"]')).toHaveClass(/opacity-55/);
+    await expect(page.locator('[data-task-id="DOT-2"] [data-connect-dot="blockedBy"]')).toHaveClass(/opacity-55/);
+
+    const dragDotToBar = async (dotSelector: string, barSelector: string) => {
+      const dotBox = (await page.locator(dotSelector).boundingBox())!;
+      const barBox = (await page.locator(barSelector).boundingBox())!;
+      await page.mouse.move(dotBox.x + dotBox.width / 2, dotBox.y + dotBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(barBox.x + barBox.width / 2, barBox.y + barBox.height / 2, { steps: 5 });
+      await page.mouse.up();
+    };
+
+    // Drag right dot ("blocks") from DOT-1 to DOT-3 -> DOT-1 blocks DOT-3
+    await dragDotToBar('[data-task-id="DOT-1"] [data-connect-dot="blocks"]', '[data-task-bar="DOT-3"]');
+    await expect.poll(() => relationCreates.length).toBe(1);
+    expect(relationCreates[0]).toEqual({ issueId: 'uuid-dot-1', relatedIssueId: 'uuid-dot-3' });
+
+    // Hover narrow bar DOT-3 (still blocks: []) and verify its floating label shifts right to clear the blocks dot
+    const dot3Row = page.locator('tr[data-task-id="DOT-3"]');
+    const dot3Label = dot3Row.locator('td:last-child > div > span');
+    const dot3Circle = page.locator('[data-task-id="DOT-3"] [data-connect-dot="blocks"] span');
+    await dot3Row.hover();
+    await expect
+      .poll(async () => {
+        const labelBox = await dot3Label.boundingBox();
+        const circleBox = await dot3Circle.boundingBox();
+        if (!labelBox || !circleBox) return -1;
+        return labelBox.x - (circleBox.x + circleBox.width);
+      })
+      .toBeGreaterThanOrEqual(0);
+
+    // Drag left dot ("blockedBy") from DOT-2 to DOT-3 -> DOT-3 blocks DOT-2
+    await dragDotToBar('[data-task-id="DOT-2"] [data-connect-dot="blockedBy"]', '[data-task-bar="DOT-3"]');
+    await expect.poll(() => relationCreates.length).toBe(2);
+    expect(relationCreates[1]).toEqual({ issueId: 'uuid-dot-3', relatedIssueId: 'uuid-dot-2' });
+
+    // DOT-3 now has outgoing blocks -> its floating label stays clear of the blocks dot even after hover
+    await dot3Row.hover();
+    const dot3LabelBox = (await dot3Label.boundingBox())!;
+    const dot3CircleBox = (await dot3Circle.boundingBox())!;
+    expect(dot3LabelBox.x).toBeGreaterThanOrEqual(dot3CircleBox.x + dot3CircleBox.width);
+
+    // Dragging from DOT-2's right dot over DOT-1 and pressing Escape cancels cleanly without creating a relation
+    const dot2BlocksBox = (await page.locator('[data-task-id="DOT-2"] [data-connect-dot="blocks"]').boundingBox())!;
+    const dot1BarBox = (await page.locator('[data-task-bar="DOT-1"]').boundingBox())!;
+    await page.mouse.move(dot2BlocksBox.x + dot2BlocksBox.width / 2, dot2BlocksBox.y + 2);
+    await page.mouse.down();
+    await page.mouse.move(dot1BarBox.x + dot1BarBox.width / 2, dot1BarBox.y + dot1BarBox.height / 2, { steps: 5 });
+    await expect(page.locator('[data-task-bar="DOT-1"]')).toHaveClass(/ring-2/);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+
+    expect(relationCreates).toHaveLength(2);
+    await expect(page.locator('[data-task-bar="DOT-1"]')).not.toHaveClass(/ring-2/);
+
+    expect(errors).toEqual([]);
+  });
+
+  test('ignores project summary bars when dropping a dependency connection drag', async ({ page }) => {
+    const errors = trackErrors(page);
+    const relationCreates: Array<{ issueId: string; relatedIssueId: string }> = [];
+
+    await page.addInitScript(() => {
+      localStorage.setItem('gantt_onboarding_done', '1');
+      localStorage.setItem('gantt_theme', 'dark');
+      localStorage.setItem('linear_selected_project', 'proj-1');
+    });
+
+    await page.route('**/api/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
+      });
+    });
+
+    await page.route('**/api/linear/graphql', async (route) => {
+      const payload = route.request().postDataJSON() as {
+        query?: string;
+        variables?: { id?: string; issueId?: string; relatedIssueId?: string };
+      } | null;
+      const query = payload?.query ?? '';
+      if (await defaultScheduleMock.handle(route, payload)) return;
+      const respond = (data: unknown) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+
+      if (query.includes('ExternalProjectMilestones')) {
+        await respond({
+          projects: {
+            nodes: [
+              {
+                id: 'proj-2',
+                startDate: isoOffsetDays(-5),
+                targetDate: isoOffsetDays(20),
+                projectMilestones: { nodes: [] },
+              },
+            ],
+          },
+        });
+        return;
+      }
+
+      if (query.includes('projects(')) {
+        await respond({
+          projects: {
+            nodes: [
+              { id: 'proj-1', name: 'Commissioning' },
+              { id: 'proj-2', name: 'Controls' },
+            ],
+          },
+        });
+        return;
+      }
+
+      if (query.includes('externalLinks')) {
+        await respond({
+          project: { url: 'https://linear.app/bluecoreenergy/project/demo', externalLinks: { nodes: [] } },
+        });
+        return;
+      }
+
+      if (query.includes('project(id:')) {
+        const pid = payload?.variables?.id;
+        if (pid === 'proj-2') {
+          await respond({
+            project: {
+              name: 'Controls',
+              startDate: isoOffsetDays(-5),
+              targetDate: isoOffsetDays(20),
+              projectMilestones: { nodes: [] },
+              issues: {
+                nodes: [
+                  {
+                    id: 'uuid-ctrl-42',
+                    identifier: 'CTRL-42',
+                    title: 'Wire PLC cabinet',
+                    description: `${startTagOffsetDays(-3)}\nPLC cabinet wiring`,
+                    dueDate: isoOffsetDays(6),
+                    url: 'https://linear.app/bluecoreenergy/issue/CTRL-42',
+                    priority: 1,
+                    state: { name: 'In Progress', type: 'started' },
+                    createdAt: '2026-01-01T00:00:00Z',
+                    completedAt: null,
+                    assignee: { name: 'Carol Vance' },
+                    team: { id: 'team-ctrl' },
+                    projectMilestone: null,
+                  },
+                ],
+              },
+              doneIssues: { nodes: [] },
+            },
+          });
+          return;
+        }
+
+        await respond({
+          project: {
+            name: 'Commissioning',
+            startDate: isoOffsetDays(-5),
+            targetDate: isoOffsetDays(20),
+            projectMilestones: { nodes: [] },
+            issues: {
+              nodes: [
+                {
+                  id: 'uuid-comm-1',
+                  identifier: 'COMM-1',
+                  title: 'Run commissioning loop check',
+                  description: `${startTagOffsetDays(2)}\nLoop check details`,
+                  dueDate: isoOffsetDays(10),
+                  url: 'https://linear.app/bluecoreenergy/issue/COMM-1',
+                  priority: 2,
+                  state: { name: 'Todo', type: 'unstarted' },
+                  createdAt: '2026-01-01T00:00:00Z',
+                  completedAt: null,
+                  assignee: { name: 'Andrew Phillips' },
+                  team: { id: 'team-comm' },
+                  projectMilestone: null,
+                },
+              ],
+            },
+            doneIssues: { nodes: [] },
+          },
+        });
+        return;
+      }
+
+      if (query.includes('relations')) {
+        await respond({
+          issues: {
+            nodes: [
+              {
+                id: 'uuid-comm-1',
+                identifier: 'COMM-1',
+                relations: {
+                  nodes: [
+                    {
+                      type: 'blocked_by',
+                      relatedIssue: {
+                        id: 'uuid-ctrl-42',
+                        identifier: 'CTRL-42',
+                        title: 'Wire PLC cabinet',
+                        description: `${startTagOffsetDays(-3)}\nPLC cabinet wiring`,
+                        dueDate: isoOffsetDays(6),
+                        url: 'https://linear.app/bluecoreenergy/issue/CTRL-42',
+                        priority: 1,
+                        completedAt: null,
+                        canceledAt: null,
+                        state: { name: 'In Progress', type: 'started' },
+                        assignee: { name: 'Carol Vance' },
+                        team: { id: 'team-ctrl' },
+                        project: { id: 'proj-2', name: 'Controls', targetDate: isoOffsetDays(20) },
+                      },
+                    },
+                  ],
+                },
+                children: { nodes: [] },
+              },
+            ],
+          },
+        });
+        return;
+      }
+
+      if (query.includes('workflowStates')) {
+        await respond({
+          workflowStates: {
+            nodes: [
+              { id: 'comm-todo', name: 'Todo', type: 'unstarted', position: 0 },
+              { id: 'comm-done', name: 'Done', type: 'completed', position: 1 },
+            ],
+          },
+        });
+        return;
+      }
+
+      if (query.includes('issueRelationCreate')) {
+        relationCreates.push({
+          issueId: String(payload?.variables?.issueId ?? ''),
+          relatedIssueId: String(payload?.variables?.relatedIssueId ?? ''),
+        });
+        await respond({ issueRelationCreate: { success: true } });
+        return;
+      }
+
+      await route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
+    });
+
+    await page.goto('/app');
+
+    const summaryBar = page.locator('[data-project-summary-bar="proj-2"]');
+    await expect(summaryBar).toBeVisible();
+
+    const commDot = page.locator('[data-task-id="COMM-1"] [data-connect-dot="blocks"]');
+    const dotBox = (await commDot.boundingBox())!;
+    const summaryBox = (await summaryBar.boundingBox())!;
+
+    await page.mouse.move(dotBox.x + dotBox.width / 2, dotBox.y + dotBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(summaryBox.x + summaryBox.width / 2, summaryBox.y + summaryBox.height / 2, { steps: 5 });
+    await expect(summaryBar).not.toHaveClass(/ring-2/);
+    await page.mouse.up();
+
+    expect(relationCreates).toEqual([]);
+    await expect(summaryBar).not.toHaveClass(/ring-2/);
+
+    expect(errors).toEqual([]);
+  });
 });

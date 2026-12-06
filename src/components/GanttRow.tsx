@@ -52,7 +52,7 @@ interface Props {
   onRescheduleRange?: (taskUuid: string, newDueDate: string, newStartDate: string | null) => Promise<void>;
   /** Enables the status/assignee dropdowns and double-click title rename (never for read-only rows) */
   inlineEdit?: InlineEditHandlers;
-  onConnectStart?: (taskId: string, e: React.MouseEvent) => void;
+  onConnectStart?: (taskId: string, direction: 'blocks' | 'blockedBy', e: React.MouseEvent) => void;
   isConnecting?: boolean;
   depViolation?: string[]; // list of blocker IDs whose schedule is violated
   baseline?: TaskBaseline;
@@ -1300,17 +1300,22 @@ export default function GanttRow({
             />
           )}
 
-          {/* Bar wrapper — sized to the bar height so the vertical margin pans */}
+          {/* Bar wrapper — sized to the bar height so the vertical margin pans (no transform, avoiding a z-auto stacking context under DependencyArrows z-[1]) */}
           <div
-            className="group/bar absolute top-1/2 -translate-y-1/2"
-            style={{ left: displayBarLeft, width: Math.max(displayBarWidth, 20) + 20, height: BAR_HEIGHT }}
+            className="group/bar absolute pointer-events-none"
+            style={{
+              top: (ROW_HEIGHT - BAR_HEIGHT) / 2,
+              left: displayBarLeft,
+              width: Math.max(displayBarWidth, 20) + 20,
+              height: BAR_HEIGHT,
+            }}
           >
             {/* Main bar */}
             <div
               data-task-bar={task.id}
               data-external-bar={task.isExternal ? 'true' : undefined}
               data-highlighted={isHighlighted ? 'true' : undefined}
-              className={`gantt-bar absolute rounded-[4px] top-1/2 -translate-y-1/2 flex items-center ${barIsNarrow ? 'justify-center' : 'justify-start pl-2.5'} text-[10.5px] font-semibold text-white/95 z-[2] min-w-[20px] transition-[filter,box-shadow] duration-150 hover:brightness-115 ${isHighlighted ? 'ring-2 ring-accent ring-offset-1 ring-offset-bg-card brightness-110 shadow-lg' : isConnecting ? 'ring-2 ring-accent/40 ring-offset-1 ring-offset-transparent' : ''} ${scheduleStateClass(barState)} ${isAnyDrag ? '!transition-none opacity-80' : ''} ${task.isExternal && isExternalReadOnly ? 'opacity-80 hover:opacity-95' : task.isDueImplicit ? 'opacity-75' : ''} ${canDragDue || canDragStart ? (isMoving ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}`}
+              className={`gantt-bar pointer-events-auto absolute rounded-[4px] top-0 flex items-center ${barIsNarrow ? 'justify-center' : 'justify-start pl-2.5'} text-[10.5px] font-semibold text-white/95 z-[2] min-w-[20px] transition-[filter,box-shadow] duration-150 hover:brightness-115 ${isHighlighted ? 'ring-2 ring-accent ring-offset-1 ring-offset-bg-card brightness-110 shadow-lg' : isConnecting ? 'ring-2 ring-accent/40 ring-offset-1 ring-offset-transparent' : ''} ${scheduleStateClass(barState)} ${isAnyDrag ? '!transition-none opacity-80' : ''} ${task.isExternal && isExternalReadOnly ? 'opacity-80 hover:opacity-95' : task.isDueImplicit ? 'opacity-75' : ''} ${canDragDue || canDragStart ? (isMoving ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}`}
               style={{
                 left: 0,
                 width: displayBarWidth,
@@ -1387,30 +1392,60 @@ export default function GanttRow({
               )}
             </div>
 
-            {/* Connection dot — outside bar div to avoid overflow:hidden clipping */}
-            {canConnect && !isDone && (
-              <div
-                className="absolute w-[12px] h-[12px] rounded-full bg-accent border-2 border-bg-card opacity-0 group-hover/bar:opacity-100 cursor-crosshair z-[5] transition-opacity hover:scale-125 top-1/2 -translate-y-1/2"
-                style={{
-                  left: Math.max(displayBarWidth, 20) + 4,
-                }}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onConnectStart?.(task.id, e);
-                }}
-                onClick={(e) => e.stopPropagation()}
-                title="Drag to another task to create a dependency"
-              />
+            {/* Bi-directional connection dots — outside bar div to avoid overflow:hidden clipping */}
+            {canConnect && !isDone && !isAnyDrag && (
+              <>
+                <div
+                  data-connect-dot="blockedBy"
+                  aria-label="Add blocker (drag to another task)"
+                  title="Add blocker (drag to another task)"
+                  className={`absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity ${
+                    task.blockedBy.length > 0 ? 'opacity-55' : 'opacity-0'
+                  } group-hover:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100`}
+                  style={{ left: -16 }}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onConnectStart?.(task.id, 'blockedBy', e);
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
+                </div>
+                <div
+                  data-connect-dot="blocks"
+                  aria-label="Add blocked task (drag to another task)"
+                  title="Add blocked task (drag to another task)"
+                  className={`absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity ${
+                    task.blocks.length > 0 ? 'opacity-55' : 'opacity-0'
+                  } group-hover:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100`}
+                  style={{ left: Math.max(displayBarWidth, 20) + 4 }}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onConnectStart?.(task.id, 'blocks', e);
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
+                </div>
+              </>
             )}
           </div>
 
           {/* Floating label for narrow bars — positioned to the right of the visual bar (min 20px) */}
           {barIsNarrow && !isAnyDrag && (
             <span
-              className="absolute top-1/2 -translate-y-1/2 z-[3] text-[10px] font-semibold whitespace-nowrap pointer-events-none"
+              className={`absolute top-1/2 -translate-y-1/2 z-[3] text-[10px] font-semibold whitespace-nowrap pointer-events-none${
+                canConnect && !isDone && task.blocks.length === 0
+                  ? ' transition-transform duration-150 group-hover:translate-x-[14px]'
+                  : ''
+              }`}
               style={{
-                left: displayBarLeft + Math.max(displayBarWidth, 20) + 6,
+                left:
+                  displayBarLeft +
+                  Math.max(displayBarWidth, 20) +
+                  (canConnect && !isDone && task.blocks.length > 0 ? 20 : 6),
                 color: isDone ? 'var(--color-success)' : overdue ? 'var(--color-urgent)' : 'var(--color-text-muted)',
               }}
             >

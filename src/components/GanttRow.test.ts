@@ -278,3 +278,91 @@ describe('GanttRow - Duration cell', () => {
     expect(html).not.toContain('aria-haspopup="dialog"');
   });
 });
+
+describe('GanttRow - Bi-directional connection dots and narrow-bar label offset', () => {
+  it('renders left and right connection dots with z-[4], pointer-events-none wrapper, and opacity-55 when deps exist', () => {
+    const task = makeTask({
+      blockedBy: ['ENG-0'],
+      blocks: [],
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        onConnectStart: vi.fn(),
+      }),
+    );
+
+    expect(html).toContain('class="group/bar absolute pointer-events-none"');
+    expect(html).toContain('gantt-bar pointer-events-auto');
+    expect(html).toContain('data-connect-dot="blockedBy"');
+    expect(html).toContain('data-connect-dot="blocks"');
+    expect(html).toContain('aria-label="Add blocker (drag to another task)"');
+    expect(html).toContain('aria-label="Add blocked task (drag to another task)"');
+    expect(html).toContain('z-[4]');
+    // Left dot has existing blockedBy dep -> opacity-55; right dot has no blocks dep -> opacity-0
+    expect(html).toMatch(/data-connect-dot="blockedBy"[^>]*opacity-55/);
+    expect(html).toMatch(/data-connect-dot="blocks"[^>]*opacity-0/);
+  });
+
+  it('omits connection dots when task is done or isExternalReadOnly is true', () => {
+    const doneTask = makeTask({ status: 'Done', statusType: 'completed', blocks: ['ENG-2'] });
+    const doneHtml = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task: doneTask,
+        onConnectStart: vi.fn(),
+      }),
+    );
+    expect(doneHtml).not.toContain('data-connect-dot');
+
+    const readOnlyTask = makeTask({ isExternal: true, blocks: ['ENG-2'] });
+    const readOnlyHtml = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task: readOnlyTask,
+        isExternalReadOnly: true,
+        onConnectStart: vi.fn(),
+      }),
+    );
+    expect(readOnlyHtml).not.toContain('data-connect-dot');
+  });
+
+  it('offsets narrow-bar floating label by +20px when blocks exist, and adds group-hover:translate-x-[14px] at +6px when blocks are empty', () => {
+    // 1-day bar (2026-05-10 -> 2026-05-10) at dayWidth=20: barLeft=180, barWidth=20 (< 48 -> narrow)
+    const withBlocks = makeTask({ startDate: '2026-05-10', due: '2026-05-10', blocks: ['ENG-2'] });
+    const htmlWithBlocks = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task: withBlocks,
+        onConnectStart: vi.fn(),
+      }),
+    );
+    // 180 + 20 + 20 = 220px
+    expect(htmlWithBlocks).toContain('left:220px');
+    expect(htmlWithBlocks).not.toContain('group-hover:translate-x-[14px]');
+
+    const withoutBlocks = makeTask({ startDate: '2026-05-10', due: '2026-05-10', blocks: [] });
+    const htmlWithoutBlocks = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task: withoutBlocks,
+        onConnectStart: vi.fn(),
+      }),
+    );
+    // 180 + 20 + 6 = 206px + hover shift
+    expect(htmlWithoutBlocks).toContain('left:206px');
+    expect(htmlWithoutBlocks).toContain('group-hover:translate-x-[14px]');
+
+    // Read-only (no connect dots): +6px without hover shift
+    const htmlReadOnly = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task: withBlocks,
+      }),
+    );
+    expect(htmlReadOnly).toContain('left:206px');
+    expect(htmlReadOnly).not.toContain('group-hover:translate-x-[14px]');
+  });
+});
