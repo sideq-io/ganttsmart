@@ -808,6 +808,7 @@ function mapMilestones(nodes: MilestoneNode[] | null | undefined): Milestone[] {
 async function fetchExternalProjectMilestones(
   apiKey: string,
   projectIds: string[],
+  options: { throwOnError?: boolean } = {},
 ): Promise<Map<string, { startDate: string | null; targetDate: string | null; milestones: Milestone[] }>> {
   const result = new Map<string, { startDate: string | null; targetDate: string | null; milestones: Milestone[] }>();
   if (projectIds.length === 0) return result;
@@ -842,7 +843,8 @@ async function fetchExternalProjectMilestones(
             milestones: mapMilestones(node.projectMilestones?.nodes),
           });
         }
-      } catch {
+      } catch (e) {
+        if (options.throwOnError) throw e;
         console.warn('Failed to fetch external project milestones — continuing without them');
       }
     }),
@@ -852,7 +854,12 @@ async function fetchExternalProjectMilestones(
 }
 
 /** Batch-fetch milestones for any list of project IDs (25 projects per request). */
-export const fetchProjectMilestonesBatch = fetchExternalProjectMilestones;
+export function fetchProjectMilestonesBatch(
+  apiKey: string,
+  projectIds: string[],
+): Promise<Map<string, { startDate: string | null; targetDate: string | null; milestones: Milestone[] }>> {
+  return fetchExternalProjectMilestones(apiKey, projectIds, { throwOnError: true });
+}
 
 const PROJECT_ISSUE_FIELDS = `
   id

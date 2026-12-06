@@ -228,6 +228,28 @@ describe('scope-specific dayWidth persistence', () => {
       expect(loadDayWidthForScope('project')).toBe(40);
       expect(loadDayWidthForScope('initiative')).toBe(5);
       expect(loadDayWidthForScope('workspace')).toBe(5);
+
+      // Invalid, out-of-range, and non-finite values clamp or fall back cleanly
+      store.set('gantt_day_width', 'not-a-number');
+      expect(loadDayWidthForScope('project')).toBe(DEFAULT_DAY_WIDTH);
+      store.set('gantt_day_width', '-5');
+      expect(loadDayWidthForScope('project')).toBe(DEFAULT_DAY_WIDTH);
+      store.set('gantt_day_width', '0.1');
+      expect(loadDayWidthForScope('project')).toBe(MIN_DAY_WIDTH);
+      store.set('gantt_day_width', '9999');
+      expect(loadDayWidthForScope('project')).toBe(MAX_DAY_WIDTH);
+
+      // Throwing localStorage does not crash
+      vi.stubGlobal('localStorage', {
+        getItem: () => {
+          throw new Error('SecurityError');
+        },
+        setItem: () => {
+          throw new Error('QuotaExceededError');
+        },
+      });
+      expect(loadDayWidthForScope('project')).toBe(DEFAULT_DAY_WIDTH);
+      expect(() => saveDayWidthForScope('project', 30)).not.toThrow();
     } finally {
       vi.unstubAllGlobals();
     }

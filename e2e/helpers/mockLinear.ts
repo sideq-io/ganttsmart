@@ -335,7 +335,23 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
   const initiativeUpdates: Array<{ id: string; input: Record<string, unknown> }> = [];
   const externalLinkCreates: Array<Record<string, unknown>> = [];
 
-  const initiativesState = [
+  const initiativesState: Array<{
+    id: string;
+    slugId: string;
+    name: string;
+    description: string;
+    content: string;
+    url: string;
+    status: string;
+    health: string | null;
+    priority: number;
+    targetDate: string | null;
+    targetDateResolution: string | null;
+    completedAt: string | null;
+    archivedAt: string | null;
+    parentInitiative: { id: string } | null;
+    owner: { id: string; name: string } | null;
+  }> = [
     {
       id: 'init-root',
       slugId: 'I-7',
@@ -372,7 +388,24 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
     },
   ];
 
-  const projectsState = [
+  const projectsState: Array<{
+    id: string;
+    name: string;
+    description: string;
+    url: string;
+    startDate: string | null;
+    startDateResolution: string | null;
+    targetDate: string | null;
+    targetDateResolution: string | null;
+    priority: number;
+    completedAt: string | null;
+    canceledAt: string | null;
+    archivedAt: string | null;
+    status: { id: string; name: string; type: string };
+    lead: { id: string; name: string } | null;
+    initiatives: { nodes: Array<{ id: string }> };
+    milestones: Array<{ id: string; name: string; targetDate: string | null }>;
+  }> = [
     {
       id: 'proj-ops-mvp',
       name: 'Ops MVP',
@@ -578,6 +611,13 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
         },
       });
     }
+    if (query.includes('ProjectSchedule')) {
+      const pid = String(variables.id ?? '');
+      const proj = projectsState.find((p) => p.id === pid);
+      return respond({
+        project: proj ? { startDate: proj.startDate, targetDate: proj.targetDate } : null,
+      });
+    }
     if (query.includes('project(id:')) {
       const pid = String(variables.id ?? '');
       projectIssueFetches.push(pid);
@@ -641,7 +681,25 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
       };
       initiativeUpdates.push({ id, input: rawInput });
       const init = initiativesState.find((i) => i.id === id);
-      if (init) Object.assign(init, rawInput);
+      if (init) {
+        if (typeof rawInput.name === 'string') init.name = rawInput.name;
+        if (typeof rawInput.content === 'string') init.content = rawInput.content;
+        if (rawInput.targetDate !== undefined) init.targetDate = (rawInput.targetDate as string | null) ?? null;
+        if (rawInput.targetDateResolution !== undefined) {
+          init.targetDateResolution = (rawInput.targetDateResolution as string | null) ?? null;
+        }
+        if (typeof rawInput.status === 'string') init.status = rawInput.status;
+        if ('ownerId' in rawInput) {
+          const ownerId = (rawInput.ownerId as string | null) ?? null;
+          const user = ownerId
+            ? [
+                { id: 'usr-1', name: 'Demo User' },
+                { id: 'usr-2', name: 'Nate Jones' },
+              ].find((u) => u.id === ownerId)
+            : null;
+          init.owner = user ? { id: user.id, name: user.name } : null;
+        }
+      }
       return respond({ initiativeUpdate: { success: true } });
     }
     if (query.includes('projectUpdate')) {
@@ -654,7 +712,35 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
       };
       projectUpdates.push({ id, input: rawInput });
       const proj = projectsState.find((p) => p.id === id);
-      if (proj) Object.assign(proj, rawInput);
+      if (proj) {
+        if (typeof rawInput.name === 'string') proj.name = rawInput.name;
+        if (rawInput.startDate !== undefined) proj.startDate = (rawInput.startDate as string | null) ?? null;
+        if (rawInput.startDateResolution !== undefined) {
+          proj.startDateResolution = (rawInput.startDateResolution as string | null) ?? null;
+        }
+        if (rawInput.targetDate !== undefined) proj.targetDate = (rawInput.targetDate as string | null) ?? null;
+        if (rawInput.targetDateResolution !== undefined) {
+          proj.targetDateResolution = (rawInput.targetDateResolution as string | null) ?? null;
+        }
+        if (typeof rawInput.statusId === 'string') {
+          const st = [
+            { id: 'ps-planned', name: 'Planned', type: 'planned' },
+            { id: 'ps-started', name: 'In Progress', type: 'started' },
+            { id: 'ps-completed', name: 'Completed', type: 'completed' },
+          ].find((s) => s.id === rawInput.statusId);
+          if (st) proj.status = st;
+        }
+        if ('leadId' in rawInput) {
+          const leadId = (rawInput.leadId as string | null) ?? null;
+          const user = leadId
+            ? [
+                { id: 'usr-1', name: 'Demo User' },
+                { id: 'usr-2', name: 'Nate Jones' },
+              ].find((u) => u.id === leadId)
+            : null;
+          proj.lead = user ? { id: user.id, name: user.name } : null;
+        }
+      }
       return respond({ projectUpdate: { success: true } });
     }
 

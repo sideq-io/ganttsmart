@@ -216,6 +216,9 @@ describe('Directory & milestone batch queries', () => {
 
     const milestones = await fetchProjectMilestonesBatch('token', ['p-1']);
     expect(milestones.get('p-1')?.milestones[0]?.name).toBe('PDR');
+
+    linearRequestMock.mockRejectedValueOnce(new Error('503 Service Unavailable'));
+    await expect(fetchProjectMilestonesBatch('token', ['p-1'])).rejects.toThrow('503 Service Unavailable');
   });
 });
 

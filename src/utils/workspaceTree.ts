@@ -1,4 +1,4 @@
-import type { ActiveScope, Filters, GanttRowItem, InitiativeNode, ProjectNode, Task } from '@/types';
+import type { ActiveScope, Filters, GanttRowItem, InitiativeNode, ProjectNode, ProjectSummary, Task } from '@/types';
 import { filterExternalTasks, mergeTasksWithExternalOrder } from './crossProject';
 import { applyCustomOrder, buildTaskHierarchy, filterTasks, hasActiveRowFilters, isTaskDone } from './tasks';
 
@@ -7,6 +7,7 @@ export interface LoadedProjectTasks {
   unscheduledTasks: Task[];
   externalTasks: Task[];
   externalUnscheduledTasks: Task[];
+  externalProjects?: ProjectSummary[];
   fetchedAt: number;
 }
 

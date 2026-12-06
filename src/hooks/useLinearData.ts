@@ -181,6 +181,46 @@ function parentRowPrefix(rowKey: string): string {
   return idx === -1 ? '' : rowKey.slice(0, idx);
 }
 
+function directScopeProjectIds(
+  scope: ActiveScope,
+  projects: Iterable<ProjectNode>,
+  initiativesById: ReadonlyMap<string, InitiativeNode>,
+): string[] {
+  if (scope.kind === 'project') return scope.id ? [scope.id] : [];
+  const ids: string[] = [];
+  for (const p of projects) {
+    if (scope.kind === 'workspace') {
+      const hasKnownInit = p.initiativeIds.some((id) => initiativesById.has(id));
+      if (!hasKnownInit) ids.push(p.id);
+    } else if (p.initiativeIds.includes(scope.id)) {
+      ids.push(p.id);
+    }
+  }
+  return ids;
+}
+
+function spliceSiblingsIntoCustomOrder(
+  currentOrder: string[],
+  reorderedSiblings: string[],
+  siblingSet: ReadonlySet<string>,
+): string[] {
+  const result: string[] = [];
+  let idx = 0;
+  for (const u of currentOrder) {
+    if (siblingSet.has(u)) {
+      if (idx < reorderedSiblings.length) result.push(reorderedSiblings[idx++]);
+    } else {
+      result.push(u);
+    }
+  }
+  while (idx < reorderedSiblings.length) {
+    result.push(reorderedSiblings[idx++]);
+  }
+  return result;
+}
+
+type FetchIssuesResult = Awaited<ReturnType<typeof fetchIssues>>;
+
 export function useLinearData(
   linearToken: string,
   onAuthError?: () => void,
@@ -188,6 +228,8 @@ export function useLinearData(
 ) {
   const linearTokenRef = useRef(linearToken);
   linearTokenRef.current = linearToken;
+  const requestedScopeRef = useRef(requestedScopeOrProjectId);
+  requestedScopeRef.current = requestedScopeOrProjectId;
   const onAuthErrorRef = useRef(onAuthError);
   onAuthErrorRef.current = onAuthError;
   const undoQueueRef = useRef<Promise<unknown>>(Promise.resolve());
@@ -203,7 +245,6 @@ export function useLinearData(
   const [preferredInitiativePath, setPreferredInitiativePath] = useState<string[]>([]);
   const [expandedRowKeys, setExpandedRowKeys] = useState<Set<string>>(() => new Set());
 
-  const [externalProjects, setExternalProjects] = useState<ProjectSummary[]>([]);
   const [linearProjectUrl, setLinearProjectUrl] = useState<string | null>(null);
   const [projectExternalLinks, setProjectExternalLinks] = useState<ProjectExternalLink[]>([]);
   const [linkingToLinear, setLinkingToLinear] = useState(false);
@@ -218,11 +259,15 @@ export function useLinearData(
   const [allowExternalEdits, setAllowExternalEdits] = useState(false);
 
   const [workflowStatesByTeam, setWorkflowStatesByTeam] = useState<Record<string, WorkflowState[]>>({});
+  const workflowStatesByTeamRef = useRef(workflowStatesByTeam);
+  workflowStatesByTeamRef.current = workflowStatesByTeam;
   const workflowStates = useMemo(() => Object.values(workflowStatesByTeam).flat(), [workflowStatesByTeam]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [lastSynced, setLastSynced] = useState('');
   const [dayWidth, setDayWidthState] = useState<number>(() => loadDayWidthForScope('project'));
+  const dayWidthRef = useRef(dayWidth);
+  dayWidthRef.current = dayWidth;
   const [filters, setFilters] = useState<Filters>({
     assignee: '',
     status: '',
@@ -235,6 +280,8 @@ export function useLinearData(
   const initialLoadDone = useRef(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingMutations = useRef(0);
+  const mutationEpochRef = useRef(0);
+  const spinnerCountRef = useRef(0);
   const activeScopeRef = useRef<ActiveScope>(activeScope);
   activeScopeRef.current = activeScope;
 
@@ -246,8 +293,10 @@ export function useLinearData(
   tasksByProjectIdRef.current = tasksByProjectId;
   const loadingProjectIdsRef = useRef(loadingProjectIds);
   loadingProjectIdsRef.current = loadingProjectIds;
-  const loadingAllProjectsRef = useRef(false);
-  const inFlightProjectLoadsRef = useRef<Map<string, Promise<LoadedProjectTasks | null>>>(new Map());
+  const loadingAllScopeKeyRef = useRef<string | null>(null);
+  const inFlightProjectFetchesRef = useRef<
+    Map<string, { promise: Promise<FetchIssuesResult>; seq: number; startEpoch: number; startedWithPending: boolean }>
+  >(new Map());
   const projectLoadSeqRef = useRef<Map<string, number>>(new Map());
   const expandedRowKeysRef = useRef(expandedRowKeys);
   expandedRowKeysRef.current = expandedRowKeys;
@@ -327,6 +376,19 @@ export function useLinearData(
   );
 
   const activeLoaded = selectedProjectId ? tasksByProjectId.get(selectedProjectId) : undefined;
+
+  const externalProjects = useMemo(() => {
+    if (activeScope.kind === 'project') {
+      return activeLoaded?.externalProjects ?? [];
+    }
+    const byId = new Map<string, ProjectSummary>();
+    for (const pid of treeResult.memberProjectIds) {
+      for (const ep of tasksByProjectId.get(pid)?.externalProjects ?? []) {
+        if (!treeResult.memberProjectIds.has(ep.id) && !byId.has(ep.id)) byId.set(ep.id, ep);
+      }
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  }, [activeScope.kind, activeLoaded, treeResult.memberProjectIds, tasksByProjectId]);
 
   const tasks = useMemo(
     () => (activeScope.kind === 'project' ? (activeLoaded?.tasks ?? []) : treeResult.loadedPrimaryTasks),
@@ -444,28 +506,40 @@ export function useLinearData(
     [],
   );
 
-  const updateAllCachedTasks = useCallback((updater: (prev: LoadedProjectTasks) => LoadedProjectTasks) => {
-    setTasksByProjectId((prev) => {
-      let changed = false;
-      const next = new Map<string, LoadedProjectTasks>();
-      for (const [pid, loaded] of prev.entries()) {
-        const updated = updater(loaded);
-        if (updated !== loaded) changed = true;
-        next.set(pid, updated);
-      }
-      return changed ? next : prev;
-    });
-  }, []);
+  const updateAllCachedTasks = useCallback(
+    (updater: (prev: LoadedProjectTasks, projectId: string) => LoadedProjectTasks) => {
+      setTasksByProjectId((prev) => {
+        let changed = false;
+        const next = new Map<string, LoadedProjectTasks>();
+        for (const [pid, loaded] of prev.entries()) {
+          const updated = updater(loaded, pid);
+          if (updated !== loaded) changed = true;
+          next.set(pid, updated);
+        }
+        return changed ? next : prev;
+      });
+    },
+    [],
+  );
 
   // Reorder rows (supports issue hierarchy reorder AND sibling initiative/project reorder)
   const reorderTask = useCallback(
-    (draggedUuid: string, targetUuid: string, placeAfter: boolean) => {
-      if (draggedUuid === targetUuid) return;
+    (draggedIdOrRowKey: string, targetIdOrRowKey: string, placeAfter: boolean) => {
+      if (draggedIdOrRowKey === targetIdOrRowKey) return;
 
-      const draggedIssue = orderedAllTasks.find((t) => t.uuid === draggedUuid);
-      const targetIssue = orderedAllTasks.find((t) => t.uuid === targetUuid);
+      const visibleRows = treeResult.rows;
 
-      if (draggedIssue && targetIssue && activeScopeRef.current.kind === 'project') {
+      if (activeScopeRef.current.kind === 'project') {
+        const draggedRow = visibleRows.find((r) => r.rowKey === draggedIdOrRowKey || r.uuid === draggedIdOrRowKey);
+        const targetRow = visibleRows.find((r) => r.rowKey === targetIdOrRowKey || r.uuid === targetIdOrRowKey);
+        const draggedUuid = draggedRow?.uuid ?? draggedIdOrRowKey;
+        const targetUuid = targetRow?.uuid ?? targetIdOrRowKey;
+        if (draggedUuid === targetUuid) return;
+
+        const draggedIssue = orderedAllTasks.find((t) => t.uuid === draggedUuid);
+        const targetIssue = orderedAllTasks.find((t) => t.uuid === targetUuid);
+        if (!draggedIssue || !targetIssue) return;
+
         const order = reorderWithinHierarchy(orderedAllTasks, draggedUuid, targetUuid, placeAfter, visibleUuids);
         if (!order) {
           const projectKeyOf = (t: Task): string =>
@@ -490,57 +564,115 @@ export function useLinearData(
       }
 
       // Generic sibling reorder for unified rows (projects, initiatives, or issues within same parent)
-      const visibleRows = treeResult.rows;
-      const draggedIdx = visibleRows.findIndex((r) => r.uuid === draggedUuid);
-      const targetIdx = visibleRows.findIndex((r) => r.uuid === targetUuid);
+      const findRowIdx = (idOrKey: string): number => {
+        const byKey = visibleRows.findIndex((r) => r.rowKey === idOrKey);
+        return byKey !== -1 ? byKey : visibleRows.findIndex((r) => r.uuid === idOrKey);
+      };
+      const draggedIdx = findRowIdx(draggedIdOrRowKey);
+      const targetIdx = findRowIdx(targetIdOrRowKey);
       if (draggedIdx === -1 || targetIdx === -1) return;
+
+      const visualParentIdx = (idx: number): number => {
+        const d = visibleRows[idx].depth;
+        for (let j = idx - 1; j >= 0; j--) {
+          if (visibleRows[j].depth < d) return j;
+        }
+        return -1;
+      };
 
       const draggedRow = visibleRows[draggedIdx];
       const targetRow = visibleRows[targetIdx];
-      const draggedParent = parentRowPrefix(draggedRow.rowKey);
-      const targetParent = parentRowPrefix(targetRow.rowKey);
 
-      if (draggedRow.kind === 'issue' || targetRow.kind === 'issue') {
-        if (draggedRow.kind !== targetRow.kind) {
+      if (draggedRow.kind === 'issue') {
+        if (targetRow.kind !== 'issue') {
           toast('Rows can only be reordered within the same level');
           return;
         }
-        if (draggedRow.projectId !== targetRow.projectId) {
+        const draggedProjPrefix = parentRowPrefix(draggedRow.rowKey);
+        const targetProjPrefix = parentRowPrefix(targetRow.rowKey);
+        if (draggedRow.projectId !== targetRow.projectId || draggedProjPrefix !== targetProjPrefix) {
           toast('Issues can only be reordered within their project');
           return;
         }
-        if (draggedParent !== targetParent || (draggedIssue?.parentId ?? null) !== (targetIssue?.parentId ?? null)) {
+
+        let anchorIdx = targetIdx;
+        while (anchorIdx !== -1 && visibleRows[anchorIdx].depth > draggedRow.depth) {
+          anchorIdx = visualParentIdx(anchorIdx);
+        }
+        if (
+          anchorIdx === -1 ||
+          anchorIdx === draggedIdx ||
+          visibleRows[anchorIdx].kind !== 'issue' ||
+          visibleRows[anchorIdx].depth !== draggedRow.depth ||
+          visualParentIdx(anchorIdx) !== visualParentIdx(draggedIdx)
+        ) {
           toast('Sub-issues can only be reordered within their parent');
           return;
         }
-      } else if (draggedRow.depth !== targetRow.depth || draggedParent !== targetParent) {
+
+        const pid = draggedRow.projectId;
+        const loaded = pid ? tasksByProjectIdRef.current.get(pid) : undefined;
+        if (!loaded) return;
+
+        const orderedProjTasks = applyCustomOrder(loaded.tasks, customOrder);
+        const visibleProjIssueUuids = new Set(
+          visibleRows
+            .filter((r) => r.kind === 'issue' && parentRowPrefix(r.rowKey) === draggedProjPrefix)
+            .map((r) => r.uuid),
+        );
+        const projOrder = reorderWithinHierarchy(
+          orderedProjTasks,
+          draggedRow.uuid,
+          visibleRows[anchorIdx].uuid,
+          placeAfter,
+          visibleProjIssueUuids,
+        );
+        if (!projOrder) {
+          toast('Sub-issues can only be reordered within their parent');
+          return;
+        }
+
+        const projUuidSet = new Set(loaded.tasks.map((t) => t.uuid));
+        const finalOrder = spliceSiblingsIntoCustomOrder(customOrder, projOrder, projUuidSet);
+        setCustomOrder(finalOrder);
+        const key = scopeOrderKey(activeScopeRef.current);
+        if (key) {
+          try {
+            localStorage.setItem(customOrderKey(key), JSON.stringify(finalOrder));
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return;
+      }
+
+      // Initiative or Project row reorder within the same visual parent & depth
+      if (
+        targetRow.kind === 'issue' ||
+        targetRow.depth !== draggedRow.depth ||
+        visualParentIdx(targetIdx) !== visualParentIdx(draggedIdx)
+      ) {
         toast('Rows can only be reordered within the same level');
         return;
       }
 
-      // Build ordered UUID list from visible rows sharing the same parent and level
-      const parentByUuid =
-        draggedRow.kind === 'issue' ? new Map(orderedAllTasks.map((t) => [t.uuid, t.parentId ?? null])) : null;
-      const draggedTaskParentId = draggedIssue?.parentId ?? null;
-      const siblingUuids = visibleRows
-        .filter((r) => {
-          if (parentRowPrefix(r.rowKey) !== draggedParent || r.depth !== draggedRow.depth) return false;
-          if (draggedRow.kind === 'issue') {
-            return r.kind === 'issue' && (parentByUuid?.get(r.uuid) ?? null) === draggedTaskParentId;
-          }
-          return r.kind !== 'issue';
-        })
-        .map((r) => r.uuid)
-        .filter((u, i, arr) => arr.indexOf(u) === i);
-
-      const merged = [...new Set([...customOrder.filter((u) => siblingUuids.includes(u)), ...siblingUuids])];
-      const from = merged.indexOf(draggedUuid);
+      const draggedParentIdx = visualParentIdx(draggedIdx);
+      const siblingUuids: string[] = [];
+      for (let i = 0; i < visibleRows.length; i++) {
+        const r = visibleRows[i];
+        if (r.kind !== 'issue' && r.depth === draggedRow.depth && visualParentIdx(i) === draggedParentIdx) {
+          if (!siblingUuids.includes(r.uuid)) siblingUuids.push(r.uuid);
+        }
+      }
+      const siblingSet = new Set(siblingUuids);
+      const merged = [...new Set([...customOrder.filter((u) => siblingSet.has(u)), ...siblingUuids])];
+      const from = merged.indexOf(draggedRow.uuid);
       if (from !== -1) merged.splice(from, 1);
-      const to = merged.indexOf(targetUuid);
+      const to = merged.indexOf(targetRow.uuid);
       if (to === -1) return;
-      merged.splice(placeAfter ? to + 1 : to, 0, draggedUuid);
+      merged.splice(placeAfter ? to + 1 : to, 0, draggedRow.uuid);
 
-      const finalOrder = [...merged, ...customOrder.filter((u) => !merged.includes(u))];
+      const finalOrder = spliceSiblingsIntoCustomOrder(customOrder, merged, siblingSet);
       setCustomOrder(finalOrder);
       const key = scopeOrderKey(activeScopeRef.current);
       if (key) {
@@ -575,6 +707,7 @@ export function useLinearData(
     if (!command) return false;
 
     const originScopeKey = scopeKeyString(activeScopeRef.current);
+    mutationEpochRef.current++;
     command.revertLocal();
 
     if (command.revertPersist) {
@@ -589,9 +722,7 @@ export function useLinearData(
           return true;
         } catch (e) {
           if (e instanceof DebounceCancelled) return false;
-          if (scopeKeyString(activeScopeRef.current) === originScopeKey) {
-            command.rollbackRevert?.();
-          }
+          command.rollbackRevert?.();
           const msg = (e as Error).message || '';
           if (msg.includes('authentication expired')) {
             toastError('Linear session expired. Reconnecting...');
@@ -626,6 +757,7 @@ export function useLinearData(
     }> => {
       const token = linearTokenRef.current;
       if (!token) return { initiatives: [], projects: [] };
+      const startEpoch = mutationEpochRef.current;
 
       const [initRes, projDirRes, statusRes] = await Promise.allSettled([
         fetchInitiatives(token),
@@ -646,7 +778,7 @@ export function useLinearData(
         }
       }
 
-      if (options.silent && pendingMutations.current > 0) {
+      if (options.silent && (pendingMutations.current > 0 || mutationEpochRef.current !== startEpoch)) {
         return {
           initiatives: [...initiativesByIdRef.current.values()],
           projects: [...projectsByIdRef.current.values()],
@@ -658,8 +790,11 @@ export function useLinearData(
 
       if (projDirRes.status === 'fulfilled' && projDirRes.value.length > 0) {
         loadedProjs = projDirRes.value;
-      } else if (projDirRes.status === 'rejected' && (options.silent || projectsByIdRef.current.size > 0)) {
-        // Preserve existing ProjectNode metadata on transient directory fetch failures
+      } else if (
+        (projDirRes.status === 'rejected' && (options.silent || projectsByIdRef.current.size > 0)) ||
+        (options.silent && projectsByIdRef.current.size > 0)
+      ) {
+        // Preserve existing ProjectNode metadata on transient failures or silent refreshes
         loadedProjs = null;
       } else {
         // Fallback to lightweight fetchProjects (handles legacy mocks & restricted permissions)
@@ -698,7 +833,7 @@ export function useLinearData(
         }
       }
 
-      if (options.silent && pendingMutations.current > 0) {
+      if (options.silent && (pendingMutations.current > 0 || mutationEpochRef.current !== startEpoch)) {
         return {
           initiatives: [...initiativesByIdRef.current.values()],
           projects: [...projectsByIdRef.current.values()],
@@ -723,6 +858,10 @@ export function useLinearData(
         });
       }
 
+      if (loadedInits !== null || loadedProjs !== null) {
+        setLastSynced(new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }));
+      }
+
       return {
         initiatives: loadedInits ?? [...initiativesByIdRef.current.values()],
         projects: loadedProjs ?? [...projectsByIdRef.current.values()],
@@ -737,9 +876,14 @@ export function useLinearData(
     const missing = projectIds.filter((id) => !loadedMilestoneProjectIdsRef.current.has(id));
     if (missing.length === 0) return;
     for (const id of missing) loadedMilestoneProjectIdsRef.current.add(id);
+    const startEpoch = mutationEpochRef.current;
 
     try {
       const map = await fetchProjectMilestonesBatch(token, missing);
+      if (pendingMutations.current > 0 || mutationEpochRef.current !== startEpoch) {
+        for (const id of missing) loadedMilestoneProjectIdsRef.current.delete(id);
+        return;
+      }
       if (map.size === 0) return;
       setProjectsById((prev) => {
         const next = new Map(prev);
@@ -757,9 +901,13 @@ export function useLinearData(
         }
         return changed ? next : prev;
       });
-    } catch {
-      // Allow retry on transient milestone fetch failure
+    } catch (e) {
+      // Allow retry on transient milestone fetch failure and forward auth expiry
       for (const id of missing) loadedMilestoneProjectIdsRef.current.delete(id);
+      const msg = (e as Error).message || '';
+      if (msg.includes('authentication expired')) {
+        onAuthErrorRef.current?.();
+      }
     }
   }, []);
 
@@ -771,18 +919,19 @@ export function useLinearData(
       const token = linearTokenRef.current;
       if (!token || !projectId) return null;
 
+      const callerStartEpoch = mutationEpochRef.current;
+      const originScopeKey = scopeKeyString(activeScopeRef.current);
+
       if (options.showSpinner) {
+        spinnerCountRef.current++;
         setLoading(true);
         setError('');
       }
 
-      const originScopeKey = scopeKeyString(activeScopeRef.current);
-
-      let inFlight = !options.silent && !options.force ? inFlightProjectLoadsRef.current.get(projectId) : undefined;
-      if (!inFlight) {
-        const seq = (projectLoadSeqRef.current.get(projectId) ?? 0) + 1;
-        projectLoadSeqRef.current.set(projectId, seq);
-
+      let trackedLoadingFlag = false;
+      const markLoadingFlag = () => {
+        if (options.silent || trackedLoadingFlag) return;
+        trackedLoadingFlag = true;
         if (!loadingProjectIdsRef.current.has(projectId)) {
           const refNext = new Set(loadingProjectIdsRef.current);
           refNext.add(projectId);
@@ -794,112 +943,143 @@ export function useLinearData(
           next.add(projectId);
           return next;
         });
+      };
 
-        inFlight = (async (): Promise<LoadedProjectTasks | null> => {
-          try {
-            const result = await fetchIssues(token, projectId);
-            if (projectLoadSeqRef.current.get(projectId) !== seq) return null;
-            if (options.silent && pendingMutations.current > 0) return null;
+      const clearLoadingFlag = () => {
+        if (!trackedLoadingFlag) return;
+        trackedLoadingFlag = false;
+        if (loadingProjectIdsRef.current.has(projectId)) {
+          const refNext = new Set(loadingProjectIdsRef.current);
+          refNext.delete(projectId);
+          loadingProjectIdsRef.current = refNext;
+        }
+        setLoadingProjectIds((prev) => {
+          if (!prev.has(projectId)) return prev;
+          const next = new Set(prev);
+          next.delete(projectId);
+          return next;
+        });
+      };
 
-            const loadedEntry: LoadedProjectTasks = {
-              tasks: result.tasks,
-              unscheduledTasks: result.unscheduledTasks,
-              externalTasks: result.externalTasks,
-              externalUnscheduledTasks: result.externalUnscheduledTasks,
-              fetchedAt: Date.now(),
-            };
-
-            setTasksByProjectId((prev) => {
-              const next = new Map(prev);
-              next.set(projectId, loadedEntry);
-              return next;
-            });
-
-            loadedMilestoneProjectIdsRef.current.add(projectId);
-            setProjectsById((prev) => {
-              const existing = prev.get(projectId);
-              const next = new Map(prev);
-              next.set(projectId, {
-                id: projectId,
-                name: result.projectName || existing?.name || 'Project',
-                description: existing?.description || '',
-                url: existing?.url || '',
-                startDate: result.projectStartDate ?? existing?.startDate ?? null,
-                startDateResolution: existing?.startDateResolution ?? null,
-                targetDate: result.projectTargetDate ?? existing?.targetDate ?? null,
-                targetDateResolution: existing?.targetDateResolution ?? null,
-                status: existing?.status || 'Planned',
-                statusId: existing?.statusId || '',
-                statusType: existing?.statusType || 'unstarted',
-                priorityVal: existing?.priorityVal ?? 0,
-                priority: existing?.priority || 'None',
-                leadName: existing?.leadName || 'Unassigned',
-                leadId: existing?.leadId ?? null,
-                initiativeIds: existing?.initiativeIds ?? [],
-                milestones: result.milestones,
-                completedAt: existing?.completedAt,
-              });
-              return next;
-            });
-
-            if (result.externalProjects && result.externalProjects.length > 0) {
-              setExternalProjects((prev) => {
-                const byId = new Map(prev.map((p) => [p.id, p]));
-                for (const ep of result.externalProjects!) byId.set(ep.id, ep);
-                return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
-              });
-            }
-
-            setLastSynced(new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }));
-
-            const teamIds = [
-              ...new Set([...result.tasks, ...result.unscheduledTasks].map((t) => t.teamId).filter(Boolean)),
-            ];
-            if (teamIds.length > 0) {
-              const settled = await Promise.allSettled(
-                teamIds.map(async (tid) => [tid, await fetchWorkflowStates(token, tid)] as const),
-              );
-              if (
-                projectLoadSeqRef.current.get(projectId) === seq &&
-                !(options.silent && pendingMutations.current > 0)
-              ) {
-                const nextByTeam: Record<string, WorkflowState[]> = {};
-                for (const item of settled) {
-                  if (item.status === 'fulfilled') {
-                    const [tid, states] = item.value;
-                    nextByTeam[tid] = states;
-                  }
-                }
-                if (Object.keys(nextByTeam).length > 0) {
-                  setWorkflowStatesByTeam((prev) => ({ ...prev, ...nextByTeam }));
-                }
-              }
-            }
-
-            return loadedEntry;
-          } finally {
-            if (projectLoadSeqRef.current.get(projectId) === seq) {
-              inFlightProjectLoadsRef.current.delete(projectId);
-              if (loadingProjectIdsRef.current.has(projectId)) {
-                const refNext = new Set(loadingProjectIdsRef.current);
-                refNext.delete(projectId);
-                loadingProjectIdsRef.current = refNext;
-              }
-              setLoadingProjectIds((prev) => {
-                if (!prev.has(projectId)) return prev;
-                const next = new Set(prev);
-                next.delete(projectId);
-                return next;
-              });
-            }
+      let inFlight = !options.force ? inFlightProjectFetchesRef.current.get(projectId) : undefined;
+      let fetchSeq: number;
+      if (!inFlight) {
+        fetchSeq = (projectLoadSeqRef.current.get(projectId) ?? 0) + 1;
+        projectLoadSeqRef.current.set(projectId, fetchSeq);
+        const startEpoch = mutationEpochRef.current;
+        const startedWithPending = pendingMutations.current > 0;
+        const promise = fetchIssues(token, projectId).finally(() => {
+          const current = inFlightProjectFetchesRef.current.get(projectId);
+          if (current?.seq === fetchSeq) {
+            inFlightProjectFetchesRef.current.delete(projectId);
           }
-        })();
-
-        inFlightProjectLoadsRef.current.set(projectId, inFlight);
+        });
+        inFlight = { promise, seq: fetchSeq, startEpoch, startedWithPending };
+        inFlightProjectFetchesRef.current.set(projectId, inFlight);
+      } else {
+        fetchSeq = inFlight.seq;
       }
 
+      markLoadingFlag();
+
       try {
-        return await inFlight;
+        const result = await inFlight.promise;
+        if (projectLoadSeqRef.current.get(projectId) !== fetchSeq) return null;
+
+        const hasCachedTasks = tasksByProjectIdRef.current.has(projectId);
+        const mutationOccurred =
+          pendingMutations.current > 0 ||
+          inFlight.startedWithPending ||
+          mutationEpochRef.current !== callerStartEpoch ||
+          mutationEpochRef.current !== inFlight.startEpoch;
+
+        // If this project is already cached, never overwrite optimistic/pending edits with stale server data.
+        // For uncached projects (first load), still commit tasks so an unrelated edit never leaves the view blank.
+        if (hasCachedTasks && mutationOccurred) return null;
+
+        const loadedEntry: LoadedProjectTasks = {
+          tasks: result.tasks,
+          unscheduledTasks: result.unscheduledTasks,
+          externalTasks: result.externalTasks,
+          externalUnscheduledTasks: result.externalUnscheduledTasks,
+          externalProjects: result.externalProjects ?? [],
+          fetchedAt: Date.now(),
+        };
+
+        setTasksByProjectId((prev) => {
+          const next = new Map(prev);
+          next.set(projectId, loadedEntry);
+          return next;
+        });
+
+        loadedMilestoneProjectIdsRef.current.add(projectId);
+        if (!mutationOccurred) {
+          setProjectsById((prev) => {
+            const existing = prev.get(projectId);
+            const next = new Map(prev);
+            const nextStartDate =
+              result.projectStartDate !== undefined ? result.projectStartDate : (existing?.startDate ?? null);
+            const nextTargetDate =
+              result.projectTargetDate !== undefined ? result.projectTargetDate : (existing?.targetDate ?? null);
+            next.set(projectId, {
+              id: projectId,
+              name: result.projectName || existing?.name || 'Project',
+              description: existing?.description || '',
+              url: existing?.url || '',
+              startDate: nextStartDate,
+              startDateResolution: nextStartDate === null ? null : (existing?.startDateResolution ?? null),
+              targetDate: nextTargetDate,
+              targetDateResolution: nextTargetDate === null ? null : (existing?.targetDateResolution ?? null),
+              status: existing?.status || 'Planned',
+              statusId: existing?.statusId || '',
+              statusType: existing?.statusType || 'unstarted',
+              priorityVal: existing?.priorityVal ?? 0,
+              priority: existing?.priority || 'None',
+              leadName: existing?.leadName || 'Unassigned',
+              leadId: existing?.leadId ?? null,
+              initiativeIds: existing?.initiativeIds ?? [],
+              milestones: result.milestones,
+              completedAt: existing?.completedAt,
+            });
+            return next;
+          });
+        }
+
+        if (activeScopeRef.current.kind === 'project' && activeScopeRef.current.id === projectId) {
+          setError('');
+        }
+        setLastSynced(new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }));
+
+        if (!options.silent) {
+          const teamIds = [
+            ...new Set([...result.tasks, ...result.unscheduledTasks].map((t) => t.teamId).filter(Boolean)),
+          ].filter((tid) => options.force || !workflowStatesByTeamRef.current[tid]?.length);
+          if (teamIds.length > 0) {
+            const settled = await Promise.allSettled(
+              teamIds.map(async (tid) => [tid, await fetchWorkflowStates(token, tid)] as const),
+            );
+            if (
+              projectLoadSeqRef.current.get(projectId) === fetchSeq &&
+              pendingMutations.current === 0 &&
+              !inFlight.startedWithPending &&
+              mutationEpochRef.current === callerStartEpoch &&
+              mutationEpochRef.current === inFlight.startEpoch
+            ) {
+              const nextByTeam: Record<string, WorkflowState[]> = {};
+              for (const item of settled) {
+                if (item.status === 'fulfilled') {
+                  const [tid, states] = item.value;
+                  nextByTeam[tid] = states;
+                }
+              }
+              if (Object.keys(nextByTeam).length > 0) {
+                setWorkflowStatesByTeam((prev) => ({ ...prev, ...nextByTeam }));
+              }
+            }
+          }
+        }
+
+        return loadedEntry;
       } catch (e) {
         if (options.throwOnError) throw e;
         const msg = (e as Error).message || '';
@@ -910,7 +1090,8 @@ export function useLinearData(
         if (
           activeScopeRef.current.kind === 'project' &&
           activeScopeRef.current.id === projectId &&
-          scopeKeyString(activeScopeRef.current) === originScopeKey
+          scopeKeyString(activeScopeRef.current) === originScopeKey &&
+          !tasksByProjectIdRef.current.has(projectId)
         ) {
           setError(msg);
         }
@@ -922,7 +1103,11 @@ export function useLinearData(
         toastError(`Failed to load issues: ${msg}`, () => void loadProjectIssuesIntoCache(projectId, options));
         return null;
       } finally {
-        if (options.showSpinner) setLoading(false);
+        clearLoadingFlag();
+        if (options.showSpinner) {
+          spinnerCountRef.current = Math.max(0, spinnerCountRef.current - 1);
+          if (spinnerCountRef.current === 0) setLoading(false);
+        }
       }
     },
     [],
@@ -994,7 +1179,11 @@ export function useLinearData(
       setProjectExternalLinks([]);
       setAllowExternalEdits(false);
       setError('');
-      setDayWidthState(loadDayWidthForScope(normalized.kind));
+      const nextDayWidth = loadDayWidthForScope(normalized.kind);
+      dayWidthRef.current = nextDayWidth;
+      setDayWidthState(nextDayWidth);
+      loadingAllScopeKeyRef.current = null;
+      setLoadingAllProjects(false);
       saveSelectedScope(normalized);
       setFilters({
         assignee: '',
@@ -1017,11 +1206,11 @@ export function useLinearData(
         }
       } else {
         // Load milestones for direct project children in this scope
-        const directProjectIds = [...projectsByIdRef.current.values()]
-          .filter((p) =>
-            normalized.kind === 'workspace' ? p.initiativeIds.length === 0 : p.initiativeIds.includes(normalized.id),
-          )
-          .map((p) => p.id);
+        const directProjectIds = directScopeProjectIds(
+          normalized,
+          projectsByIdRef.current.values(),
+          initiativesByIdRef.current,
+        );
         void loadMilestonesForProjects(directProjectIds);
       }
     },
@@ -1063,9 +1252,9 @@ export function useLinearData(
 
   const loadAllScopeProjects = useCallback(async () => {
     const ids = treeResult.unloadedProjectIds.filter((pid) => !tasksByProjectIdRef.current.has(pid));
-    if (!linearTokenRef.current || ids.length === 0 || loadingAllProjectsRef.current) return;
     const originScopeKey = scopeKeyString(activeScopeRef.current);
-    loadingAllProjectsRef.current = true;
+    if (!linearTokenRef.current || ids.length === 0 || loadingAllScopeKeyRef.current === originScopeKey) return;
+    loadingAllScopeKeyRef.current = originScopeKey;
     setLoadingAllProjects(true);
     try {
       for (let i = 0; i < ids.length; i += BATCH_LOAD_CONCURRENCY) {
@@ -1075,6 +1264,7 @@ export function useLinearData(
         const settled = await Promise.allSettled(
           chunk.map((pid) => loadProjectIssuesIntoCache(pid, { showSpinner: false, throwOnError: true })),
         );
+        if (scopeKeyString(activeScopeRef.current) !== originScopeKey) break;
         const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
         if (rejected.length > 0) {
           const authErr = rejected.find(
@@ -1091,52 +1281,104 @@ export function useLinearData(
         }
       }
     } finally {
-      loadingAllProjectsRef.current = false;
-      setLoadingAllProjects(false);
+      if (loadingAllScopeKeyRef.current === originScopeKey) {
+        loadingAllScopeKeyRef.current = null;
+        setLoadingAllProjects(false);
+      }
     }
   }, [treeResult.unloadedProjectIds, loadProjectIssuesIntoCache]);
 
+  const applyInitialScopeFromDirectory = useCallback(
+    async (loadedInits: InitiativeNode[], loadedProjs: ProjectNode[], showSpinner: boolean): Promise<void> => {
+      if (!loadedInits.length && !loadedProjs.length) return;
+      const searchStr = buildInitialSearchString(requestedScopeRef.current);
+      const savedScope = loadSavedScope();
+      let savedProjectId: string | null = null;
+      try {
+        savedProjectId = localStorage.getItem(SELECTED_PROJECT_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+
+      const resolved = resolveActiveScope(loadedInits, loadedProjs, searchStr, savedScope, savedProjectId);
+      activeScopeRef.current = resolved;
+      setActiveScope(resolved);
+      const initialDayWidth = loadDayWidthForScope(resolved.kind);
+      dayWidthRef.current = initialDayWidth;
+      setDayWidthState(initialDayWidth);
+      saveSelectedScope(resolved);
+
+      void loadScopeLinks(resolved);
+      if (resolved.kind === 'project' && resolved.id) {
+        await loadProjectIssuesIntoCache(resolved.id, { showSpinner });
+      } else {
+        const loadedInitMap = new Map(loadedInits.map((i) => [i.id, i]));
+        const directProjectIds = directScopeProjectIds(resolved, loadedProjs, loadedInitMap);
+        await loadMilestonesForProjects(directProjectIds);
+      }
+    },
+    [loadScopeLinks, loadProjectIssuesIntoCache, loadMilestonesForProjects],
+  );
+
   const refresh = useCallback(() => {
     const scope = activeScopeRef.current;
+    const isUnresolvedInitial =
+      scope.kind === 'project' &&
+      !scope.id &&
+      initiativesByIdRef.current.size === 0 &&
+      projectsByIdRef.current.size === 0;
     void loadScopeLinks(scope);
     if (scope.kind === 'project' && scope.id) {
       void loadProjectIssuesIntoCache(scope.id, { showSpinner: true, force: true });
       return;
     }
+    spinnerCountRef.current++;
     setLoading(true);
     setError('');
     loadedMilestoneProjectIdsRef.current.clear();
     void loadDirectory()
-      .then(() => {
-        const directProjectIds = [...projectsByIdRef.current.values()]
-          .filter((p) =>
-            scope.kind === 'workspace' ? p.initiativeIds.length === 0 : p.initiativeIds.includes(scope.id),
-          )
-          .map((p) => p.id);
+      .then(async ({ initiatives: refreshedInits, projects: refreshedProjects }) => {
+        if (isUnresolvedInitial) {
+          await applyInitialScopeFromDirectory(refreshedInits, refreshedProjects, false);
+          return;
+        }
+        const refreshedInitMap = new Map(refreshedInits.map((i) => [i.id, i]));
+        const directProjectIds = directScopeProjectIds(scope, refreshedProjects, refreshedInitMap);
         void loadMilestonesForProjects(directProjectIds);
         const expandedProjectIds = new Set<string>();
         for (const key of expandedRowKeysRef.current) {
           const pid = projectIdFromRowKey(key);
           if (pid) expandedProjectIds.add(pid);
         }
-        return Promise.allSettled(
+        await Promise.allSettled(
           [...expandedProjectIds].map((pid) => loadProjectIssuesIntoCache(pid, { showSpinner: false, force: true })),
         );
       })
       .catch((e) => {
         setError((e as Error).message || 'Failed to refresh');
       })
-      .finally(() => setLoading(false));
-  }, [loadScopeLinks, loadProjectIssuesIntoCache, loadDirectory, loadMilestonesForProjects]);
+      .finally(() => {
+        spinnerCountRef.current = Math.max(0, spinnerCountRef.current - 1);
+        if (spinnerCountRef.current === 0) setLoading(false);
+      });
+  }, [
+    loadScopeLinks,
+    loadProjectIssuesIntoCache,
+    loadDirectory,
+    loadMilestonesForProjects,
+    applyInitialScopeFromDirectory,
+  ]);
 
   /** Zoom is a single continuous px-per-day value; persisted per scope kind */
   const setDayWidth = useCallback((next: number | ((current: number) => number)) => {
-    setDayWidthState((current) => {
-      const kind = activeScopeRef.current.kind;
-      const value = clampDayWidth(typeof next === 'function' ? next(current) : next, defaultDayWidthForScope(kind));
-      saveDayWidthForScope(kind, value);
-      return value;
-    });
+    const kind = activeScopeRef.current.kind;
+    const value = clampDayWidth(
+      typeof next === 'function' ? next(dayWidthRef.current) : next,
+      defaultDayWidthForScope(kind),
+    );
+    dayWidthRef.current = value;
+    saveDayWidthForScope(kind, value);
+    setDayWidthState(value);
   }, []);
 
   const zoomIn = useCallback(() => setDayWidth((w) => zoomDayWidth(w, ZOOM_STEP)), [setDayWidth]);
@@ -1165,34 +1407,55 @@ export function useLinearData(
       let ownerProjectId: string | null = null;
       let foundTask: Task | undefined;
 
-      for (const [pid, loaded] of tasksByProjectIdRef.current.entries()) {
+      const findInCache = (pid: string, loaded: LoadedProjectTasks | undefined, includeExternal: boolean): boolean => {
+        if (!loaded) return false;
         const tLocal = loaded.tasks.find((t) => t.uuid === taskUuid);
         if (tLocal) {
           foundTask = tLocal;
           foundLocation = 'tasks';
           ownerProjectId = pid;
-          break;
+          return true;
         }
         const tUnsched = loaded.unscheduledTasks.find((t) => t.uuid === taskUuid);
         if (tUnsched) {
           foundTask = tUnsched;
           foundLocation = 'unscheduled';
           ownerProjectId = pid;
-          break;
+          return true;
         }
-        const tExt = loaded.externalTasks.find((t) => t.uuid === taskUuid);
-        if (tExt) {
-          foundTask = tExt;
-          foundLocation = 'external';
-          ownerProjectId = pid;
-          break;
+        if (includeExternal) {
+          const tExt = loaded.externalTasks.find((t) => t.uuid === taskUuid);
+          if (tExt) {
+            foundTask = tExt;
+            foundLocation = 'external';
+            ownerProjectId = pid;
+            return true;
+          }
+          const tExtUnsched = loaded.externalUnscheduledTasks.find((t) => t.uuid === taskUuid);
+          if (tExtUnsched) {
+            foundTask = tExtUnsched;
+            foundLocation = 'externalUnscheduled';
+            ownerProjectId = pid;
+            return true;
+          }
         }
-        const tExtUnsched = loaded.externalUnscheduledTasks.find((t) => t.uuid === taskUuid);
-        if (tExtUnsched) {
-          foundTask = tExtUnsched;
-          foundLocation = 'externalUnscheduled';
-          ownerProjectId = pid;
-          break;
+        return false;
+      };
+
+      // 1. In project scope, check the active project's cache first (local, then external)
+      if (activeScopeRef.current.kind === 'project' && activeScopeRef.current.id) {
+        findInCache(activeScopeRef.current.id, tasksByProjectIdRef.current.get(activeScopeRef.current.id), true);
+      }
+
+      // 2. Otherwise (or if not in active project), prefer local task caches over external caches across all loaded projects
+      if (!foundTask) {
+        for (const [pid, loaded] of tasksByProjectIdRef.current.entries()) {
+          if (findInCache(pid, loaded, false)) break;
+        }
+      }
+      if (!foundTask) {
+        for (const [pid, loaded] of tasksByProjectIdRef.current.entries()) {
+          if (findInCache(pid, loaded, true)) break;
         }
       }
 
@@ -1212,13 +1475,28 @@ export function useLinearData(
         }
       }
 
-      const isPromoteLocal = Boolean(foundLocation === 'unscheduled' && promoteUnscheduled);
-      const isPromoteExternal = Boolean(foundLocation === 'externalUnscheduled' && promoteUnscheduled);
       const snapshot = fields(foundTask);
-      const appliedTask = isPromoteExternal
-        ? { ...apply(foundTask), isUnscheduledExternal: undefined }
-        : apply(foundTask);
+      const appliedTask = apply(foundTask);
       const appliedFields = fields(appliedTask);
+
+      // Record per-cache unscheduled status before applying so rollback restores each cache accurately
+      const promotedLocalPids = new Set<string>();
+      const promotedExternalPids = new Set<string>();
+      const originalTasksByPid = new Map<string, Task>();
+      if (promoteUnscheduled) {
+        for (const [pid, loaded] of tasksByProjectIdRef.current.entries()) {
+          const uLocal = loaded.unscheduledTasks.find((t) => t.uuid === taskUuid);
+          if (uLocal) {
+            promotedLocalPids.add(pid);
+            originalTasksByPid.set(pid, uLocal);
+          }
+          const uExt = loaded.externalUnscheduledTasks.find((t) => t.uuid === taskUuid);
+          if (uExt) {
+            promotedExternalPids.add(pid);
+            originalTasksByPid.set(`${pid}:ext`, uExt);
+          }
+        }
+      }
 
       const applyToCollection = () => {
         updateAllCachedTasks((loaded) => {
@@ -1229,40 +1507,48 @@ export function useLinearData(
             loaded.externalUnscheduledTasks.some((t) => t.uuid === taskUuid);
           if (!hasAny) return loaded;
 
-          if (isPromoteLocal && loaded.unscheduledTasks.some((t) => t.uuid === taskUuid)) {
-            return {
-              ...loaded,
-              unscheduledTasks: loaded.unscheduledTasks.filter((t) => t.uuid !== taskUuid),
-              tasks: loaded.tasks.some((t) => t.uuid === taskUuid)
-                ? loaded.tasks.map((t) => (t.uuid === taskUuid ? { ...t, ...appliedFields } : t))
-                : [...loaded.tasks, appliedTask],
-            };
+          let nextTasks = loaded.tasks.map((t) => (t.uuid === taskUuid ? { ...t, ...appliedFields } : t));
+          let nextUnscheduled = loaded.unscheduledTasks;
+          if (promoteUnscheduled && loaded.unscheduledTasks.some((t) => t.uuid === taskUuid)) {
+            const orig = loaded.unscheduledTasks.find((t) => t.uuid === taskUuid)!;
+            const promoted = { ...apply(orig) };
+            nextUnscheduled = loaded.unscheduledTasks.filter((t) => t.uuid !== taskUuid);
+            if (!nextTasks.some((t) => t.uuid === taskUuid)) {
+              nextTasks = [...nextTasks, promoted];
+            }
+          } else {
+            nextUnscheduled = loaded.unscheduledTasks.map((t) =>
+              t.uuid === taskUuid ? { ...t, ...appliedFields } : t,
+            );
           }
-          if (isPromoteExternal && loaded.externalUnscheduledTasks.some((t) => t.uuid === taskUuid)) {
-            return {
-              ...loaded,
-              externalUnscheduledTasks: loaded.externalUnscheduledTasks.filter((t) => t.uuid !== taskUuid),
-              externalTasks: loaded.externalTasks.some((t) => t.uuid === taskUuid)
-                ? loaded.externalTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...appliedFields } : t))
-                : [...loaded.externalTasks, appliedTask],
-            };
+
+          let nextExtTasks = loaded.externalTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...appliedFields } : t));
+          let nextExtUnscheduled = loaded.externalUnscheduledTasks;
+          if (promoteUnscheduled && loaded.externalUnscheduledTasks.some((t) => t.uuid === taskUuid)) {
+            const origExt = loaded.externalUnscheduledTasks.find((t) => t.uuid === taskUuid)!;
+            const promotedExt = { ...apply(origExt), isUnscheduledExternal: undefined };
+            nextExtUnscheduled = loaded.externalUnscheduledTasks.filter((t) => t.uuid !== taskUuid);
+            if (!nextExtTasks.some((t) => t.uuid === taskUuid)) {
+              nextExtTasks = [...nextExtTasks, promotedExt];
+            }
+          } else {
+            nextExtUnscheduled = loaded.externalUnscheduledTasks.map((t) =>
+              t.uuid === taskUuid ? { ...t, ...appliedFields } : t,
+            );
           }
+
           return {
             ...loaded,
-            tasks: loaded.tasks.map((t) => (t.uuid === taskUuid ? { ...t, ...appliedFields } : t)),
-            unscheduledTasks: loaded.unscheduledTasks.map((t) =>
-              t.uuid === taskUuid ? { ...t, ...appliedFields } : t,
-            ),
-            externalTasks: loaded.externalTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...appliedFields } : t)),
-            externalUnscheduledTasks: loaded.externalUnscheduledTasks.map((t) =>
-              t.uuid === taskUuid ? { ...t, ...appliedFields } : t,
-            ),
+            tasks: nextTasks,
+            unscheduledTasks: nextUnscheduled,
+            externalTasks: nextExtTasks,
+            externalUnscheduledTasks: nextExtUnscheduled,
           };
         });
       };
 
       const revertCollection = () => {
-        updateAllCachedTasks((loaded) => {
+        updateAllCachedTasks((loaded, pid) => {
           const hasAny =
             loaded.tasks.some((t) => t.uuid === taskUuid) ||
             loaded.unscheduledTasks.some((t) => t.uuid === taskUuid) ||
@@ -1270,36 +1556,45 @@ export function useLinearData(
             loaded.externalUnscheduledTasks.some((t) => t.uuid === taskUuid);
           if (!hasAny) return loaded;
 
-          if (isPromoteLocal && loaded.tasks.some((t) => t.uuid === taskUuid)) {
-            return {
-              ...loaded,
-              tasks: loaded.tasks.filter((t) => t.uuid !== taskUuid),
-              unscheduledTasks: loaded.unscheduledTasks.some((t) => t.uuid === taskUuid)
-                ? loaded.unscheduledTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t))
-                : [...loaded.unscheduledTasks, { ...foundTask!, ...snapshot }],
-            };
+          let nextTasks = loaded.tasks;
+          let nextUnscheduled = loaded.unscheduledTasks;
+          if (promotedLocalPids.has(pid) && loaded.tasks.some((t) => t.uuid === taskUuid)) {
+            const orig = originalTasksByPid.get(pid) ?? foundTask!;
+            nextTasks = loaded.tasks.filter((t) => t.uuid !== taskUuid);
+            nextUnscheduled = loaded.unscheduledTasks.some((t) => t.uuid === taskUuid)
+              ? loaded.unscheduledTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t))
+              : [...loaded.unscheduledTasks, { ...orig, ...snapshot }];
+          } else {
+            nextTasks = loaded.tasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t));
+            nextUnscheduled = loaded.unscheduledTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t));
           }
-          if (isPromoteExternal && loaded.externalTasks.some((t) => t.uuid === taskUuid)) {
-            return {
-              ...loaded,
-              externalTasks: loaded.externalTasks.filter((t) => t.uuid !== taskUuid),
-              externalUnscheduledTasks: loaded.externalUnscheduledTasks.some((t) => t.uuid === taskUuid)
-                ? loaded.externalUnscheduledTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t))
-                : [...loaded.externalUnscheduledTasks, { ...foundTask!, ...snapshot, isUnscheduledExternal: true }],
-            };
+
+          let nextExtTasks = loaded.externalTasks;
+          let nextExtUnscheduled = loaded.externalUnscheduledTasks;
+          if (promotedExternalPids.has(pid) && loaded.externalTasks.some((t) => t.uuid === taskUuid)) {
+            const origExt = originalTasksByPid.get(`${pid}:ext`) ?? foundTask!;
+            nextExtTasks = loaded.externalTasks.filter((t) => t.uuid !== taskUuid);
+            nextExtUnscheduled = loaded.externalUnscheduledTasks.some((t) => t.uuid === taskUuid)
+              ? loaded.externalUnscheduledTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t))
+              : [...loaded.externalUnscheduledTasks, { ...origExt, ...snapshot, isUnscheduledExternal: true }];
+          } else {
+            nextExtTasks = loaded.externalTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t));
+            nextExtUnscheduled = loaded.externalUnscheduledTasks.map((t) =>
+              t.uuid === taskUuid ? { ...t, ...snapshot } : t,
+            );
           }
+
           return {
             ...loaded,
-            tasks: loaded.tasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t)),
-            unscheduledTasks: loaded.unscheduledTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t)),
-            externalTasks: loaded.externalTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t)),
-            externalUnscheduledTasks: loaded.externalUnscheduledTasks.map((t) =>
-              t.uuid === taskUuid ? { ...t, ...snapshot } : t,
-            ),
+            tasks: nextTasks,
+            unscheduledTasks: nextUnscheduled,
+            externalTasks: nextExtTasks,
+            externalUnscheduledTasks: nextExtUnscheduled,
           };
         });
       };
 
+      mutationEpochRef.current++;
       applyToCollection();
 
       const originScopeKey = scopeKeyString(activeScopeRef.current);
@@ -1400,6 +1695,7 @@ export function useLinearData(
         });
       };
 
+      mutationEpochRef.current++;
       applyLocal();
       const originScopeKey = scopeKeyString(activeScopeRef.current);
       pendingMutations.current++;
@@ -1497,6 +1793,7 @@ export function useLinearData(
         });
       };
 
+      mutationEpochRef.current++;
       applyLocal();
       const originScopeKey = scopeKeyString(activeScopeRef.current);
       pendingMutations.current++;
@@ -1795,11 +2092,17 @@ export function useLinearData(
         ...(p.due ? { due: p.due, isDueImplicit: undefined } : {}),
       });
 
+      mutationEpochRef.current++;
       updateAllCachedTasks((loaded) => {
-        if (!loaded.tasks.some((t) => planByUuid.has(t.uuid))) return loaded;
+        const hasMatch =
+          loaded.tasks.some((t) => planByUuid.has(t.uuid)) || loaded.externalTasks.some((t) => planByUuid.has(t.uuid));
+        if (!hasMatch) return loaded;
         return {
           ...loaded,
           tasks: loaded.tasks.map((t) => (planByUuid.has(t.uuid) ? applySnap(t, planByUuid.get(t.uuid)!) : t)),
+          externalTasks: loaded.externalTasks.map((t) =>
+            planByUuid.has(t.uuid) ? applySnap(t, planByUuid.get(t.uuid)!) : t,
+          ),
         };
       });
 
@@ -1820,9 +2123,8 @@ export function useLinearData(
 
         if (failed.length > 0) {
           const failedByUuid = new Map(failed.map((r) => [r.applied.task.uuid, r.applied]));
-          updateAllCachedTasks((loaded) => ({
-            ...loaded,
-            tasks: loaded.tasks.map((t) => {
+          const revertFailed = (list: Task[]) =>
+            list.map((t) => {
               const applied = failedByUuid.get(t.uuid);
               if (!applied) return t;
               const original = applied.task;
@@ -1832,7 +2134,11 @@ export function useLinearData(
                 ...(snap.startDate && !applied.startDate ? { startDate: original.startDate } : {}),
                 ...(snap.due && !applied.due ? { due: original.due, isDueImplicit: original.isDueImplicit } : {}),
               };
-            }),
+            });
+          updateAllCachedTasks((loaded) => ({
+            ...loaded,
+            tasks: revertFailed(loaded.tasks),
+            externalTasks: revertFailed(loaded.externalTasks),
           }));
           toastError(
             `Could not fully move ${failed.length} ${failed.length === 1 ? 'task' : 'tasks'} off ${added.label}`,
@@ -1843,6 +2149,27 @@ export function useLinearData(
 
         const undoId = nextUndoId();
         const savedByUuid = new Map(saved.map((p) => [p.task.uuid, p]));
+        const revertSaved = (list: Task[]) =>
+          list.map((t) => {
+            const p = savedByUuid.get(t.uuid);
+            if (!p) return t;
+            const original = p.task;
+            return {
+              ...t,
+              ...(p.startDate ? { startDate: original.startDate } : {}),
+              ...(p.due ? { due: original.due, isDueImplicit: original.isDueImplicit } : {}),
+            };
+          });
+        const applySaved = (list: Task[]) =>
+          list.map((t) => {
+            const p = savedByUuid.get(t.uuid);
+            if (!p) return t;
+            return {
+              ...t,
+              ...(p.startDate ? { startDate: p.startDate } : {}),
+              ...(p.due ? { due: p.due, isDueImplicit: undefined } : {}),
+            };
+          });
         pushUndoCommand({
           id: undoId,
           targetKey: `snap:${added.label}`,
@@ -1850,16 +2177,8 @@ export function useLinearData(
           revertLocal: () => {
             updateAllCachedTasks((loaded) => ({
               ...loaded,
-              tasks: loaded.tasks.map((t) => {
-                const p = savedByUuid.get(t.uuid);
-                if (!p) return t;
-                const original = p.task;
-                return {
-                  ...t,
-                  ...(p.startDate ? { startDate: original.startDate } : {}),
-                  ...(p.due ? { due: original.due, isDueImplicit: original.isDueImplicit } : {}),
-                };
-              }),
+              tasks: revertSaved(loaded.tasks),
+              externalTasks: revertSaved(loaded.externalTasks),
             }));
           },
           revertPersist: async () => {
@@ -1881,15 +2200,8 @@ export function useLinearData(
           rollbackRevert: () => {
             updateAllCachedTasks((loaded) => ({
               ...loaded,
-              tasks: loaded.tasks.map((t) => {
-                const p = savedByUuid.get(t.uuid);
-                if (!p) return t;
-                return {
-                  ...t,
-                  ...(p.startDate ? { startDate: p.startDate } : {}),
-                  ...(p.due ? { due: p.due, isDueImplicit: undefined } : {}),
-                };
-              }),
+              tasks: applySaved(loaded.tasks),
+              externalTasks: applySaved(loaded.externalTasks),
             }));
           },
         });
@@ -1943,6 +2255,7 @@ export function useLinearData(
         });
       };
 
+      mutationEpochRef.current++;
       setLocalMilestone(newTargetDate);
 
       const originScopeKey = scopeKeyString(activeScopeRef.current);
@@ -2256,15 +2569,34 @@ export function useLinearData(
 
       const applyAddLocal = () => {
         updateAllCachedTasks((loaded) => {
+          const hasLocalSource =
+            loaded.tasks.some((t) => t.id === sourceTaskId) ||
+            loaded.unscheduledTasks.some((t) => t.id === sourceTaskId);
+          const hasLocalTarget =
+            loaded.tasks.some((t) => t.id === targetTaskId) ||
+            loaded.unscheduledTasks.some((t) => t.id === targetTaskId);
           const nextTasks = applyAdd(loaded.tasks);
           const nextUnsched = applyAdd(loaded.unscheduledTasks);
+
           let nextExt = applyAdd(loaded.externalTasks);
           const extUuids = new Set(nextExt.map((t) => t.uuid));
           const toAddExt: Task[] = [];
-          if (sourceWasExternal && !sourceTask.isUnscheduledExternal && !extUuids.has(sourceTask.uuid)) {
+          if (
+            sourceWasExternal &&
+            hasLocalTarget &&
+            !hasLocalSource &&
+            !sourceTask.isUnscheduledExternal &&
+            !extUuids.has(sourceTask.uuid)
+          ) {
             toAddExt.push(sourceTask);
           }
-          if (targetWasExternal && !targetTask.isUnscheduledExternal && !extUuids.has(targetTask.uuid)) {
+          if (
+            targetWasExternal &&
+            hasLocalSource &&
+            !hasLocalTarget &&
+            !targetTask.isUnscheduledExternal &&
+            !extUuids.has(targetTask.uuid)
+          ) {
             toAddExt.push(targetTask);
           }
           if (toAddExt.length > 0) nextExt = applyAdd([...nextExt, ...toAddExt]);
@@ -2272,10 +2604,22 @@ export function useLinearData(
           let nextExtUnsched = applyAdd(loaded.externalUnscheduledTasks);
           const extUnschedUuids = new Set(nextExtUnsched.map((t) => t.uuid));
           const toAddExtU: Task[] = [];
-          if (sourceWasExternal && sourceTask.isUnscheduledExternal && !extUnschedUuids.has(sourceTask.uuid)) {
+          if (
+            sourceWasExternal &&
+            hasLocalTarget &&
+            !hasLocalSource &&
+            sourceTask.isUnscheduledExternal &&
+            !extUnschedUuids.has(sourceTask.uuid)
+          ) {
             toAddExtU.push(sourceTask);
           }
-          if (targetWasExternal && targetTask.isUnscheduledExternal && !extUnschedUuids.has(targetTask.uuid)) {
+          if (
+            targetWasExternal &&
+            hasLocalSource &&
+            !hasLocalTarget &&
+            targetTask.isUnscheduledExternal &&
+            !extUnschedUuids.has(targetTask.uuid)
+          ) {
             toAddExtU.push(targetTask);
           }
           if (toAddExtU.length > 0) nextExtUnsched = applyAdd([...nextExtUnsched, ...toAddExtU]);
@@ -2308,6 +2652,7 @@ export function useLinearData(
         });
       };
 
+      mutationEpochRef.current++;
       updateAllCachedTasks((loaded) => ({
         ...loaded,
         tasks: applyAdd(loaded.tasks),
@@ -2400,13 +2745,32 @@ export function useLinearData(
 
       const applyAddLocal = () => {
         updateAllCachedTasks((loaded) => {
+          const hasLocalSource =
+            loaded.tasks.some((t) => t.id === sourceTaskId) ||
+            loaded.unscheduledTasks.some((t) => t.id === sourceTaskId);
+          const hasLocalTarget =
+            loaded.tasks.some((t) => t.id === targetTaskId) ||
+            loaded.unscheduledTasks.some((t) => t.id === targetTaskId);
+
           let nextExt = applyAdd(loaded.externalTasks);
           const extUuids = new Set(nextExt.map((t) => t.uuid));
           const toAddExt: Task[] = [];
-          if (sourceWasExternal && !sourceTask.isUnscheduledExternal && !extUuids.has(sourceTask.uuid)) {
+          if (
+            sourceWasExternal &&
+            hasLocalTarget &&
+            !hasLocalSource &&
+            !sourceTask.isUnscheduledExternal &&
+            !extUuids.has(sourceTask.uuid)
+          ) {
             toAddExt.push(sourceTask);
           }
-          if (targetWasExternal && !targetTask.isUnscheduledExternal && !extUuids.has(targetTask.uuid)) {
+          if (
+            targetWasExternal &&
+            hasLocalSource &&
+            !hasLocalTarget &&
+            !targetTask.isUnscheduledExternal &&
+            !extUuids.has(targetTask.uuid)
+          ) {
             toAddExt.push(targetTask);
           }
           if (toAddExt.length > 0) nextExt = applyAdd([...nextExt, ...toAddExt]);
@@ -2414,10 +2778,22 @@ export function useLinearData(
           let nextExtUnsched = applyAdd(loaded.externalUnscheduledTasks);
           const extUnschedUuids = new Set(nextExtUnsched.map((t) => t.uuid));
           const toAddExtU: Task[] = [];
-          if (sourceWasExternal && sourceTask.isUnscheduledExternal && !extUnschedUuids.has(sourceTask.uuid)) {
+          if (
+            sourceWasExternal &&
+            hasLocalTarget &&
+            !hasLocalSource &&
+            sourceTask.isUnscheduledExternal &&
+            !extUnschedUuids.has(sourceTask.uuid)
+          ) {
             toAddExtU.push(sourceTask);
           }
-          if (targetWasExternal && targetTask.isUnscheduledExternal && !extUnschedUuids.has(targetTask.uuid)) {
+          if (
+            targetWasExternal &&
+            hasLocalSource &&
+            !hasLocalTarget &&
+            targetTask.isUnscheduledExternal &&
+            !extUnschedUuids.has(targetTask.uuid)
+          ) {
             toAddExtU.push(targetTask);
           }
           if (toAddExtU.length > 0) nextExtUnsched = applyAdd([...nextExtUnsched, ...toAddExtU]);
@@ -2432,6 +2808,7 @@ export function useLinearData(
         });
       };
 
+      mutationEpochRef.current++;
       applyRemoveLocal();
 
       const originScopeKey = scopeKeyString(activeScopeRef.current);
@@ -2496,7 +2873,8 @@ export function useLinearData(
         };
       }
 
-      const targetProjectIdForCache = anchorTask.projectId || activeScopeRef.current.id || '';
+      const targetProjectIdForCache =
+        anchorTask.projectId || (activeScopeRef.current.kind === 'project' ? activeScopeRef.current.id : '');
 
       interface RelationPair {
         sourceTask: Task;
@@ -2712,6 +3090,7 @@ export function useLinearData(
 
       const addedProjectSummaries = [...addedProjectSummariesMap.values()];
 
+      mutationEpochRef.current++;
       updateAllCachedTasks((loaded) => ({
         ...loaded,
         tasks: applyEdges(loaded.tasks, validPairs),
@@ -2728,6 +3107,16 @@ export function useLinearData(
           const extraLocal = addedLocalTasks.filter((t) => !existingLocal.has(t.uuid));
           const extraExt = addedExtScheduledTasks.filter((t) => !existingExt.has(t.uuid));
           const extraExtU = addedExtUnscheduledTasks.filter((t) => !existingExtU.has(t.uuid));
+          const prevExtProjs = loaded.externalProjects ?? [];
+          const prevExtProjIds = new Set(prevExtProjs.map((p) => p.id));
+          const extraExtProjs = addedProjectSummaries.filter((p) => !prevExtProjIds.has(p.id));
+          const nextExtProjs =
+            extraExtProjs.length > 0
+              ? [...prevExtProjs, ...extraExtProjs].sort(
+                  (a, b) =>
+                    a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id),
+                )
+              : loaded.externalProjects;
           return {
             ...loaded,
             tasks: applyEdges(extraLocal.length > 0 ? [...loaded.tasks, ...extraLocal] : loaded.tasks, validPairs),
@@ -2741,18 +3130,8 @@ export function useLinearData(
                 : loaded.externalUnscheduledTasks,
               validPairs,
             ),
+            ...(nextExtProjs !== loaded.externalProjects ? { externalProjects: nextExtProjs } : {}),
           };
-        });
-      }
-
-      if (addedProjectSummaries.length > 0) {
-        setExternalProjects((prev) => {
-          const existingIds = new Set(prev.map((p) => p.id));
-          const toAdd = addedProjectSummaries.filter((p) => !existingIds.has(p.id));
-          if (toAdd.length === 0) return prev;
-          return [...prev, ...toAdd].sort(
-            (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id),
-          );
         });
       }
 
@@ -2929,46 +3308,12 @@ export function useLinearData(
     (async () => {
       try {
         const { initiatives: loadedInits, projects: loadedProjs } = await loadDirectory();
-        if (!loadedInits.length && !loadedProjs.length) return;
-
-        const searchStr = buildInitialSearchString(requestedScopeOrProjectId);
-        const savedScope = loadSavedScope();
-        let savedProjectId: string | null = null;
-        try {
-          savedProjectId = localStorage.getItem(SELECTED_PROJECT_STORAGE_KEY);
-        } catch {
-          // ignore
-        }
-
-        const resolved = resolveActiveScope(loadedInits, loadedProjs, searchStr, savedScope, savedProjectId);
-        activeScopeRef.current = resolved;
-        setActiveScope(resolved);
-        setDayWidthState(loadDayWidthForScope(resolved.kind));
-        saveSelectedScope(resolved);
-
-        void loadScopeLinks(resolved);
-        if (resolved.kind === 'project' && resolved.id) {
-          await loadProjectIssuesIntoCache(resolved.id, { showSpinner: true });
-        } else {
-          const directProjectIds = loadedProjs
-            .filter((p) =>
-              resolved.kind === 'workspace' ? p.initiativeIds.length === 0 : p.initiativeIds.includes(resolved.id),
-            )
-            .map((p) => p.id);
-          await loadMilestonesForProjects(directProjectIds);
-        }
+        await applyInitialScopeFromDirectory(loadedInits, loadedProjs, true);
       } catch (e) {
         setError((e as Error).message);
       }
     })();
-  }, [
-    linearToken,
-    requestedScopeOrProjectId,
-    loadDirectory,
-    loadScopeLinks,
-    loadProjectIssuesIntoCache,
-    loadMilestonesForProjects,
-  ]);
+  }, [linearToken, loadDirectory, applyInitialScopeFromDirectory]);
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
 
