@@ -29,6 +29,7 @@ const mockLinear = vi.hoisted(() => ({
   updateIssueTitle: vi.fn(),
   createIssueRelation: vi.fn(),
   removeIssueRelation: vi.fn(),
+  fetchIssueByIdentifier: vi.fn(),
 }));
 
 vi.mock('@/api/linear', async (importOriginal) => {
@@ -50,6 +51,7 @@ vi.mock('@/api/linear', async (importOriginal) => {
     updateIssueTitle: mockLinear.updateIssueTitle,
     createIssueRelation: mockLinear.createIssueRelation,
     removeIssueRelation: mockLinear.removeIssueRelation,
+    fetchIssueByIdentifier: mockLinear.fetchIssueByIdentifier,
   };
 });
 
@@ -1153,5 +1155,379 @@ describe('useLinearData unified mutations and undo', () => {
       result.current.reorderTask('u-2', 'u-3', false);
     });
     expect(toastMocks.toast).toHaveBeenCalledWith('Sub-issues can only be reordered within their parent');
+  });
+
+  it('rejects transitive cycle in createRelation (ENG-1 -> ENG-2 -> ENG-3, attempting ENG-3 -> ENG-1)', async () => {
+    mockLinear.fetchIssues.mockResolvedValueOnce({
+      tasks: [
+        makeTask({ id: 'ENG-1', uuid: 'u-1', blocks: ['ENG-2'], blockedBy: [] }),
+        makeTask({ id: 'ENG-2', uuid: 'u-2', blocks: ['ENG-3'], blockedBy: ['ENG-1'] }),
+        makeTask({ id: 'ENG-3', uuid: 'u-3', blocks: [], blockedBy: ['ENG-2'] }),
+      ],
+      unscheduledTasks: [],
+      externalTasks: [],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      milestones: [],
+    });
+
+    const { result } = await renderHook(() => useLinearData('token-123'));
+
+    await act(async () => {
+      await result.current.createRelation('ENG-3', 'ENG-1');
+    });
+
+    expect(mockLinear.createIssueRelation).not.toHaveBeenCalled();
+    expect(toastMocks.toastError).toHaveBeenCalledWith(expect.stringContaining('Cannot create circular dependency'));
+    expect(result.current.tasks.find((t) => t.id === 'ENG-3')?.blocks).toEqual([]);
+  });
+
+  it('prunes newly unlinked external ghost tasks on createRelation undo', async () => {
+    mockLinear.fetchIssues.mockResolvedValueOnce({
+      tasks: [makeTask({ id: 'ENG-1', uuid: 'u-1', blocks: [], blockedBy: [] })],
+      unscheduledTasks: [],
+      externalTasks: [
+        makeTask({
+          id: 'CTRL-1',
+          uuid: 'u-ext-1',
+          isExternal: true,
+          projectId: 'proj-ctrl',
+          projectName: 'Controls',
+          blocks: [],
+          blockedBy: [],
+        }),
+      ],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      milestones: [],
+    });
+
+    const { result } = await renderHook(() => useLinearData('token-123'));
+
+    await act(async () => {
+      await result.current.createRelation('CTRL-1', 'ENG-1');
+    });
+
+    expect(result.current.externalTasks.find((t) => t.id === 'CTRL-1')?.blocks).toContain('ENG-1');
+
+    // Undo should remove the edge and prune CTRL-1 because it has no remaining local links
+    await act(async () => {
+      await result.current.undo();
+    });
+
+    expect(mockLinear.removeIssueRelation).toHaveBeenCalledWith('token-123', 'u-ext-1', 'u-1');
+    expect(result.current.externalTasks.some((t) => t.id === 'CTRL-1')).toBe(false);
+    expect(result.current.tasks.find((t) => t.id === 'ENG-1')?.blockedBy).toEqual([]);
+  });
+
+  it('restores pruned external ghost task via rollbackRevert when createRelation undo persist fails', async () => {
+    mockLinear.fetchIssues.mockResolvedValueOnce({
+      tasks: [makeTask({ id: 'ENG-1', uuid: 'u-1', blocks: [], blockedBy: [] })],
+      unscheduledTasks: [],
+      externalTasks: [
+        makeTask({
+          id: 'CTRL-2',
+          uuid: 'u-ext-2',
+          isExternal: true,
+          projectId: 'proj-ctrl',
+          projectName: 'Controls',
+          blocks: [],
+          blockedBy: [],
+        }),
+      ],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      milestones: [],
+    });
+
+    const { result } = await renderHook(() => useLinearData('token-123'));
+
+    await act(async () => {
+      await result.current.createRelation('CTRL-2', 'ENG-1');
+    });
+    mockLinear.removeIssueRelation.mockRejectedValueOnce(new Error('API 500'));
+
+    let undone = true;
+    await act(async () => {
+      undone = await result.current.undo();
+    });
+
+    expect(undone).toBe(false);
+    expect(result.current.externalTasks.find((t) => t.id === 'CTRL-2')?.blocks).toContain('ENG-1');
+    expect(result.current.tasks.find((t) => t.id === 'ENG-1')?.blockedBy).toContain('CTRL-2');
+  });
+
+  it('appends (cross-project rows hidden) to createRelation toast when showExternal is false', async () => {
+    mockLinear.fetchIssues.mockResolvedValueOnce({
+      tasks: [makeTask({ id: 'ENG-1', uuid: 'u-1', blocks: [], blockedBy: [] })],
+      unscheduledTasks: [],
+      externalTasks: [
+        makeTask({
+          id: 'CTRL-1',
+          uuid: 'u-ext-1',
+          isExternal: true,
+          projectId: 'proj-ctrl',
+          projectName: 'Controls',
+          blocks: [],
+          blockedBy: [],
+        }),
+      ],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      milestones: [],
+    });
+
+    const { result } = await renderHook(() => useLinearData('token-123'));
+
+    act(() => {
+      result.current.setShowExternal(false);
+    });
+    toastMocks.clear();
+
+    await act(async () => {
+      await result.current.createRelation('CTRL-1', 'ENG-1');
+    });
+
+    const toastItem = toastMocks.toasts.find((t) => t.type === 'success');
+    expect(toastItem?.message).toBe('CTRL-1 now blocks ENG-1 (cross-project rows hidden)');
+    expect(toastItem?.action?.label).toBe('Undo');
+  });
+
+  it('handles rapid removeRelation calls using live tasksRef without stale closure loss', async () => {
+    mockLinear.fetchIssues.mockResolvedValueOnce({
+      tasks: [
+        makeTask({ id: 'ENG-1', uuid: 'u-1', blocks: ['ENG-2', 'ENG-3'], blockedBy: [] }),
+        makeTask({ id: 'ENG-2', uuid: 'u-2', blocks: [], blockedBy: ['ENG-1'] }),
+        makeTask({ id: 'ENG-3', uuid: 'u-3', blocks: [], blockedBy: ['ENG-1'] }),
+      ],
+      unscheduledTasks: [],
+      externalTasks: [],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      milestones: [],
+    });
+
+    const { result } = await renderHook(() => useLinearData('token-123'));
+    const initialRemoveRelation = result.current.removeRelation;
+
+    await act(async () => {
+      await Promise.all([initialRemoveRelation('ENG-1', 'ENG-2'), initialRemoveRelation('ENG-1', 'ENG-3')]);
+    });
+
+    expect(result.current.tasks.find((t) => t.id === 'ENG-1')?.blocks).toEqual([]);
+    expect(result.current.tasks.find((t) => t.id === 'ENG-2')?.blockedBy).toEqual([]);
+    expect(result.current.tasks.find((t) => t.id === 'ENG-3')?.blockedBy).toEqual([]);
+  });
+
+  it('createRelationsByIdentifiers skips lookup for known IDs, resolves unloaded cross-project IDs, handles partial failure, pushes one batch UndoCommand, and supports hidden external notice', async () => {
+    const extScheduled = makeTask({
+      id: 'CTRL-1',
+      uuid: 'u-ext-1',
+      title: 'Controls task',
+      isExternal: true,
+      projectId: 'proj-ctrl',
+      projectName: 'Controls',
+      blocks: [],
+      blockedBy: [],
+    });
+    const extUnscheduled = makeTask({
+      id: 'OPS-1',
+      uuid: 'u-ext-2',
+      title: 'Ops unscheduled',
+      isExternal: true,
+      isUnscheduledExternal: true,
+      projectId: 'proj-ops',
+      projectName: 'Ops',
+      blocks: [],
+      blockedBy: [],
+    });
+    const extFailing = makeTask({
+      id: 'FAIL-1',
+      uuid: 'u-ext-fail',
+      title: 'Failing ext',
+      isExternal: true,
+      projectId: 'proj-fail',
+      projectName: 'FailProj',
+      blocks: [],
+      blockedBy: [],
+    });
+
+    mockLinear.fetchIssueByIdentifier.mockImplementation(async (_token: string, id: string) => {
+      if (id === 'CTRL-1') {
+        return {
+          task: extScheduled,
+          projectSummary: { id: 'proj-ctrl', name: 'Controls', startDate: null, targetDate: null, milestones: [] },
+        };
+      }
+      if (id === 'OPS-1') {
+        return {
+          task: extUnscheduled,
+          projectSummary: { id: 'proj-ops', name: 'Ops', startDate: null, targetDate: null, milestones: [] },
+        };
+      }
+      if (id === 'FAIL-1') {
+        return {
+          task: extFailing,
+          projectSummary: { id: 'proj-fail', name: 'FailProj', startDate: null, targetDate: null, milestones: [] },
+        };
+      }
+      throw new Error(`Issue ${id} not found`);
+    });
+
+    mockLinear.createIssueRelation.mockImplementation(
+      async (_token: string, sourceUuid: string, targetUuid: string) => {
+        if (sourceUuid === 'u-ext-fail' || targetUuid === 'u-ext-fail') {
+          throw new Error('Linear API 500');
+        }
+      },
+    );
+
+    const { result } = await renderHook(() => useLinearData('token-123'));
+
+    // Hide external rows to verify toast suffix
+    act(() => {
+      result.current.setShowExternal(false);
+    });
+    toastMocks.clear();
+
+    let batchResult!: { added: string[]; failed: Array<{ id: string; reason: string }> };
+    await act(async () => {
+      batchResult = await result.current.createRelationsByIdentifiers('ENG-1', 'blockedBy', [
+        ' eng-2 ',
+        'ENG-2', // case-insensitive duplicate
+        'ENG-1', // self-link
+        'ctrl-1',
+        'OPS-1',
+        'FAIL-1',
+        'MISSING-9',
+      ]);
+    });
+
+    // Known ENG-2 skipped fetchIssueByIdentifier; self-link ENG-1 skipped fetchIssueByIdentifier
+    expect(mockLinear.fetchIssueByIdentifier).toHaveBeenCalledTimes(4);
+    expect(mockLinear.fetchIssueByIdentifier).not.toHaveBeenCalledWith('token-123', 'ENG-2', expect.anything());
+    expect(mockLinear.fetchIssueByIdentifier).not.toHaveBeenCalledWith('token-123', 'ENG-1', expect.anything());
+
+    expect(batchResult.added).toEqual(['ENG-2', 'CTRL-1', 'OPS-1']);
+    expect(batchResult.failed).toEqual([
+      { id: 'ENG-1', reason: 'Cannot link an issue to itself' },
+      { id: 'MISSING-9', reason: 'Issue MISSING-9 not found' },
+      { id: 'FAIL-1', reason: 'Linear API 500' },
+    ]);
+
+    // Succeeded links exist; FAIL-1 was reverted and pruned from externalTasks
+    expect(result.current.tasks.find((t) => t.id === 'ENG-1')?.blockedBy).toEqual(['ENG-2', 'CTRL-1', 'OPS-1']);
+    expect(result.current.tasks.find((t) => t.id === 'ENG-2')?.blocks).toEqual(['ENG-1']);
+    expect(result.current.externalTasks.some((t) => t.id === 'CTRL-1')).toBe(true);
+    expect(result.current.externalUnscheduledTasks.some((t) => t.id === 'OPS-1')).toBe(true);
+    expect(result.current.externalTasks.some((t) => t.id === 'FAIL-1')).toBe(false);
+    expect(result.current.externalProjects.map((p) => p.id)).toEqual(['proj-ctrl', 'proj-fail', 'proj-ops']);
+
+    // Single toast with Undo and cross-project hidden notice
+    const successToast = toastMocks.toasts.find((t) => t.type === 'success');
+    expect(successToast?.message).toBe('Added 3 dependencies to ENG-1 (cross-project rows hidden)');
+    expect(successToast?.action?.label).toBe('Undo');
+
+    // Single UndoCommand reverts all 3 succeeded links and prunes newly added external ghost rows
+    mockLinear.removeIssueRelation.mockClear();
+    await act(async () => {
+      await result.current.undo();
+    });
+
+    expect(mockLinear.removeIssueRelation).toHaveBeenCalledTimes(3);
+    expect(mockLinear.removeIssueRelation).toHaveBeenCalledWith('token-123', 'u-2', 'u-1');
+    expect(mockLinear.removeIssueRelation).toHaveBeenCalledWith('token-123', 'u-ext-1', 'u-1');
+    expect(mockLinear.removeIssueRelation).toHaveBeenCalledWith('token-123', 'u-ext-2', 'u-1');
+    expect(result.current.tasks.find((t) => t.id === 'ENG-1')?.blockedBy).toEqual([]);
+    expect(result.current.tasks.find((t) => t.id === 'ENG-2')?.blocks).toEqual([]);
+    expect(result.current.externalTasks).toEqual([]);
+    expect(result.current.externalUnscheduledTasks).toEqual([]);
+  });
+
+  it('createRelationsByIdentifiers handles authentication expired in lookup and persist via onAuthError', async () => {
+    const onAuthError = vi.fn();
+    mockLinear.fetchIssueByIdentifier.mockRejectedValueOnce(new Error('Linear authentication expired'));
+
+    const { result } = await renderHook(() => useLinearData('token-123', onAuthError));
+
+    await act(async () => {
+      await result.current.createRelationsByIdentifiers('ENG-1', 'blocks', ['EXT-1']);
+    });
+
+    expect(onAuthError).toHaveBeenCalledTimes(1);
+    expect(toastMocks.toastError).toHaveBeenCalledWith('Linear session expired. Reconnecting...');
+
+    // Also test authentication expired during createIssueRelation
+    onAuthError.mockClear();
+    toastMocks.clear();
+    mockLinear.createIssueRelation.mockRejectedValueOnce(new Error('Linear authentication expired'));
+
+    let res2!: { added: string[]; failed: Array<{ id: string; reason: string }> };
+    await act(async () => {
+      res2 = await result.current.createRelationsByIdentifiers('ENG-1', 'blocks', ['ENG-2']);
+    });
+
+    expect(onAuthError).toHaveBeenCalledTimes(1);
+    expect(toastMocks.toastError).toHaveBeenCalledWith('Linear session expired. Reconnecting...');
+    expect(res2.added).toEqual([]);
+    expect(res2.failed).toEqual([{ id: 'ENG-2', reason: 'Linear authentication expired' }]);
+    expect(result.current.tasks.find((t) => t.id === 'ENG-1')?.blocks).toEqual([]);
+  });
+
+  it('createRelationsByIdentifiers enforces 20-ID cap, rejects transitive cycles, and restores pruned tasks on batch undo rollbackRevert', async () => {
+    mockLinear.fetchIssues.mockResolvedValueOnce({
+      tasks: [
+        makeTask({ id: 'ENG-1', uuid: 'u-1', blocks: ['ENG-2'], blockedBy: [] }),
+        makeTask({ id: 'ENG-2', uuid: 'u-2', blocks: [], blockedBy: ['ENG-1'] }),
+      ],
+      unscheduledTasks: [],
+      externalTasks: [],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      milestones: [],
+    });
+
+    const extTask = makeTask({
+      id: 'EXT-1',
+      uuid: 'u-ext-1',
+      isExternal: true,
+      projectId: 'proj-ext',
+      projectName: 'External',
+      blocks: [],
+      blockedBy: [],
+    });
+
+    mockLinear.fetchIssueByIdentifier.mockImplementation(async (_token: string, id: string) => {
+      if (id === 'EXT-1') {
+        return { task: extTask, projectSummary: null };
+      }
+      throw new Error(`Issue ${id} not found`);
+    });
+
+    const { result } = await renderHook(() => useLinearData('token-123'));
+
+    // 25 identifiers: only first 20 processed; ENG-1 is a cycle when ENG-2 blocks ENG-1
+    const manyIds = ['ENG-1', 'EXT-1', ...Array.from({ length: 23 }, (_, i) => `EXTRA-${i + 1}`)];
+    let res!: { added: string[]; failed: Array<{ id: string; reason: string }> };
+    await act(async () => {
+      res = await result.current.createRelationsByIdentifiers('ENG-2', 'blocks', manyIds);
+    });
+
+    // Only 19 unloaded IDs fetched (ENG-1 was known, + 19 unloaded = 20 total processed)
+    expect(mockLinear.fetchIssueByIdentifier).toHaveBeenCalledTimes(19);
+    expect(res.added).toEqual(['EXT-1']);
+    expect(res.failed.find((f) => f.id === 'ENG-1')?.reason).toBe('Would create a circular dependency');
+    expect(result.current.externalTasks.some((t) => t.id === 'EXT-1')).toBe(true);
+
+    // Undo fails -> rollbackRevert restores EXT-1 and its link
+    mockLinear.removeIssueRelation.mockRejectedValueOnce(new Error('Undo failed'));
+    let undone = true;
+    await act(async () => {
+      undone = await result.current.undo();
+    });
+
+    expect(undone).toBe(false);
+    expect(result.current.externalTasks.find((t) => t.id === 'EXT-1')?.blockedBy).toContain('ENG-2');
+    expect(result.current.tasks.find((t) => t.id === 'ENG-2')?.blocks).toContain('EXT-1');
   });
 });

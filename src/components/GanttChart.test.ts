@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import GanttChart from './GanttChart';
-import type { Milestone, Task, Filters } from '@/types';
+import type { InlineEditHandlers, Milestone, Task, Filters } from '@/types';
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -512,7 +512,63 @@ describe('GanttChart project grouping (IT-172)', () => {
   });
 });
 
-describe('GanttChart connection dots and summary bar exclusion', () => {
+describe('GanttChart dependency columns and connection dots', () => {
+  const inlineEdit: InlineEditHandlers = {
+    loadWorkflowStates: vi.fn().mockResolvedValue([]),
+    loadAssignableUsers: vi.fn().mockResolvedValue([]),
+    setStatus: vi.fn().mockResolvedValue(undefined),
+    setAssignee: vi.fn().mockResolvedValue(undefined),
+    renameTask: vi.fn().mockResolvedValue(undefined),
+  };
+
+  it('passes taskByIdMap and dependency handlers cleanly and renders duration, blockedBy, and blocks columns', () => {
+    const blocker = makeTask({
+      id: 'ENG-10',
+      uuid: 'uuid-10',
+      title: 'Blocker task',
+      blocks: ['ENG-1'],
+    });
+    const blocked = makeTask({
+      id: 'ENG-1',
+      uuid: 'uuid-1',
+      title: 'Target task',
+      blockedBy: ['ENG-10'],
+      blocks: ['ENG-20'],
+    });
+    const externalKnown = makeTask({
+      id: 'ENG-20',
+      uuid: 'uuid-20',
+      title: 'Downstream external',
+      isExternal: true,
+      projectId: 'proj-2',
+      projectName: 'External',
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [blocker, blocked],
+        allKnownTasks: [blocker, blocked, externalKnown],
+        unscheduledTasks: [],
+        milestones: [],
+        loading: false,
+        error: '',
+        dayWidth: 30,
+        selectedColumns: ['id', 'task', 'duration', 'blockedBy', 'blocks'],
+        inlineEdit,
+        onCreateRelation: vi.fn().mockResolvedValue(undefined),
+        onCreateRelationsByIdentifiers: vi.fn().mockResolvedValue({ added: [], failed: [] }),
+        onRemoveRelation: vi.fn().mockResolvedValue(undefined),
+      }),
+    );
+
+    expect(html).toContain('<th data-column-key="duration"');
+    expect(html).toContain('<th data-column-key="blockedBy"');
+    expect(html).toContain('<th data-column-key="blocks"');
+    expect(html).toContain('<td data-column-key="duration"');
+    expect(html).toContain('<td data-column-key="blockedBy"');
+    expect(html).toContain('<td data-column-key="blocks"');
+  });
+
   it('renders data-project-summary-bar alongside data-task-bar without data-connect-dot on summary bars', () => {
     const localTask = makeTask({
       id: 'COMM-1',

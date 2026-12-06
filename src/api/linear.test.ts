@@ -14,6 +14,7 @@ import {
   EXTERNAL_PROJECT_MILESTONES_QUERY,
   FEEDBACK_TARGET_QUERY,
   GANTT_LINK_LABEL,
+  ISSUE_BY_IDENTIFIER_QUERY,
   ISSUE_SCHEDULE_QUERY,
   SCHEDULE_COMMENTS_PER_ISSUE,
   SCHEDULE_COMMENTS_QUERY,
@@ -34,6 +35,7 @@ import {
   DebounceCancelled,
   debouncedApiCall,
   fetchAssignableUsers,
+  fetchIssueByIdentifier,
   fetchIssues,
   fetchProjectExternalLinks,
   fetchProjects,
@@ -2866,5 +2868,243 @@ describe('pagination for projects, project issues, and feedback target', () => {
     expect(target.projectId).toBe('proj-gs');
     expect(target.teamId).toBe('team-it');
     expect(target.labelIds.feature).toBe('lbl-feat');
+  });
+});
+
+describe('fetchIssueByIdentifier', () => {
+  beforeEach(() => {
+    linearRequestMock.mockReset();
+  });
+
+  function makeSingleIssueNode(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'ext-uuid-1',
+      identifier: 'EXT-42',
+      title: 'External dependency',
+      description: 'Some description',
+      dueDate: '2026-12-10',
+      updatedAt: '2026-11-10T00:00:00Z',
+      url: 'https://linear.app/test/issue/EXT-42',
+      priority: 2,
+      completedAt: null,
+      canceledAt: null,
+      state: { name: 'In Progress', type: 'started' },
+      assignee: { id: 'user-2', name: 'Bob' },
+      team: { id: 'team-2' },
+      projectMilestone: { id: 'ms-1' },
+      parent: { identifier: 'EXT-1' },
+      project: {
+        id: 'proj-ext',
+        name: 'External Project',
+        startDate: '2026-10-01',
+        targetDate: '2026-12-31',
+        projectMilestones: {
+          nodes: [
+            {
+              id: 'ms-2',
+              name: 'Milestone B',
+              description: null,
+              targetDate: '2026-12-20',
+              sortOrder: 2,
+              createdAt: '2026-10-01T00:00:00Z',
+              updatedAt: '2026-10-02T00:00:00Z',
+            },
+            {
+              id: 'ms-1',
+              name: 'Milestone A',
+              description: 'First',
+              targetDate: '2026-11-15',
+              sortOrder: 1,
+              createdAt: '2026-10-01T00:00:00Z',
+              updatedAt: '2026-10-02T00:00:00Z',
+            },
+          ],
+        },
+      },
+      comments: { nodes: [] },
+      ...overrides,
+    };
+  }
+
+  it('fetches an external issue with schedule comment and external project milestones', async () => {
+    linearRequestMock.mockResolvedValueOnce(
+      jsonResponse({
+        issue: makeSingleIssueNode({
+          updatedAt: '2026-11-01T00:00:00Z',
+          comments: {
+            nodes: [
+              {
+                id: 'c-1',
+                body: '**GanttSmart Schedule**\nstart: 2026-11-05\nend: 2026-12-15',
+                createdAt: '2026-11-02T00:00:00Z',
+                updatedAt: '2026-11-02T00:00:00Z',
+              },
+            ],
+          },
+        }),
+      }),
+    );
+
+    const result = await fetchIssueByIdentifier('tok', ' ext-42 ', 'proj-local');
+
+    expect(linearRequestMock).toHaveBeenCalledTimes(1);
+    expect(linearRequestMock.mock.calls[0][1].variables).toEqual({ identifier: 'EXT-42' });
+    expect(result.task).toEqual({
+      id: 'EXT-42',
+      uuid: 'ext-uuid-1',
+      title: 'External dependency',
+      description: 'Some description',
+      due: '2026-12-15',
+      startDate: '2026-11-05',
+      url: 'https://linear.app/test/issue/EXT-42',
+      priorityVal: 2,
+      priority: 'High',
+      status: 'In Progress',
+      statusType: 'started',
+      assignee: 'Bob',
+      assigneeId: 'user-2',
+      teamId: 'team-2',
+      blocks: [],
+      blockedBy: [],
+      progress: 0,
+      totalChildren: 0,
+      completedChildren: 0,
+      completedAt: undefined,
+      isDueImplicit: undefined,
+      milestoneId: 'ms-1',
+      parentId: 'EXT-1',
+      projectId: 'proj-ext',
+      projectName: 'External Project',
+      isExternal: true,
+      isUnscheduledExternal: undefined,
+    });
+    expect(result.projectSummary).toEqual({
+      id: 'proj-ext',
+      name: 'External Project',
+      startDate: '2026-10-01',
+      targetDate: '2026-12-31',
+      milestones: [
+        {
+          id: 'ms-1',
+          name: 'Milestone A',
+          description: 'First',
+          targetDate: '2026-11-15',
+          sortOrder: 1,
+          createdAt: '2026-10-01T00:00:00Z',
+          updatedAt: '2026-10-02T00:00:00Z',
+        },
+        {
+          id: 'ms-2',
+          name: 'Milestone B',
+          description: undefined,
+          targetDate: '2026-12-20',
+          sortOrder: 2,
+          createdAt: '2026-10-01T00:00:00Z',
+          updatedAt: '2026-10-02T00:00:00Z',
+        },
+      ],
+    });
+  });
+
+  it('marks an external issue without dueDate or project.targetDate as unscheduled external', async () => {
+    linearRequestMock.mockResolvedValueOnce(
+      jsonResponse({
+        issue: makeSingleIssueNode({
+          dueDate: null,
+          project: {
+            id: 'proj-ext',
+            name: 'Undated Project',
+            startDate: null,
+            targetDate: null,
+            projectMilestones: { nodes: [] },
+          },
+        }),
+      }),
+    );
+
+    const today = new Date();
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+    const result = await fetchIssueByIdentifier('tok', 'EXT-42', 'proj-local');
+    expect(result.task.due).toBe(todayStr);
+    expect(result.task.isExternal).toBe(true);
+    expect(result.task.isDueImplicit).toBe(true);
+    expect(result.task.isUnscheduledExternal).toBe(true);
+    expect(result.projectSummary).toEqual({
+      id: 'proj-ext',
+      name: 'Undated Project',
+      startDate: null,
+      targetDate: null,
+      milestones: [],
+    });
+  });
+
+  it('treats an issue in the current project as local and returns projectSummary: null', async () => {
+    linearRequestMock.mockResolvedValueOnce(
+      jsonResponse({
+        issue: makeSingleIssueNode({
+          id: 'local-uuid-1',
+          identifier: 'LOC-7',
+          project: {
+            id: 'proj-local',
+            name: 'Local Project',
+            startDate: '2026-10-01',
+            targetDate: '2026-12-31',
+            projectMilestones: { nodes: [] },
+          },
+        }),
+      }),
+    );
+
+    const result = await fetchIssueByIdentifier('tok', 'loc-7', 'proj-local');
+    expect(result.task.isExternal).toBeUndefined();
+    expect(result.task.isUnscheduledExternal).toBeUndefined();
+    expect(result.task.projectId).toBe('proj-local');
+    expect(result.task.projectName).toBe('Local Project');
+    expect(result.projectSummary).toBeNull();
+  });
+
+  it('normalizes GraphQL "Entity not found: Issue" error to "Issue <ID> not found"', async () => {
+    linearRequestMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ errors: [{ message: 'Entity not found: Issue' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+
+    await expect(fetchIssueByIdentifier('tok', 'eng-999', 'proj-local')).rejects.toThrow('Issue ENG-999 not found');
+  });
+
+  it('throws a friendly error when the issue is in a canceled or duplicate state', async () => {
+    linearRequestMock.mockResolvedValueOnce(
+      jsonResponse({
+        issue: makeSingleIssueNode({
+          identifier: 'EXT-88',
+          state: { name: 'Canceled', type: 'canceled' },
+          canceledAt: '2026-11-05T00:00:00Z',
+        }),
+      }),
+    );
+
+    await expect(fetchIssueByIdentifier('tok', 'EXT-88', 'proj-local')).rejects.toThrow(
+      'Issue EXT-88 is canceled or duplicate',
+    );
+  });
+
+  it('preserves authentication expired error as-is', async () => {
+    linearRequestMock.mockResolvedValueOnce(
+      new Response('Unauthorized', {
+        status: 401,
+        statusText: 'Unauthorized',
+      }),
+    );
+
+    await expect(fetchIssueByIdentifier('tok', 'ENG-1', 'proj-local')).rejects.toThrow(
+      'Linear authentication expired. Please reconnect.',
+    );
+  });
+
+  it('keeps ISSUE_BY_IDENTIFIER_QUERY complexity well below Linear 10,000 limit', () => {
+    expect(estimateLinearQueryComplexity(ISSUE_BY_IDENTIFIER_QUERY)).toBeLessThan(10000);
   });
 });

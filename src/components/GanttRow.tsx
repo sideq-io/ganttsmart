@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AssignableUser, InlineEditHandlers, DayOff, Task, TimeScale, WorkflowState } from '@/types';
 import type { TaskBaseline } from '@/hooks/usePlanningHistory';
 import { getColumnDef, type ColumnKey, type ColumnWidths } from '@/utils/scheduleColumns';
@@ -23,6 +23,7 @@ import { scheduleState, scheduleStateClass } from '@/utils/scheduleState';
 import { isTaskDone } from '@/utils/tasks';
 import { findWorkflowStateForTask, sortWorkflowStatesForMenu } from '@/utils/workflowStates';
 import CellMenu, { type CellMenuOption } from './CellMenu';
+import DependencyCellPopover from './DependencyCellPopover';
 import { openDetailPanel } from './detailPanelStore';
 import DueDatePicker from './DueDatePicker';
 import PriorityIcon from './PriorityIcon';
@@ -53,6 +54,14 @@ interface Props {
   /** Enables the status/assignee dropdowns and double-click title rename (never for read-only rows) */
   inlineEdit?: InlineEditHandlers;
   onConnectStart?: (taskId: string, direction: 'blocks' | 'blockedBy', e: React.MouseEvent) => void;
+  allKnownTasks?: Task[];
+  taskByIdMap?: ReadonlyMap<string, Task>;
+  onCreateRelationsByIdentifiers?: (
+    anchorTaskId: string,
+    direction: 'blockedBy' | 'blocks',
+    identifiers: string[],
+  ) => Promise<{ added: string[]; failed: Array<{ id: string; reason: string }> }>;
+  onRemoveRelation?: (sourceTaskId: string, targetTaskId: string) => Promise<void>;
   isConnecting?: boolean;
   depViolation?: string[]; // list of blocker IDs whose schedule is violated
   baseline?: TaskBaseline;
@@ -95,6 +104,10 @@ export default function GanttRow({
   onRescheduleRange,
   inlineEdit,
   onConnectStart,
+  allKnownTasks,
+  taskByIdMap,
+  onCreateRelationsByIdentifiers,
+  onRemoveRelation,
   isConnecting,
   depViolation,
   baseline,
@@ -115,6 +128,10 @@ export default function GanttRow({
   const canDragStart = Boolean(onRescheduleStart) && !isExternalReadOnly;
   const canConnect = Boolean(onConnectStart) && !isExternalReadOnly;
   const canInlineEdit = Boolean(inlineEdit) && !isExternalReadOnly;
+  const canEditDeps =
+    Boolean(inlineEdit && onCreateRelationsByIdentifiers && onRemoveRelation) &&
+    !isExternalReadOnly &&
+    !task.isExternal;
   const isDone = isTaskDone(task);
   const pCls = priorityClass(task.priorityVal);
   const dueDate = useMemo(() => new Date(task.due + 'T00:00:00'), [task.due]);
@@ -136,6 +153,10 @@ export default function GanttRow({
   const workdays = useMemo(
     () => (taskStartDate ? countWorkdaysInclusive(taskStartDate, dueDate, calendar) : null),
     [taskStartDate, dueDate, calendar],
+  );
+  const depViolationSet = useMemo(
+    () => (depViolation && depViolation.length > 0 ? new Set(depViolation) : null),
+    [depViolation],
   );
 
   // What the bar's colour says: how this issue is tracking, not how important it is
@@ -159,8 +180,8 @@ export default function GanttRow({
 
   const isAnyDrag = isDragging || isDraggingStart || isMoving;
 
-  // Inline cell editing: status/assignee dropdowns (portaled menus) and double-click title rename
-  const [menu, setMenu] = useState<'status' | 'assignee' | null>(null);
+  // Inline cell editing: status/assignee/dependency dropdowns (portaled menus), title rename, duration edit
+  const [menu, setMenu] = useState<'status' | 'assignee' | 'blockedBy' | 'blocks' | null>(null);
   const [menuErrors, setMenuErrors] = useState<{ status: string; assignee: string }>({ status: '', assignee: '' });
   const menuLoadIdRef = useRef({ status: 0, assignee: 0 });
   const [teamStates, setTeamStates] = useState<WorkflowState[] | null>(null);
@@ -168,6 +189,8 @@ export default function GanttRow({
   const statusAnchorRef = useRef<HTMLDivElement>(null);
   const issueStatusAnchorRef = useRef<HTMLButtonElement>(null);
   const assigneeAnchorRef = useRef<HTMLDivElement>(null);
+  const blockedByAnchorRef = useRef<HTMLDivElement>(null);
+  const blocksAnchorRef = useRef<HTMLDivElement>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -221,6 +244,11 @@ export default function GanttRow({
     if (kind === 'assignee' && !teamUsers) {
       inlineEdit?.loadAssignableUsers(task.teamId).then(setTeamUsers).catch(fail('users'));
     }
+  };
+
+  const toggleDepMenu = (kind: 'blockedBy' | 'blocks') => {
+    if (!canEditDeps) return;
+    setMenu((prev) => (prev === kind ? null : kind));
   };
 
   const statusMenuOptions = useMemo<CellMenuOption[]>(
@@ -1105,6 +1133,93 @@ export default function GanttRow({
         ) : (
           <span className="text-[11.5px] text-text-muted">—</span>
         );
+
+      case 'blockedBy':
+      case 'blocks': {
+        const isBlockedBy = key === 'blockedBy';
+        const ids = isBlockedBy ? task.blockedBy : task.blocks;
+        const anchorRef = isBlockedBy ? blockedByAnchorRef : blocksAnchorRef;
+        const cellAttr = isBlockedBy ? { 'data-blocked-by-cell': task.id } : { 'data-blocks-cell': task.id };
+        const entries = ids.map((id) => {
+          const linked = taskByIdMap?.get(id);
+          return linked ? `${id} · ${linked.title}` : id;
+        });
+        const emptyLabel = isBlockedBy ? 'No blockers' : 'Not blocking any issues';
+        const baseTitle = entries.length > 0 ? entries.join('\n') : emptyLabel;
+        const depTitle = task.isExternal
+          ? entries.length > 0
+            ? `${baseTitle}\nRead-only: external row shows partial links only`
+            : 'Read-only: external row shows partial links only'
+          : canEditDeps
+            ? entries.length > 0
+              ? `${baseTitle}\nClick to edit`
+              : `${emptyLabel} — click to add`
+            : baseTitle;
+
+        const depContent =
+          ids.length === 0 ? (
+            <span className="text-[11.5px] text-text-muted">—</span>
+          ) : (
+            <span className="block truncate font-mono text-[11.5px]">
+              {ids.map((id, idx) => {
+                const isViolated = isBlockedBy && (depViolationSet?.has(id) ?? false);
+                return (
+                  <Fragment key={id}>
+                    {idx > 0 && <span className="text-text-muted">, </span>}
+                    <span className={isViolated ? 'text-high font-medium' : 'text-text-secondary'}>{id}</span>
+                  </Fragment>
+                );
+              })}
+            </span>
+          );
+
+        if (!canEditDeps) {
+          return (
+            <div {...cellAttr} className="flex items-center min-w-0" title={depTitle}>
+              {depContent}
+            </div>
+          );
+        }
+
+        return (
+          <div
+            ref={anchorRef}
+            {...cellAttr}
+            className="flex items-center min-w-0 cursor-pointer"
+            style={{ paddingBlock: CELL_HIT_PAD, marginBlock: -CELL_HIT_PAD }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleDepMenu(key);
+            }}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={menu === key}
+              aria-label={`${isBlockedBy ? 'Edit blockers' : 'Edit blocked issues'} for ${task.id}${ids.length > 0 ? `, currently ${ids.join(', ')}` : ''}`}
+              title={depTitle}
+              className="min-w-0 w-full text-left truncate cursor-pointer outline-none rounded hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {depContent}
+            </button>
+            {menu === key && (
+              <DependencyCellPopover
+                task={task}
+                direction={key}
+                anchorRef={anchorRef}
+                allKnownTasks={allKnownTasks ?? []}
+                taskByIdMap={taskByIdMap}
+                depViolation={depViolation}
+                onAddIdentifiers={(identifiers) => onCreateRelationsByIdentifiers!(task.id, key, identifiers)}
+                onRemoveRelation={onRemoveRelation!}
+                onClose={() => setMenu(null)}
+              />
+            )}
+          </div>
+        );
+      }
 
       case 'id':
         return issueIdLink;

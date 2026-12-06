@@ -1450,6 +1450,7 @@ test.describe('GanttSmart GCP app', () => {
 
     expect(errors).toEqual([]);
   });
+
   test('edits duration inline, sets missing start date from duration — with focus handoff, uses d in bar drag, and respects days off', async ({
     page,
   }) => {
@@ -1842,6 +1843,434 @@ test.describe('GanttSmart GCP app', () => {
     // 7. External row duration cell is non-editable (span, not button)
     await expect(page.locator('span[data-duration-cell="CTRL-42"]')).toBeVisible();
     await expect(page.locator('button[data-duration-cell="CTRL-42"]')).toHaveCount(0);
+
+    expect(errors).toEqual([]);
+  });
+
+  test('edits Blocked by and Blocks columns with keyboard nav, batch IDs, cross-project lookup, violation styling, and ghost undo', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    const relationCreates: Array<{ issueId: string; relatedIssueId: string }> = [];
+    const relationDeletes: Array<{ id: string }> = [];
+    let relCounter = 0;
+    const activeRelations: Array<{ id: string; issueId: string; relatedIssueId: string }> = [
+      { id: 'rel-initial-1', issueId: 'uuid-ctrl-42', relatedIssueId: 'uuid-comm-1' },
+    ];
+
+    const today = new Date();
+    const nextMonth = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+    const targetYear = nextMonth.getFullYear();
+    const targetMonth = nextMonth.getMonth();
+    const formatYMD = (year: number, month: number, day: number) => {
+      const mm = String(month + 1).padStart(2, '0');
+      const dd = String(day).padStart(2, '0');
+      return `${year}-${mm}-${dd}`;
+    };
+
+    const comm101Start = formatYMD(targetYear, targetMonth, 2);
+    const comm101Due = formatYMD(targetYear, targetMonth, 6);
+    const comm102Start = formatYMD(targetYear, targetMonth, 10);
+    const comm102Due = formatYMD(targetYear, targetMonth, 14);
+    const comm103Start = formatYMD(targetYear, targetMonth, 12);
+    const comm103Due = formatYMD(targetYear, targetMonth, 16);
+    // CTRL-42 due date > COMM-101 startDate -> violation
+    const ctrlStart = formatYMD(targetYear, targetMonth, 3);
+    const ctrlDue = formatYMD(targetYear, targetMonth, 8);
+    const opsStart = formatYMD(targetYear, targetMonth, 5);
+    const opsDue = formatYMD(targetYear, targetMonth, 9);
+
+    await page.addInitScript(() => {
+      localStorage.setItem('gantt_onboarding_done', '1');
+      localStorage.setItem('gantt_theme', 'dark');
+      localStorage.setItem('linear_selected_project', 'proj-1');
+      localStorage.setItem(
+        'gantt_columns',
+        JSON.stringify(['id', 'task', 'assignee', 'status', 'due', 'blockedBy', 'blocks']),
+      );
+    });
+
+    await page.route('**/api/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
+      });
+    });
+
+    await page.route('**/api/linear/graphql', async (route) => {
+      const payload = route.request().postDataJSON() as {
+        query?: string;
+        variables?: Record<string, unknown>;
+      } | null;
+      const query = payload?.query ?? '';
+      const variables = payload?.variables ?? {};
+
+      if (query.includes('projects(')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              projects: {
+                nodes: [
+                  { id: 'proj-1', name: 'Commissioning' },
+                  { id: 'proj-2', name: 'Controls' },
+                  { id: 'proj-3', name: 'Operations' },
+                ],
+              },
+            },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('externalLinks')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: { project: { url: 'https://linear.app/bluecoreenergy/project/demo', externalLinks: { nodes: [] } } },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('project(id:')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              project: {
+                name: 'Commissioning',
+                startDate: comm101Start,
+                targetDate: comm103Due,
+                projectMilestones: { nodes: [] },
+                issues: {
+                  nodes: [
+                    {
+                      id: 'uuid-comm-1',
+                      identifier: 'COMM-101',
+                      title: 'Run commissioning loop check',
+                      description: `start: ${comm101Start}\nLoop check`,
+                      dueDate: comm101Due,
+                      url: 'https://linear.app/bluecoreenergy/issue/COMM-101',
+                      priority: 2,
+                      state: { name: 'Todo', type: 'unstarted' },
+                      createdAt: '2026-01-01T00:00:00Z',
+                      completedAt: null,
+                      assignee: { name: 'Andrew Phillips' },
+                      team: { id: 'team-comm' },
+                      projectMilestone: null,
+                    },
+                    {
+                      id: 'uuid-comm-2',
+                      identifier: 'COMM-102',
+                      title: 'Hand over documentation',
+                      description: `start: ${comm102Start}\nHandover`,
+                      dueDate: comm102Due,
+                      url: 'https://linear.app/bluecoreenergy/issue/COMM-102',
+                      priority: 3,
+                      state: { name: 'Todo', type: 'unstarted' },
+                      createdAt: '2026-01-01T00:00:00Z',
+                      completedAt: null,
+                      assignee: { name: 'Andrew Phillips' },
+                      team: { id: 'team-comm' },
+                      projectMilestone: null,
+                    },
+                    {
+                      id: 'uuid-comm-3',
+                      identifier: 'COMM-103',
+                      title: 'Calibrate pressure transmitter',
+                      description: `start: ${comm103Start}\nCalibration`,
+                      dueDate: comm103Due,
+                      url: 'https://linear.app/bluecoreenergy/issue/COMM-103',
+                      priority: 4,
+                      state: { name: 'Todo', type: 'unstarted' },
+                      createdAt: '2026-01-01T00:00:00Z',
+                      completedAt: null,
+                      assignee: { name: 'Andrew Phillips' },
+                      team: { id: 'team-comm' },
+                      projectMilestone: null,
+                    },
+                  ],
+                },
+                doneIssues: { nodes: [] },
+              },
+            },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('ScheduleComments')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              issues: {
+                nodes: [
+                  { id: 'uuid-comm-1', comments: { nodes: [] } },
+                  { id: 'uuid-comm-2', comments: { nodes: [] } },
+                  { id: 'uuid-comm-3', comments: { nodes: [] } },
+                ],
+              },
+            },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('IssueByIdentifier')) {
+        const identifier = String(variables.identifier ?? '').toUpperCase();
+        if (identifier === 'OPS-7') {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              data: {
+                issue: {
+                  id: 'uuid-ops-7',
+                  identifier: 'OPS-7',
+                  title: 'Inspect switchgear',
+                  description: `start: ${opsStart}\nSwitchgear inspection`,
+                  dueDate: opsDue,
+                  updatedAt: '2026-01-01T00:00:00Z',
+                  url: 'https://linear.app/bluecoreenergy/issue/OPS-7',
+                  priority: 2,
+                  completedAt: null,
+                  canceledAt: null,
+                  state: { name: 'Todo', type: 'unstarted' },
+                  assignee: { id: 'usr-ops', name: 'Dana Lee' },
+                  team: { id: 'team-ops' },
+                  projectMilestone: null,
+                  parent: null,
+                  project: {
+                    id: 'proj-3',
+                    name: 'Operations',
+                    startDate: opsStart,
+                    targetDate: opsDue,
+                    projectMilestones: { nodes: [] },
+                  },
+                  comments: { nodes: [] },
+                },
+              },
+            }),
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            errors: [{ message: 'Entity not found: Issue' }],
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('issue(id: $id)') && query.includes('relations')) {
+        const id = String(variables.id ?? '');
+        const nodes = activeRelations
+          .filter((r) => r.issueId === id)
+          .map((r) => ({
+            id: r.id,
+            type: 'blocks',
+            relatedIssue: { id: r.relatedIssueId },
+          }));
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              issue: {
+                relations: { nodes },
+              },
+            },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('relations')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              issues: {
+                nodes: [
+                  {
+                    id: 'uuid-comm-1',
+                    identifier: 'COMM-101',
+                    relations: {
+                      nodes: [
+                        {
+                          type: 'blocked_by',
+                          relatedIssue: {
+                            id: 'uuid-ctrl-42',
+                            identifier: 'CTRL-42',
+                            title: 'Wire PLC cabinet',
+                            description: `start: ${ctrlStart}\nPLC cabinet wiring`,
+                            dueDate: ctrlDue,
+                            url: 'https://linear.app/bluecoreenergy/issue/CTRL-42',
+                            priority: 1,
+                            completedAt: null,
+                            canceledAt: null,
+                            state: { name: 'In Progress', type: 'started' },
+                            assignee: { name: 'Carol Vance' },
+                            team: { id: 'team-ctrl' },
+                            project: { id: 'proj-2', name: 'Controls', targetDate: comm103Due },
+                          },
+                        },
+                      ],
+                    },
+                    children: { nodes: [] },
+                  },
+                ],
+              },
+            },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('issueRelationCreate')) {
+        const issueId = String(variables.issueId ?? '');
+        const relatedIssueId = String(variables.relatedIssueId ?? '');
+        relationCreates.push({ issueId, relatedIssueId });
+        activeRelations.push({ id: `rel-${++relCounter}`, issueId, relatedIssueId });
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { issueRelationCreate: { success: true } } }),
+        });
+        return;
+      }
+
+      if (query.includes('issueRelationDelete')) {
+        const id = String(variables.id ?? '');
+        relationDeletes.push({ id });
+        const idx = activeRelations.findIndex((r) => r.id === id);
+        if (idx >= 0) activeRelations.splice(idx, 1);
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { issueRelationDelete: { success: true } } }),
+        });
+        return;
+      }
+
+      if (query.includes('workflowStates')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: { workflowStates: { nodes: [{ id: 'st-todo', name: 'Todo', type: 'unstarted', position: 0 }] } },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('viewer')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { viewer: { id: 'usr-1', name: 'Demo User' } } }),
+        });
+        return;
+      }
+
+      await route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
+    });
+
+    await page.goto('/app');
+
+    const comm101BlockedBy = page.locator('[data-blocked-by-cell="COMM-101"]');
+    const comm102BlockedBy = page.locator('[data-blocked-by-cell="COMM-102"]');
+    const comm102BlockedByBtn = comm102BlockedBy.locator('button');
+    const comm103Blocks = page.locator('[data-blocks-cell="COMM-103"]');
+    const ctrlBlockedByBtns = page.locator('[data-blocked-by-cell="CTRL-42"] button');
+    const ctrlBlocksBtns = page.locator('[data-blocks-cell="CTRL-42"] button');
+    const menu = page.locator('[data-inline-menu]');
+
+    await expect(comm101BlockedBy).toBeVisible();
+    await expect(page.locator('tr[data-task-id="CTRL-42"]')).toBeVisible();
+
+    // 1. Violated blocker ID on COMM-101 has text-high class
+    await expect(comm101BlockedBy.locator('span.text-high')).toHaveText('CTRL-42');
+
+    // 2. External CTRL-42 Blocked by / Blocks cells stay read-only before AND after clicking Edit external
+    await expect(ctrlBlockedByBtns).toHaveCount(0);
+    await expect(ctrlBlocksBtns).toHaveCount(0);
+    await page.getByRole('button', { name: 'Edit external' }).click();
+    await expect(ctrlBlockedByBtns).toHaveCount(0);
+    await expect(ctrlBlocksBtns).toHaveCount(0);
+    await page.getByRole('button', { name: 'Editing external' }).click();
+
+    // 3. Keyboard nav: open COMM-102 Blocked by, ArrowDown + Enter adds candidate, Backspace removes chip, Escape restores focus
+    await comm102BlockedByBtn.click();
+    await expect(menu).toBeVisible();
+    const combo = menu.getByRole('combobox');
+    await expect(combo).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => relationCreates.length).toBe(1);
+    expect(relationCreates[0]).toEqual({ issueId: 'uuid-comm-3', relatedIssueId: 'uuid-comm-2' });
+    await expect(comm102BlockedBy).toContainText('COMM-103');
+    await expect(comm103Blocks).toContainText('COMM-102');
+
+    // Backspace on empty input removes the chip
+    await page.keyboard.press('Backspace');
+    await expect.poll(() => relationDeletes.length).toBe(1);
+    await expect(comm102BlockedBy).toHaveText('—');
+    await expect(comm103Blocks).toHaveText('—');
+
+    // Escape closes menu and restores focus to trigger button
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(comm102BlockedByBtn).toBeFocused();
+
+    // 4. Batch IDs: "COMM-103, OPS-7, NOPE-99" -> COMM-103 & OPS-7 succeed, NOPE-99 stays in input with alert, Undo prunes OPS-7
+    await comm102BlockedByBtn.click();
+    await expect(menu).toBeVisible();
+    await combo.fill('COMM-103, OPS-7, NOPE-99');
+    await page.keyboard.press('Enter');
+
+    await expect.poll(() => relationCreates.length).toBe(3);
+    await expect(page.locator('tr[data-task-id="OPS-7"]')).toBeVisible();
+    await expect(comm102BlockedBy).toContainText('COMM-103');
+    await expect(comm102BlockedBy).toContainText('OPS-7');
+    await expect(combo).toHaveValue('NOPE-99');
+    await expect(menu.getByRole('alert')).toContainText('Issue NOPE-99 not found');
+
+    const batchToast = page.locator('div.pointer-events-auto', { hasText: 'Added 2 dependencies to COMM-102' });
+    await expect(batchToast).toBeVisible();
+    await batchToast.getByRole('button', { name: 'Undo' }).click();
+
+    await expect.poll(() => relationDeletes.length).toBe(3);
+    await expect(page.locator('tr[data-task-id="OPS-7"]')).toHaveCount(0);
+    await expect(comm102BlockedBy).toHaveText('—');
+    await expect(comm103Blocks).toHaveText('—');
+
+    // 5. Close popover if still open, toggle Cross-project off, look up OPS-7 again, verify "(cross-project rows hidden)" toast
+    if ((await menu.count()) > 0) {
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+    }
+    await page.getByRole('button', { name: /Cross-project/ }).click();
+    await expect(page.locator('tr[data-task-id="CTRL-42"]')).toHaveCount(0);
+
+    await comm102BlockedByBtn.click();
+    await expect(menu).toBeVisible();
+    await combo.fill('OPS-7');
+    await menu.getByRole('option', { name: 'Look up & add OPS-7 from Linear' }).click();
+
+    await expect.poll(() => relationCreates.length).toBe(4);
+    await expect(page.getByText(/OPS-7 now blocks COMM-102 \(cross-project rows hidden\)/)).toBeVisible();
+    await expect(page.locator('tr[data-task-id="OPS-7"]')).toHaveCount(0);
 
     expect(errors).toEqual([]);
   });

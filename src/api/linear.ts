@@ -1112,6 +1112,160 @@ export async function fetchIssues(
   };
 }
 
+export const ISSUE_BY_IDENTIFIER_QUERY = `query IssueByIdentifier($identifier: String!) {
+  issue(id: $identifier) {
+    id
+    identifier
+    title
+    description
+    dueDate
+    updatedAt
+    url
+    priority
+    completedAt
+    canceledAt
+    state { name type }
+    assignee { id name }
+    team { id }
+    projectMilestone { id }
+    parent { identifier }
+    project {
+      id
+      name
+      startDate
+      targetDate
+      projectMilestones(first: 100) {
+        nodes {
+          id
+          name
+          description
+          targetDate
+          sortOrder
+          createdAt
+          updatedAt
+        }
+      }
+    }
+    comments(first: 50, orderBy: updatedAt, filter: { body: { containsIgnoreCase: "${SCHEDULE_COMMENT_FILTER}" } }) {
+      nodes { id body createdAt updatedAt }
+    }
+  }
+}`;
+
+interface IssueByIdentifierNode {
+  id: string;
+  identifier: string;
+  title: string;
+  description?: string | null;
+  dueDate?: string | null;
+  updatedAt?: string | null;
+  url?: string | null;
+  priority?: number | null;
+  completedAt?: string | null;
+  canceledAt?: string | null;
+  state?: IssueStateLike | null;
+  assignee?: { id?: string; name?: string | null } | null;
+  team?: { id?: string } | null;
+  projectMilestone?: { id?: string } | null;
+  parent?: { identifier?: string } | null;
+  project?: {
+    id?: string | null;
+    name?: string | null;
+    startDate?: string | null;
+    targetDate?: string | null;
+    projectMilestones?: { nodes?: MilestoneNode[] } | null;
+  } | null;
+  comments?: { nodes?: ScheduleCommentNode[] } | null;
+}
+
+export async function fetchIssueByIdentifier(
+  apiKey: string,
+  identifier: string,
+  currentProjectId: string | null,
+): Promise<{ task: Task; projectSummary: ProjectSummary | null }> {
+  const normalizedId = identifier.trim().toUpperCase();
+
+  let data: Record<string, unknown>;
+  try {
+    data = await gql(apiKey, ISSUE_BY_IDENTIFIER_QUERY, { identifier: normalizedId });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/entity not found|not found/i.test(message)) {
+      throw new Error(`Issue ${normalizedId} not found`);
+    }
+    throw err;
+  }
+
+  const node = data.issue as IssueByIdentifierNode | null | undefined;
+  if (!node) {
+    throw new Error(`Issue ${normalizedId} not found`);
+  }
+
+  if (isIgnoredIssueState(node.state, node.canceledAt)) {
+    throw new Error(`Issue ${node.identifier} is canceled or duplicate`);
+  }
+
+  const comment = pickScheduleComment(node.comments?.nodes ?? []);
+  const schedule = resolveIssueSchedule({
+    description: node.description,
+    dueDate: node.dueDate,
+    issueUpdatedAt: node.updatedAt,
+    comment,
+  });
+
+  const isLocal = Boolean(currentProjectId && node.project?.id === currentProjectId);
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const projectTargetDate = node.project?.targetDate ?? null;
+  const due = schedule.dueDate || projectTargetDate || todayStr;
+  const isDueImplicit = !schedule.dueDate;
+  const isUnscheduledExternal = !isLocal && !schedule.dueDate && !projectTargetDate;
+  const priorityVal = typeof node.priority === 'number' ? node.priority : 0;
+
+  const task: Task = {
+    id: node.identifier,
+    uuid: node.id,
+    title: node.title,
+    description: node.description || '',
+    due,
+    startDate: schedule.startDate,
+    url: node.url || '',
+    priorityVal,
+    priority: PRIORITY_MAP[priorityVal] || 'None',
+    status: node.state?.name || '',
+    statusType: node.state?.type || '',
+    assignee: node.assignee?.name || 'Unassigned',
+    assigneeId: node.assignee?.id ?? null,
+    teamId: node.team?.id || '',
+    blocks: [],
+    blockedBy: [],
+    progress: 0,
+    totalChildren: 0,
+    completedChildren: 0,
+    completedAt: node.completedAt || undefined,
+    isDueImplicit: isDueImplicit || undefined,
+    milestoneId: node.projectMilestone?.id ?? null,
+    parentId: node.parent?.identifier ?? null,
+    projectId: node.project?.id ?? null,
+    projectName: node.project?.name || (isLocal ? '' : 'No Project'),
+    isExternal: isLocal ? undefined : true,
+    isUnscheduledExternal: isUnscheduledExternal || undefined,
+  };
+
+  const projectSummary: ProjectSummary | null =
+    !isLocal && node.project?.id
+      ? {
+          id: node.project.id,
+          name: node.project.name || '',
+          startDate: node.project.startDate ?? null,
+          targetDate: node.project.targetDate ?? null,
+          milestones: mapMilestones(node.project.projectMilestones?.nodes),
+        }
+      : null;
+
+  return { task, projectSummary };
+}
+
 // ---- Mutations (with debouncing for drag operations) ----
 
 // Schedule writes for the same issue are chained so concurrent updates (e.g. moving a bar changes both

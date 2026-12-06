@@ -66,7 +66,14 @@ interface Props {
   onRescheduleRange?: (taskUuid: string, newDueDate: string, newStartDate: string | null) => Promise<void>;
   /** Omit to keep status, assignee, and title read-only in the schedule table (shared views, exports) */
   inlineEdit?: InlineEditHandlers;
+  allKnownTasks?: Task[];
   onCreateRelation?: (sourceTaskId: string, targetTaskId: string) => Promise<void>;
+  onCreateRelationsByIdentifiers?: (
+    anchorTaskId: string,
+    direction: 'blockedBy' | 'blocks',
+    identifiers: string[],
+  ) => Promise<{ added: string[]; failed: Array<{ id: string; reason: string }> }>;
+  onRemoveRelation?: (sourceTaskId: string, targetTaskId: string) => Promise<void>;
   onReorder?: (draggedUuid: string, targetUuid: string, placeAfter: boolean) => void;
   /** Omit to render milestones read-only (no dragging) — e.g. shared views */
   onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<void>;
@@ -156,7 +163,10 @@ export default function GanttChart({
   onRescheduleStart,
   onRescheduleRange,
   inlineEdit,
+  allKnownTasks,
   onCreateRelation,
+  onCreateRelationsByIdentifiers,
+  onRemoveRelation,
   onReorder,
   onUpdateMilestoneDate,
   baselines,
@@ -967,6 +977,19 @@ export default function GanttChart({
     return map;
   }, [propStatusTypeByStatus, tasks, allUnscheduledTasks]);
 
+  const knownTasksList = useMemo(() => {
+    if (!allKnownTasks || allKnownTasks.length === 0) return tasks;
+    const seen = new Set(allKnownTasks.map((t) => t.id));
+    const extra = tasks.filter((t) => !seen.has(t.id));
+    return extra.length > 0 ? [...allKnownTasks, ...extra] : allKnownTasks;
+  }, [allKnownTasks, tasks]);
+
+  const taskByIdMap = useMemo(() => {
+    const map = new Map<string, Task>();
+    for (const t of knownTasksList) map.set(t.id, t);
+    return map;
+  }, [knownTasksList]);
+
   // Drag a milestone horizontally to reschedule it; a click without movement opens the drawer.
   const handleMilestoneMouseDown = useCallback(
     (e: React.MouseEvent, milestone: ClassifiedMilestone & { dayOffset: number }, allowDrag = true) => {
@@ -1347,6 +1370,8 @@ export default function GanttChart({
     <GanttRow
       key={task.id}
       task={task}
+      allKnownTasks={knownTasksList}
+      taskByIdMap={taskByIdMap}
       depth={hierarchy.depthById.get(task.id) ?? 0}
       childCount={hierarchy.childIdsById.get(task.id)?.length ?? 0}
       showTreeGutter={hierarchy.childIdsById.size > 0}
@@ -1367,6 +1392,8 @@ export default function GanttChart({
       onRescheduleRange={onRescheduleRange}
       inlineEdit={inlineEdit}
       onConnectStart={onCreateRelation ? handleConnectStart : undefined}
+      onCreateRelationsByIdentifiers={onCreateRelationsByIdentifiers}
+      onRemoveRelation={onRemoveRelation}
       isConnecting={isConnecting}
       depViolation={depViolations.get(task.id)}
       baseline={baselines?.get(task.id)}

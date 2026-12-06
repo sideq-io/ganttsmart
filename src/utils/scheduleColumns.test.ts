@@ -50,21 +50,46 @@ describe('column definitions', () => {
     expect(keys.indexOf('id')).toBeLessThan(keys.indexOf('task'));
   });
 
-  it('offers start date, duration, priority and sub-issue progress as extras (Project column removed)', () => {
+  it('offers start date, duration, priority, sub-issue progress, blocked by and blocks as extras (Project column removed)', () => {
     const optional = COLUMN_DEFS.filter((c) => !DEFAULT_VISIBLE_COLUMNS.includes(c.key)).map((c) => c.key);
-    expect(optional).toEqual(['start', 'duration', 'priority', 'progress']);
+    expect(optional).toEqual(['start', 'duration', 'priority', 'progress', 'blockedBy', 'blocks']);
     expect(COLUMN_DEFS.some((c) => (c.key as string) === 'project')).toBe(false);
   });
 
-  it('defines duration with expected label, widths, and canonical position', () => {
+  it('defines duration, blockedBy, and blocks with expected labels, widths, and canonical positions', () => {
+    const keys = COLUMN_DEFS.map((c) => c.key);
+    expect(keys).toEqual([
+      'id',
+      'task',
+      'assignee',
+      'status',
+      'start',
+      'due',
+      'duration',
+      'priority',
+      'progress',
+      'blockedBy',
+      'blocks',
+    ]);
+
     expect(COLUMN_DEFS.find((c) => c.key === 'duration')).toEqual({
       key: 'duration',
       label: 'Duration',
       defaultWidth: 80,
       minWidth: 68,
     });
-    const keys = COLUMN_DEFS.map((c) => c.key);
-    expect(keys.indexOf('duration')).toBe(keys.indexOf('due') + 1);
+    expect(COLUMN_DEFS.find((c) => c.key === 'blockedBy')).toEqual({
+      key: 'blockedBy',
+      label: 'Blocked by',
+      defaultWidth: 140,
+      minWidth: 100,
+    });
+    expect(COLUMN_DEFS.find((c) => c.key === 'blocks')).toEqual({
+      key: 'blocks',
+      label: 'Blocks',
+      defaultWidth: 140,
+      minWidth: 100,
+    });
   });
 });
 
@@ -73,12 +98,14 @@ describe('normalizeVisibleColumns', () => {
     expect(normalizeVisibleColumns(['id', 'due', 'task', 'assignee'])).toEqual(['id', 'task', 'assignee', 'due']);
   });
 
-  it('places duration in canonical order', () => {
-    expect(normalizeVisibleColumns(['duration', 'task', 'due', 'progress'])).toEqual([
+  it('places duration, blockedBy, and blocks in canonical order', () => {
+    expect(normalizeVisibleColumns(['blocks', 'duration', 'task', 'blockedBy', 'due', 'progress'])).toEqual([
       'task',
       'due',
       'duration',
       'progress',
+      'blockedBy',
+      'blocks',
     ]);
   });
 

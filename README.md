@@ -29,19 +29,19 @@
 - **Bars coloured by schedule state** — green when done, red when overdue, blue when in progress, amber when it should have started, grey when not started yet (priority stays in the Priority column)
 - **Multi-project switching** across your entire Linear workspace
 - **Smart filtering** by assignee, status, and date range from one Filter dropdown — with instant search across all tasks
-- **Dependency arrows** between blocking/blocked issues (uses Linear's native relations)
+- **Dependency arrows** between blocking/blocked issues (uses Linear's native relations) with bi-directional bar connection dots — drag from either the left `Blocked by` or right `Blocks` handle on any task bar, and press `Escape` to cancel mid-drag
 - **Milestone markers** rendered as diamonds on the timeline
 - **Progress bars** showing sub-issue completion percentage on each Gantt bar
 - **Drag entire bars** to shift both start and due dates simultaneously, keeping the workday count (weekends and days off are skipped)
 - **Days Off** — add company-wide closures (for example holidays or shutdowns) or one person's time off from **Days Off** in the account menu. They are shaded on the timeline, left out of workday counts, and any open task that starts or ends on a new day off moves to the next workday (with Undo). The calendar is stored by the backend: shared by the whole team on Google Cloud, per account on Supabase (apply `supabase/migrations/009_create_non_work_days.sql`)
-- **Inline status cycling** — click the status dot to advance through workflow states
+- **Inline table editing** — click **Issue** titles, **Status**, **Assignee**, **Start** / **Due** dates, **Duration** (workdays, e.g. `5d`), or **Blocked by** / **Blocks** dependencies directly in the table (including multi-ID paste and cross-project Linear ID lookup)
 - **Slide-out detail panel** — click any bar for full issue details, description, and a direct link to Linear
 - **Shareable roadmap links** — public or password-protected URLs for external stakeholders
 - **Real-time sync** — auto-polls Linear every 30 seconds
 - **Undo** — `Ctrl+Z` to revert any drag or status change
 - **Export** — PNG, PDF, or browser print
 - **Dark / Light / System** theme toggle
-- **Configurable columns** — Task, Assignee, Status and Due by default, with start date, priority, project, sub-issue progress and issue ID available from the picker (right-click any column header). Your choice and column widths are remembered
+- **Configurable columns** — `ID`, `Issue`, `Assignee`, `Status`, and `Due` by default, with `Start`, `Duration`, `Priority`, `Sub-issues`, `Blocked by`, and `Blocks` available from the column picker (right-click any column header). Your choice and column widths are remembered
 - **Resizable columns** and **direct timeline zoom & pan** (Ctrl/Cmd+scroll or pinch to zoom, drag background to pan, or `+` / `-` keys) with automatic day / week / month granularity
 - **Keyboard shortcuts** for power users
 

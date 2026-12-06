@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { TaskBaseline } from '@/backend/types';
-import type { Task } from '@/types';
+import type { InlineEditHandlers, Task } from '@/types';
 import { DEFAULT_COLUMN_WIDTHS, DEFAULT_VISIBLE_COLUMNS } from '@/utils/scheduleColumns';
 import GanttRow from './GanttRow';
 
@@ -194,6 +194,14 @@ describe('GanttRow - External task Issue cell', () => {
   });
 });
 
+const noopInlineEdit: InlineEditHandlers = {
+  loadWorkflowStates: vi.fn(async () => []),
+  loadAssignableUsers: vi.fn(async () => []),
+  setStatus: vi.fn(async () => {}),
+  setAssignee: vi.fn(async () => {}),
+  renameTask: vi.fn(async () => {}),
+};
+
 describe('GanttRow - Duration cell', () => {
   it('renders Nd as an editable button when startDate and onReschedule are present', () => {
     // 2026-05-05 (Tue) to 2026-05-15 (Fri) = 9 workdays
@@ -276,6 +284,106 @@ describe('GanttRow - Duration cell', () => {
     expect(html).toContain('<span data-duration-cell="ENG-1"');
     expect(html).toContain('>—</span>');
     expect(html).not.toContain('aria-haspopup="dialog"');
+  });
+});
+
+describe('GanttRow - Blocked by and Blocks cells', () => {
+  const blockerA = makeTask({ id: 'ENG-10', uuid: 'uuid-10', title: 'Setup DB' });
+  const blockerB = makeTask({ id: 'ENG-11', uuid: 'uuid-11', title: 'Auth API' });
+  const blockedC = makeTask({ id: 'ENG-20', uuid: 'uuid-20', title: 'Launch UI' });
+  const taskByIdMap = new Map<string, Task>([
+    [blockerA.id, blockerA],
+    [blockerB.id, blockerB],
+    [blockedC.id, blockedC],
+  ]);
+
+  it('renders comma-separated IDs in insertion order and highlights depViolation IDs with text-high', () => {
+    const task = makeTask({
+      blockedBy: ['ENG-11', 'ENG-10'],
+      blocks: ['ENG-20'],
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        visibleColumns: ['id', 'task', 'blockedBy', 'blocks'],
+        taskByIdMap,
+        depViolation: ['ENG-10'],
+        inlineEdit: noopInlineEdit,
+        onCreateRelationsByIdentifiers: vi.fn(async () => ({ added: [], failed: [] })),
+        onRemoveRelation: vi.fn(async () => {}),
+      }),
+    );
+
+    expect(html).toContain('data-blocked-by-cell="ENG-1"');
+    expect(html).toContain('data-blocks-cell="ENG-1"');
+    // Insertion order preserved: ENG-11 before ENG-10
+    const idx11 = html.indexOf('>ENG-11</span>');
+    const idx10 = html.indexOf('>ENG-10</span>');
+    expect(idx11).toBeGreaterThan(-1);
+    expect(idx10).toBeGreaterThan(idx11);
+    // ENG-10 has amber text-high while ENG-11 does not
+    expect(html).toContain('<span class="text-high font-medium">ENG-10</span>');
+    expect(html).toContain('<span class="text-text-secondary">ENG-11</span>');
+    // Tooltip has ID · Title entries
+    expect(html).toContain('ENG-11 · Auth API');
+    expect(html).toContain('ENG-10 · Setup DB');
+    expect(html).toContain('ENG-20 · Launch UI');
+    // Interactive button triggers are present
+    expect(html).toContain('aria-label="Edit blockers for ENG-1, currently ENG-11, ENG-10"');
+    expect(html).toContain('aria-label="Edit blocked issues for ENG-1, currently ENG-20"');
+  });
+
+  it('keeps external rows read-only even when isExternalReadOnly is false', () => {
+    const task = makeTask({
+      id: 'EXT-5',
+      isExternal: true,
+      blockedBy: ['ENG-10'],
+      blocks: ['ENG-20'],
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        visibleColumns: ['id', 'task', 'blockedBy', 'blocks'],
+        taskByIdMap,
+        isExternalReadOnly: false,
+        inlineEdit: noopInlineEdit,
+        onCreateRelationsByIdentifiers: vi.fn(async () => ({ added: [], failed: [] })),
+        onRemoveRelation: vi.fn(async () => {}),
+      }),
+    );
+
+    expect(html).toContain('data-blocked-by-cell="EXT-5"');
+    expect(html).toContain('data-blocks-cell="EXT-5"');
+    expect(html).not.toContain('Edit blockers for EXT-5');
+    expect(html).not.toContain('Edit blocked issues for EXT-5');
+    expect(html).toContain('partial links');
+  });
+
+  it('renders non-interactive dependency cells when relation handlers are omitted', () => {
+    const task = makeTask({
+      blockedBy: ['ENG-10'],
+      blocks: [],
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        visibleColumns: ['id', 'task', 'blockedBy', 'blocks'],
+        taskByIdMap,
+        inlineEdit: noopInlineEdit,
+      }),
+    );
+
+    expect(html).toContain('data-blocked-by-cell="ENG-1"');
+    expect(html).toContain('data-blocks-cell="ENG-1"');
+    expect(html).not.toContain('Edit blockers for ENG-1');
+    expect(html).not.toContain('Edit blocked issues for ENG-1');
+    expect(html).toContain('>—</span>');
   });
 });
 

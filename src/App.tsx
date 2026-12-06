@@ -138,6 +138,7 @@ function GanttView({
     setTaskAssignee,
     renameTask,
     createRelation,
+    createRelationsByIdentifiers,
     removeRelation,
     reorderTask,
   } = useLinearData(linearToken, onLinearAuthError, initialRequestedProject);
@@ -411,7 +412,10 @@ function GanttView({
           onRescheduleStart={rescheduleStartWithHistory}
           onRescheduleRange={rescheduleRangeWithHistory}
           inlineEdit={inlineEdit}
+          allKnownTasks={allKnownTasks}
           onCreateRelation={createRelation}
+          onCreateRelationsByIdentifiers={createRelationsByIdentifiers}
+          onRemoveRelation={removeRelation}
           onReorder={reorderTask}
           onUpdateMilestoneDate={updateMilestoneDate}
           baselines={showBaselines ? baselines : undefined}
