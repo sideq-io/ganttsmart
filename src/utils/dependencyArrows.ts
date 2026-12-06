@@ -71,11 +71,13 @@ export interface ArrowPathOptions {
   cornerRadius?: number;
   /** Absolute x of a forward arrow's vertical run. Defaults to the turn nearest the source bar. */
   turnX?: number;
+  /** Absolute x where a continuing forward arrow branches early into a row-gap lane */
+  splitX?: number;
   /** Absolute x of a backwards arrow's drop from the source bar to its lane */
   exitX?: number;
   /** Absolute x of a backwards arrow's run from its lane up/down into the target row */
   entryX?: number;
-  /** Absolute y of a backwards arrow's horizontal lane */
+  /** Absolute y of a horizontal row-gap lane (backwards or split forward arrow) */
   laneY?: number;
   /** Crossing points on this arrow's vertical runs that it should hop over (see `findHops`) */
   hops?: Point[];
@@ -311,6 +313,17 @@ export function arrowWaypoints({ fromX, fromY, toX, toY }: ArrowEndpoints, optio
   const sameRow = Math.abs(toY - fromY) < 0.05;
 
   if (dx >= ARROW_STUB) {
+    if (options?.splitX !== undefined && options?.laneY !== undefined) {
+      const turnX = options.turnX ?? (sameRow ? toX - ARROW_STUB : defaultTurnX({ fromX, toX }));
+      return [
+        { x: fromX, y: fromY },
+        { x: options.splitX, y: fromY },
+        { x: options.splitX, y: options.laneY },
+        { x: turnX, y: options.laneY },
+        { x: turnX, y: toY },
+        { x: toX, y: toY },
+      ];
+    }
     if (sameRow) {
       return [
         { x: fromX, y: fromY },
@@ -385,17 +398,17 @@ function getIncidentDirections(pts: Point[], x: number, y: number): Set<'left' |
   return dirs;
 }
 
-/**
- * Compute merge/branch junction points (where 3+ orthogonal line segments meet at a shared
- * trunk point (x, y) across participating arrows that share a source or destination and
- * share an incident direction at (x, y)).
- * Pure 2-segment elbows/corners of an arrow and unrelated crossings do not emit junctions.
- */
-export function findJunctions(
+interface InternalJunction extends ArrowJunction {
+  dirs: Set<'left' | 'right' | 'up' | 'down'>;
+  routeDirs: Map<number, Set<'left' | 'right' | 'up' | 'down'>>;
+}
+
+function analyzeJunctions(
   routes: Point[][],
   edges: Array<{ sourceId: string; targetId: string }>,
-): ArrowJunction[] {
-  const simplified = routes.map((pts) => (pts.length > 0 ? simplifyWaypoints(pts) : []));
+  alreadySimplified = false,
+): { simplified: Point[][]; junctions: InternalJunction[] } {
+  const simplified = alreadySimplified ? routes : routes.map((pts) => (pts.length > 0 ? simplifyWaypoints(pts) : []));
 
   const candidateKeys = new Set<string>();
   const candidates: Point[] = [];
@@ -418,7 +431,7 @@ export function findJunctions(
     }
   }
 
-  const junctions: ArrowJunction[] = [];
+  const junctions: InternalJunction[] = [];
 
   for (const cand of candidates) {
     const { x, y } = cand;
@@ -469,9 +482,11 @@ export function findJunctions(
       if (comp.length < 2) continue;
 
       const compDirs = new Set<'left' | 'right' | 'up' | 'down'>();
+      const routeDirs = new Map<number, Set<'left' | 'right' | 'up' | 'down'>>();
       for (const u of comp) {
         const dirs = activeRouteDirs.get(u);
         if (dirs) {
+          routeDirs.set(u, dirs);
           for (const d of dirs) compDirs.add(d);
         }
       }
@@ -481,27 +496,30 @@ export function findJunctions(
           x,
           y,
           arrowIndices: comp,
+          dirs: compDirs,
+          routeDirs,
         });
       }
     }
   }
 
-  return junctions;
+  return { simplified, junctions };
 }
 
 /**
- * Crossings where the vertical runs of each route pass over a horizontal run of a different
- * route. A horizontal run only counts when the vertical run is strictly inside it, so a branch
- * leaving a shared trunk, or arrows merging at one column, meet without a hop.
- *
- * When edge metadata is provided, vertical runs only suppress hops over horizontal runs
- * when both arrows participate in the same physically connected junction component at (x, y).
- *
- * Returns, per route, the points on its vertical runs to hop over (deduplicated by position).
+ * Compute merge/branch junction points (where 3+ orthogonal line segments meet at a shared
+ * trunk point (x, y) across participating arrows that share a source or destination and
+ * share an incident direction at (x, y)).
+ * Pure 2-segment elbows/corners of an arrow and unrelated crossings do not emit junctions.
  */
-export function findHops(routes: Point[][], edges?: Array<{ sourceId: string; targetId: string }>): Point[][] {
-  const simplified = routes.map((pts) => (pts.length > 0 ? simplifyWaypoints(pts) : []));
+export function findJunctions(
+  routes: Point[][],
+  edges: Array<{ sourceId: string; targetId: string }>,
+): ArrowJunction[] {
+  return analyzeJunctions(routes, edges).junctions.map(({ x, y, arrowIndices }) => ({ x, y, arrowIndices }));
+}
 
+function findHopsInternal(simplified: Point[][], junctions: ArrowJunction[], hasEdges: boolean): Point[][] {
   const horizontals = simplified.map((pts) => {
     const runs: { y: number; xMin: number; xMax: number }[] = [];
     for (let i = 1; i < pts.length; i++) {
@@ -511,8 +529,6 @@ export function findHops(routes: Point[][], edges?: Array<{ sourceId: string; ta
     }
     return runs;
   });
-
-  const junctions = edges ? findJunctions(routes, edges) : [];
 
   return simplified.map((pts, a) => {
     const found = new Map<string, Point>();
@@ -525,7 +541,7 @@ export function findHops(routes: Point[][], edges?: Array<{ sourceId: string; ta
         if (b === a) continue;
         for (const h of horizontals[b]) {
           if (h.xMin + CROSS_EPS < x && x < h.xMax - CROSS_EPS && yMin < h.y && h.y < yMax) {
-            if (edges) {
+            if (hasEdges) {
               const rx = round(x);
               const ry = round(h.y);
               const isSameJunction = junctions.some(
@@ -546,6 +562,22 @@ export function findHops(routes: Point[][], edges?: Array<{ sourceId: string; ta
     }
     return Array.from(found.values());
   });
+}
+
+/**
+ * Crossings where the vertical runs of each route pass over a horizontal run of a different
+ * route. A horizontal run only counts when the vertical run is strictly inside it, so a branch
+ * leaving a shared trunk, or arrows merging at one column, meet without a hop.
+ *
+ * When edge metadata is provided, vertical runs only suppress hops over horizontal runs
+ * when both arrows participate in the same physically connected junction component at (x, y).
+ *
+ * Returns, per route, the points on its vertical runs to hop over (deduplicated by position).
+ */
+export function findHops(routes: Point[][], edges?: Array<{ sourceId: string; targetId: string }>): Point[][] {
+  const simplified = routes.map((pts) => (pts.length > 0 ? simplifyWaypoints(pts) : []));
+  const junctions = edges ? analyzeJunctions(simplified, edges, true).junctions : [];
+  return findHopsInternal(simplified, junctions, Boolean(edges));
 }
 
 /**
@@ -896,14 +928,223 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
       pathOptions = { cornerRadius, exitX, entryX, laneY: y };
     }
 
-    return { arrow, midXOffset, laneYOffset, pathOptions };
+    return { arrow, kind, midXOffset, laneYOffset, pathOptions };
   });
 
-  // 4. With every route fixed, make vertical runs hop over the horizontal runs they cross
-  const waypoints = assigned.map((a) => arrowWaypoints(a.arrow, a.pathOptions));
+  // 3b. Early source branch-off: when a source bar sends forward/straight arrows past an earlier
+  // turn column, keep only the earliest-turning group on y = fromY and split continuing arrows
+  // early into row-gap lanes so they cross earlier vertical trunks cleanly in the row gap.
+  const outgoingForwardOrStraightBySource = new Map<string, number[]>();
+  for (let i = 0; i < assigned.length; i++) {
+    const item = assigned[i];
+    if (item.kind === 'forward' || item.kind === 'straight') {
+      const list = outgoingForwardOrStraightBySource.get(item.arrow.sourceId);
+      if (list) list.push(i);
+      else outgoingForwardOrStraightBySource.set(item.arrow.sourceId, [i]);
+    }
+  }
+
+  for (const [sourceId, indices] of outgoingForwardOrStraightBySource) {
+    const forwardTurns = indices
+      .filter((i) => assigned[i].kind === 'forward' && assigned[i].pathOptions.turnX !== undefined)
+      .map((i) => assigned[i].pathOptions.turnX!);
+    if (forwardTurns.length === 0) continue;
+
+    const earliestTurnX = Math.min(...forwardTurns);
+    const continuing = indices.filter((i) => {
+      const item = assigned[i];
+      if (item.kind === 'forward') {
+        return item.pathOptions.turnX! > earliestTurnX + 0.1;
+      }
+      // Straight same-row arrow continuing past an earlier turn column
+      return item.arrow.toX > earliestTurnX + 0.1;
+    });
+    if (continuing.length === 0) continue;
+
+    const fromX = assigned[continuing[0]].arrow.fromX;
+    const fromY = assigned[continuing[0]].arrow.fromY;
+
+    // Direction of earliest-turning arrows (helps place continuing straight arrows on opposite side)
+    const earliestDirs = new Set(
+      indices
+        .filter(
+          (i) => assigned[i].kind === 'forward' && Math.abs(assigned[i].pathOptions.turnX! - earliestTurnX) <= 0.1,
+        )
+        .map((i) => (assigned[i].arrow.toY < fromY ? -1 : 1)),
+    );
+    const defaultStraightDir: 1 | -1 = earliestDirs.size === 1 ? (earliestDirs.has(1) ? -1 : 1) : -1;
+
+    const gap = earliestTurnX - fromX;
+    const baseSplitX =
+      gap >= 10
+        ? Math.max(fromX + 4, Math.min(fromX + ARROW_STUB, earliestTurnX - 6))
+        : Math.max(fromX + 2, Math.min(earliestTurnX - 1, fromX + gap / 2));
+
+    const bySide = new Map<1 | -1, number[]>();
+    for (const i of continuing) {
+      const item = assigned[i];
+      const dir: 1 | -1 = item.kind === 'straight' ? defaultStraightDir : item.arrow.toY < fromY ? -1 : 1;
+      const list = bySide.get(dir);
+      if (list) list.push(i);
+      else bySide.set(dir, [i]);
+    }
+
+    const hasBothSides = bySide.has(-1) && bySide.has(1);
+    for (const [dir, sideIndices] of bySide) {
+      let splitX = baseSplitX;
+      if (hasBothSides && dir === 1) {
+        splitX = baseSplitX + 6 <= earliestTurnX - 2 ? baseSplitX + 6 : Math.max(fromX + 2, baseSplitX - 4);
+      }
+
+      const baseLaneY = fromY + dir * ARROW_LANE_OFFSET;
+      const spans = sideIndices.map((i) => {
+        const item = assigned[i];
+        const endX =
+          item.kind === 'straight' ? Math.max(splitX + 2, item.arrow.toX - ARROW_STUB) : item.pathOptions.turnX!;
+        return { x1: Math.min(splitX, endX), x2: Math.max(splitX, endX), targetId: item.arrow.targetId };
+      });
+
+      const laneCollides = (y: number) =>
+        spans.some((span) =>
+          placedLanes.some(
+            (p) =>
+              !mayShareTrack(p, { sourceId, targetId: span.targetId }) &&
+              Math.abs(p.y - y) < minLaneSeparation &&
+              overlapLength(span.x1, span.x2, p.x1, p.x2) > MIN_TRACK_OVERLAP,
+          ),
+        );
+
+      let chosenLaneY = baseLaneY;
+      for (let step = 0; step <= ARROW_LANE_MAX_STEPS; step++) {
+        const candidate = baseLaneY + dir * step * ARROW_LANE_STAGGER_STEP;
+        if (!laneCollides(candidate)) {
+          chosenLaneY = candidate;
+          break;
+        }
+      }
+
+      // Avoid placing the short split drop on top of an unrelated vertical column
+      const splitY1 = Math.min(fromY, chosenLaneY);
+      const splitY2 = Math.max(fromY, chosenLaneY);
+      const splitMinX = gap >= 10 ? fromX + 4 : fromX + 2;
+      const splitMaxX = earliestTurnX - 1;
+      const splitCollides = (x: number) =>
+        sideIndices.some((i) => {
+          const item = assigned[i];
+          return placed.some(
+            (p) =>
+              !mayShareTrack(p, { sourceId, targetId: item.arrow.targetId }) &&
+              Math.abs(p.x - x) < minSeparation &&
+              overlapLength(splitY1, splitY2, p.y1, p.y2) > MIN_TRACK_OVERLAP,
+          );
+        });
+      if (splitCollides(splitX)) {
+        const tried = new Set<number>([splitX]);
+        for (let step = 1; step <= 4; step++) {
+          let found = false;
+          for (const sign of [-1, 1]) {
+            const candidate = Math.max(splitMinX, Math.min(splitMaxX, splitX + sign * step * staggerStep));
+            if (tried.has(candidate)) continue;
+            tried.add(candidate);
+            if (!splitCollides(candidate)) {
+              splitX = candidate;
+              found = true;
+              break;
+            }
+          }
+          if (found) break;
+        }
+      }
+
+      for (const span of spans) {
+        placedLanes.push({
+          y: chosenLaneY,
+          x1: Math.min(splitX, span.x2),
+          x2: span.x2,
+          sourceId,
+          targetId: span.targetId,
+        });
+      }
+      for (const i of sideIndices) {
+        const item = assigned[i];
+        placed.push({
+          x: splitX,
+          y1: splitY1,
+          y2: splitY2,
+          sourceId,
+          targetId: item.arrow.targetId,
+        });
+        const turnX =
+          item.kind === 'straight' ? Math.max(splitX + 2, item.arrow.toX - ARROW_STUB) : item.pathOptions.turnX;
+        item.pathOptions = { ...item.pathOptions, splitX, laneY: chosenLaneY, turnX };
+        item.laneYOffset = chosenLaneY - baseLaneY;
+      }
+    }
+  }
+
+  // 4. Post-routing 4-way intersection guard + single-pass junction & hop analysis
   const arrowEdges = assigned.map((a) => a.arrow);
-  const hops = findHops(waypoints, arrowEdges);
-  const junctions = findJunctions(waypoints, arrowEdges);
+  let waypoints = assigned.map((a) => arrowWaypoints(a.arrow, a.pathOptions));
+  let analyzed = analyzeJunctions(waypoints, arrowEdges);
+
+  const triedLaneAdjustments = new Set<string>();
+  for (let pass = 0; pass < 12; pass++) {
+    const fourWay = analyzed.junctions.find((j) => j.dirs.size >= 4);
+    if (!fourWay) break;
+
+    // Pick a route passing straight horizontally through the 4-way intersection to offset into a lane
+    const passThroughIdx =
+      fourWay.arrowIndices.find((idx) => {
+        const dirs = fourWay.routeDirs.get(idx);
+        return dirs?.has('left') && dirs?.has('right');
+      }) ?? fourWay.arrowIndices[fourWay.arrowIndices.length - 1];
+
+    const targetItem = assigned[passThroughIdx];
+    const fromY = targetItem.arrow.fromY;
+    const fromX = targetItem.arrow.fromX;
+    let adjusted = false;
+
+    if (targetItem.pathOptions.laneY !== undefined) {
+      const currentY = targetItem.pathOptions.laneY;
+      const currentDir: 1 | -1 = currentY < fromY ? -1 : 1;
+      const candidates: number[] = [];
+      for (let step = 1; step <= ARROW_LANE_MAX_STEPS + 2; step++) {
+        candidates.push(currentY + currentDir * step * ARROW_LANE_STAGGER_STEP);
+      }
+      for (let step = 0; step <= ARROW_LANE_MAX_STEPS + 2; step++) {
+        candidates.push(fromY - currentDir * (ARROW_LANE_OFFSET + step * ARROW_LANE_STAGGER_STEP));
+      }
+      for (const candY of candidates) {
+        const key = `${passThroughIdx}|${round(candY)}`;
+        if (triedLaneAdjustments.has(key)) continue;
+        triedLaneAdjustments.add(key);
+        targetItem.pathOptions = { ...targetItem.pathOptions, laneY: candY };
+        adjusted = true;
+        break;
+      }
+    } else if (targetItem.kind === 'straight') {
+      const splitX = Math.max(fromX + 4, Math.min(fromX + ARROW_STUB, fourWay.x - 6));
+      const candY = fromY - ARROW_LANE_OFFSET;
+      const key = `${passThroughIdx}|${round(candY)}`;
+      if (!triedLaneAdjustments.has(key)) {
+        triedLaneAdjustments.add(key);
+        targetItem.pathOptions = {
+          ...targetItem.pathOptions,
+          splitX,
+          laneY: candY,
+          turnX: Math.max(splitX + 2, targetItem.arrow.toX - ARROW_STUB),
+        };
+        adjusted = true;
+      }
+    }
+
+    if (!adjusted) break;
+    waypoints = assigned.map((a) => arrowWaypoints(a.arrow, a.pathOptions));
+    analyzed = analyzeJunctions(waypoints, arrowEdges);
+  }
+
+  const hops = findHopsInternal(analyzed.simplified, analyzed.junctions, true);
+  const junctions = analyzed.junctions;
 
   return assigned.map(({ arrow, midXOffset, laneYOffset, pathOptions }, i) => {
     const arrowJunctions = junctions.filter((j) => j.arrowIndices.includes(i)).map((j) => ({ x: j.x, y: j.y }));

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Task } from '@/types';
 import {
+  ARROW_CORNER_RADIUS,
   ARROW_DIRECT_MIN_GAP,
   ARROW_HOP_RADIUS,
   ARROW_LANE_CLEARANCE,
@@ -320,7 +321,7 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'B', targetId: 'T2', fromX: 100, fromY: 106, toX: 400, toY: 218 },
       { sourceId: 'B', targetId: 'T3', fromX: 100, fromY: 106, toX: 300, toY: 274 },
     ]);
-    const [aT1, aT2, bT2, bT3] = routed.map((r) => verticals(r.path)[0]);
+    const [aT1, aT2, bT2, bT3] = routed.map((r) => verticals(r.path).at(-1)!);
 
     // A->T2 and B->T2 converge on the shared target trunk T2
     expect(aT2.x).toBe(bT2.x);
@@ -495,7 +496,7 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'B', targetId: 'C', fromX: 200, fromY: 100, toX: 400, toY: 200 },
       { sourceId: 'A', targetId: 'D', fromX: 100, fromY: 50, toX: 300, toY: 260 },
     ]);
-    const [aC, bC, aD] = routed.map((r) => verticals(r.path)[0]);
+    const [aC, bC, aD] = routed.map((r) => verticals(r.path).at(-1)!);
 
     // A->C and B->C share the target trunk near target C (400 - 12 = 388)
     expect(aC.x).toBe(388);
@@ -1013,30 +1014,29 @@ describe('schematic junction dots and hop suppression (IT-162)', () => {
     expect(hops[1]).toEqual([]);
   });
 
-  it('suppresses hop and emits a junction dot on mixed fan-out + shared-target trunk', () => {
+  it('splits continuing straight arrow early on mixed fan-out + shared-target trunk so no 4-way intersection forms', () => {
     // Top -> T (fromX: 100, fromY: 50, toX: 400, toY: 200)
     // S -> T   (fromX: 100, fromY: 120, toX: 400, toY: 200)
     // S -> D   (fromX: 100, fromY: 120, toX: 600, toY: 120)
-    // Top->T and S->T share target trunk at x = 388.
-    // Top->T drops from y = 50 to 200 at x = 388.
-    // S->D runs horizontally at y = 120 from 100 to 600 (passing straight through x = 388).
-    // S->T leaves S at y = 120, turns at x = 388 down to y = 200.
+    // Top->T and S->T merge on target trunk at x = 388.
+    // Instead of running S->D straight through (388, 120) and forming a 4-way intersection,
+    // S->D branches early near S into the opposite row-gap lane (y = 102) and Top->T hops over it.
     const routed = routeDependencyArrows([
       { sourceId: 'Top', targetId: 'T', fromX: 100, fromY: 50, toX: 400, toY: 200 },
       { sourceId: 'S', targetId: 'T', fromX: 100, fromY: 120, toX: 400, toY: 200 },
       { sourceId: 'S', targetId: 'D', fromX: 100, fromY: 120, toX: 600, toY: 120 },
     ]);
 
-    // 1. Top -> T must NOT hop over S -> D at (388, 120)
-    expect(routed[0].path).not.toContain('A ');
+    // Top->T hops over S->D's early-split lane at (388, 102), while S->T merges cleanly at (388, 120)
+    expect(routed[0].path).toContain('A 4 4 0 0 1 388 106');
     expect(routed[1].path).not.toContain('A ');
     expect(routed[2].path).not.toContain('A ');
 
-    // 2. A junction dot must be emitted at (388, 120)
-    const junctionPoint = { x: 388, y: 120 };
-    expect(routed[0].junctions).toContainEqual(junctionPoint);
-    expect(routed[1].junctions).toContainEqual(junctionPoint);
-    expect(routed[2].junctions).toContainEqual(junctionPoint);
+    // 3-way merge junction at (388, 120) and 3-way branch junction at (112, 120), no 4-way intersection
+    expect(routed[0].junctions).toContainEqual({ x: 388, y: 120 });
+    expect(routed[1].junctions).toContainEqual({ x: 388, y: 120 });
+    expect(routed[1].junctions).toContainEqual({ x: 112, y: 120 });
+    expect(routed[2].junctions).toEqual([{ x: 112, y: 120 }]);
   });
 
   it('does NOT emit junction dots on pure single-arrow elbows', () => {
@@ -1147,8 +1147,9 @@ describe('schematic junction dots and hop suppression (IT-162)', () => {
     // Top -> T (fromX: 100, fromY: 50, toX: 400, toY: 250)
     // S -> T   (fromX: 100, fromY: 100, toX: 400, toY: 250)
     // S -> D   (fromX: 100, fromY: 100, toX: 600, toY: 150)
-    // S->D branches at (112, 100), drops to y = 150, and runs horizontally to 600 across column 388.
-    // Top->T and S->T converge at (388, 100) and both drop down column 388 through y = 150.
+    // S->D turns earliest at x = 112 down to y = 150, then runs horizontally to 600 across column 388.
+    // S->T splits early at x = 106 into lane y = 118, crossing x = 112 cleanly before turning down x = 388.
+    // Top->T and S->T converge at (388, 118) and both drop down column 388 through y = 150.
     const routed = routeDependencyArrows([
       { sourceId: 'Top', targetId: 'T', fromX: 100, fromY: 50, toX: 400, toY: 250 },
       { sourceId: 'S', targetId: 'T', fromX: 100, fromY: 100, toX: 400, toY: 250 },
@@ -1158,21 +1159,21 @@ describe('schematic junction dots and hop suppression (IT-162)', () => {
     // Both Top->T and S->T hop over S->D at y = 150 (shared trunk does not tear!)
     expect(routed[0].path).toContain('A 4 4 0 0 1 388 154');
     expect(routed[1].path).toContain('A 4 4 0 0 1 388 154');
-    // S->D is flat
-    expect(routed[2].path).not.toContain('A ');
+    // S->D hops over S->T's early-split lane at (112, 118)
+    expect(routed[2].path).toContain('A 4 4 0 0 1 112 122');
 
     // No junction dot at (388, 150)
     expect(routed[0].junctions?.some((j) => j.x === 388 && j.y === 150)).toBe(false);
     expect(routed[1].junctions?.some((j) => j.x === 388 && j.y === 150)).toBe(false);
     expect(routed[2].junctions?.some((j) => j.x === 388 && j.y === 150)).toBe(false);
 
-    // Merge junction at (388, 100) and branch junction at (112, 100) still exist
-    expect(routed[0].junctions).toEqual([{ x: 388, y: 100 }]);
+    // Merge junction at (388, 118) and early branch junction at (106, 100)
+    expect(routed[0].junctions).toEqual([{ x: 388, y: 118 }]);
     expect(routed[1].junctions).toEqual([
-      { x: 388, y: 100 },
-      { x: 112, y: 100 },
+      { x: 106, y: 100 },
+      { x: 388, y: 118 },
     ]);
-    expect(routed[2].junctions).toEqual([{ x: 112, y: 100 }]);
+    expect(routed[2].junctions).toEqual([{ x: 106, y: 100 }]);
   });
 
   it('hops over an unrelated crossing at a merge point and excludes it from the junction', () => {
@@ -1191,5 +1192,134 @@ describe('schematic junction dots and hop suppression (IT-162)', () => {
     expect(routed[0].junctions).toEqual([{ x: 388, y: 120 }]);
     expect(routed[1].junctions).toEqual([{ x: 388, y: 120 }]);
     expect(routed[2].junctions).toEqual([]);
+  });
+});
+
+describe('early source split and zero 4-way intersections (IT-175)', () => {
+  function assertNoFourWayJunctions(routed: ReturnType<typeof routeDependencyArrows>) {
+    // Reconstruct orthogonal waypoints from each SVG path and verify no physically connected
+    // junction component (sharing source/target AND at least one incident direction) has 4 directions.
+    const rawRoutes = routed.map((r) => points(r.path));
+    // Verify findJunctions reports zero 4-way components directly, and also check raw non-hop intersections
+    const junctions = findJunctions(rawRoutes, routed);
+    for (const j of junctions) {
+      const dirs = new Set<string>();
+      for (const idx of j.arrowIndices) {
+        const pts = rawRoutes[idx];
+        for (let k = 1; k < pts.length; k++) {
+          const a = pts[k - 1];
+          const b = pts[k];
+          if (Math.abs(a.y - b.y) < 0.2 && Math.abs(a.y - j.y) < 0.2) {
+            const minX = Math.min(a.x, b.x);
+            const maxX = Math.max(a.x, b.x);
+            if (minX < j.x - 0.2 && j.x <= maxX + 0.2) dirs.add('left');
+            if (minX - 0.2 <= j.x && j.x < maxX - 0.2) dirs.add('right');
+          } else if (Math.abs(a.x - b.x) < 0.2 && Math.abs(a.x - j.x) < 0.2) {
+            const minY = Math.min(a.y, b.y);
+            const maxY = Math.max(a.y, b.y);
+            if (minY < j.y - 0.2 && j.y <= maxY + 0.2) dirs.add('up');
+            if (minY - 0.2 <= j.y && j.y < maxY - 0.2) dirs.add('down');
+          }
+        }
+      }
+      expect(dirs.size, `4-way junction at (${j.x}, ${j.y})`).toBeLessThan(4);
+    }
+  }
+
+  it('splits multi-target fan-out rows early into row-gap lanes while keeping target trunks intact (IT-175 topology)', () => {
+    // Rows 2..7 each block both Create (x=300, y=350) and DevPkg (x=600, y=450)
+    const rows = [
+      { id: 'R2', fromX: 100, fromY: 50 },
+      { id: 'R3', fromX: 120, fromY: 94 },
+      { id: 'R4', fromX: 110, fromY: 138 },
+      { id: 'R5', fromX: 140, fromY: 182 },
+      { id: 'R6', fromX: 130, fromY: 226 },
+      { id: 'R7', fromX: 150, fromY: 270 },
+    ];
+    const edges: DependencyArrowEdge[] = [];
+    for (const r of rows) {
+      edges.push({ sourceId: r.id, targetId: 'Create', fromX: r.fromX, fromY: r.fromY, toX: 300, toY: 350 });
+      edges.push({ sourceId: r.id, targetId: 'DevPkg', fromX: r.fromX, fromY: r.fromY, toX: 600, toY: 450 });
+    }
+
+    const routed = routeDependencyArrows(edges);
+    assertNoFourWayJunctions(routed);
+
+    for (let i = 0; i < rows.length; i++) {
+      const toCreate = routed[i * 2];
+      const toDevPkg = routed[i * 2 + 1];
+      // Earliest target (Create) converges on Create's target trunk at x = 288 along row centerline
+      const createPts = points(toCreate.path);
+      expect(createPts.every((p) => p.y === rows[i].fromY || p.x >= 288 - ARROW_CORNER_RADIUS)).toBe(true);
+      expect(verticals(toCreate.path).at(-1)!.x).toBe(288);
+
+      // Continuing target (DevPkg) splits early near fromX into row-gap lane (fromY + 18) and converges at x = 588
+      const devVerts = verticals(toDevPkg.path);
+      expect(devVerts.length).toBeGreaterThanOrEqual(2);
+      expect(devVerts[0].x).toBe(rows[i].fromX + ARROW_STUB);
+      expect(devVerts.at(-1)!.x).toBe(588);
+      // Horizontal run across x = 288 sits in the row-gap lane (fromY + 18), never on fromY
+      const devHorizAcross288 = horizontals(toDevPkg.path).find((h) => h.x1 < 288 && h.x2 > 288);
+      expect(devHorizAcross288?.y).toBe(rows[i].fromY + ARROW_LANE_OFFSET);
+    }
+
+    // Create's trunk hops over the continuing row-gap lanes of rows 2..6
+    expect(routed[0].path.match(/A /g)?.length ?? 0).toBeGreaterThanOrEqual(5);
+  });
+
+  it('prevents 4-way intersections on 3-target chains where an upper row also feeds the middle target', () => {
+    // T1 (toX=250), T2 (toX=400), T3 (toX=600) each have 2+ incoming arrows so they form target trunks at 238, 388, 588.
+    // R1 feeds T1, T2, T3; R2 feeds T1, T2, T3.
+    const routed = routeDependencyArrows([
+      { sourceId: 'R1', targetId: 'T1', fromX: 100, fromY: 50, toX: 250, toY: 200 },
+      { sourceId: 'R1', targetId: 'T2', fromX: 100, fromY: 50, toX: 400, toY: 250 },
+      { sourceId: 'R1', targetId: 'T3', fromX: 100, fromY: 50, toX: 600, toY: 300 },
+      { sourceId: 'R2', targetId: 'T1', fromX: 100, fromY: 100, toX: 250, toY: 200 },
+      { sourceId: 'R2', targetId: 'T2', fromX: 100, fromY: 100, toX: 400, toY: 250 },
+      { sourceId: 'R2', targetId: 'T3', fromX: 100, fromY: 100, toX: 600, toY: 300 },
+    ]);
+
+    assertNoFourWayJunctions(routed);
+    // R2->T2 and R2->T3 use distinct row-gap lanes so (388, laneY) is strictly a 3-way T-junction
+    const r2T2Lane = horizontals(routed[4].path).find((h) => h.x2 === 388)?.y;
+    const r2T3Lane = horizontals(routed[5].path).find((h) => h.x1 < 388 && h.x2 > 388)?.y;
+    expect(r2T2Lane).toBeDefined();
+    expect(r2T3Lane).toBeDefined();
+    expect(r2T2Lane).not.toBe(r2T3Lane);
+  });
+
+  it('staggers above and below early split columns from one source so (splitX, fromY) never becomes 4-way', () => {
+    // Give Early, LateAbove, LateBelow 2+ incoming arrows so each has its own target trunk (238, 388, 488)
+    const routed = routeDependencyArrows([
+      { sourceId: 'Other', targetId: 'Early', fromX: 50, fromY: 10, toX: 250, toY: 250 },
+      { sourceId: 'Other', targetId: 'LateAbove', fromX: 50, fromY: 10, toX: 400, toY: 50 },
+      { sourceId: 'Other', targetId: 'LateBelow', fromX: 50, fromY: 10, toX: 500, toY: 300 },
+      { sourceId: 'S', targetId: 'Early', fromX: 100, fromY: 150, toX: 250, toY: 250 },
+      { sourceId: 'S', targetId: 'LateAbove', fromX: 100, fromY: 150, toX: 400, toY: 50 },
+      { sourceId: 'S', targetId: 'LateBelow', fromX: 100, fromY: 150, toX: 500, toY: 300 },
+    ]);
+
+    assertNoFourWayJunctions(routed);
+    const aboveSplitX = verticals(routed[4].path)[0].x;
+    const belowSplitX = verticals(routed[5].path)[0].x;
+    expect(aboveSplitX).not.toBe(belowSplitX);
+  });
+
+  it('handles tight horizontal gaps where earliestTurnX - fromX < 10 without crossing (earliestTurnX, fromY)', () => {
+    // Tight gap: T1 has 2 incoming arrows with B->T1 at 100->118, so T1's target trunk is at 106 (< 10px from fromX = 100)
+    // T2 has 2 incoming arrows with target trunk at 388.
+    const routed = routeDependencyArrows([
+      { sourceId: 'Other', targetId: 'T1', fromX: 50, fromY: 50, toX: 118, toY: 200 },
+      { sourceId: 'Other', targetId: 'T2', fromX: 50, fromY: 50, toX: 400, toY: 250 },
+      { sourceId: 'S', targetId: 'T1', fromX: 100, fromY: 100, toX: 118, toY: 200 },
+      { sourceId: 'S', targetId: 'T2', fromX: 100, fromY: 100, toX: 400, toY: 250 },
+    ]);
+
+    assertNoFourWayJunctions(routed);
+    const t2Verts = verticals(routed[3].path);
+    expect(t2Verts.length).toBeGreaterThanOrEqual(2);
+    expect(t2Verts[0].x).toBeGreaterThan(100);
+    expect(t2Verts[0].x).toBeLessThan(106);
+    expect(t2Verts.at(-1)!.x).toBe(388);
   });
 });
