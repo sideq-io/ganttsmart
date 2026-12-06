@@ -6,8 +6,10 @@ import Legend from './Legend';
 describe('Legend', () => {
   const html = renderToStaticMarkup(createElement(Legend));
 
-  it('explains the five schedule states in precedence order, plus today', () => {
-    expect(html).toMatch(/Done.*Overdue.*In progress.*Late to start.*Not started.*Today/s);
+  it('explains the five schedule states in precedence order, plus today, milestones, and dependency arrows', () => {
+    expect(html).toMatch(
+      /Done.*Overdue.*In progress.*Late to start.*Not started.*Today.*Milestone.*Dependency.*Schedule conflict.*Cross-project/s,
+    );
   });
 
   it('no longer describes priority', () => {
@@ -26,5 +28,14 @@ describe('Legend', () => {
   it('renders the Today swatch as a soft purple highlight without a dashed line', () => {
     expect(html).not.toContain('dashed');
     expect(html).toContain('bg-accent/20');
+  });
+
+  it('supports popover variant with section headings', () => {
+    const popoverHtml = renderToStaticMarkup(createElement(Legend, { variant: 'popover' }));
+    expect(popoverHtml).toContain('Schedule states');
+    expect(popoverHtml).toContain('Dependencies');
+    expect(popoverHtml).toContain('Milestone');
+    expect(popoverHtml).toContain('Schedule conflict');
+    expect(popoverHtml).toContain('Cross-project');
   });
 });

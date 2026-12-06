@@ -303,4 +303,32 @@ describe('FilterBar', () => {
     // In progress / started icon has a path element for the half fill
     expect(option?.querySelector('path')).not.toBeNull();
   });
+
+  it('opens the Legend popover when showLegendButton is enabled', async () => {
+    await act(async () => {
+      root?.render(
+        <FilterBar
+          assignees={['Alice']}
+          statuses={['Done']}
+          filters={baseFilters}
+          onFiltersChange={vi.fn()}
+          showLegendButton={true}
+          isNarrow={false}
+        />,
+      );
+    });
+
+    const legendBtn = container?.querySelector('[data-testid="legend-button"]') as HTMLButtonElement | null;
+    expect(legendBtn).not.toBeNull();
+
+    await act(async () => {
+      legendBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const dialog = document.querySelector('[role="dialog"][aria-label="Chart legend"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('Schedule states');
+    expect(dialog?.textContent).toContain('Dependencies');
+    expect(dialog?.textContent).toContain('Milestone');
+  });
 });

@@ -381,6 +381,7 @@ function GanttView({
         allowExternalEdits={allowExternalEdits}
         onAllowExternalEditsChange={setAllowExternalEdits}
         statusColumnHidden={!selectedColumns.includes('status')}
+        showLegendButton
       />
 
       <StatsRow tasks={filteredTasks} unscheduledTasks={unscheduledTasks} classifiedMilestones={classifiedMilestones} />

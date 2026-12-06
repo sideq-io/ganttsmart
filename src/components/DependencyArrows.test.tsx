@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DependencyEdge } from '@/utils/dependencyArrows';
-import DependencyArrows from './DependencyArrows';
+import DependencyArrows, { NORMAL_ARROW_COLOR_DARK, NORMAL_ARROW_COLOR_LIGHT } from './DependencyArrows';
 
 describe('DependencyArrows component', () => {
   let container: HTMLDivElement | null = null;
@@ -97,7 +97,7 @@ describe('DependencyArrows component', () => {
     expect(circle.getAttribute('cx')).toBe('388');
     expect(circle.getAttribute('cy')).toBe('100');
     expect(circle.getAttribute('r')).toBe('2.75');
-    expect(circle.getAttribute('fill')).toBe('#ef4444');
+    expect(circle.getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_DARK);
     expect(circle.getAttribute('opacity')).toBe('0.65');
     expect(circle.getAttribute('class')).toContain('pointer-events-none');
 
@@ -137,7 +137,7 @@ describe('DependencyArrows component', () => {
     // Participating arrow B->T is selected => opacity: 1, r: 3.5
     expect(circle.getAttribute('opacity')).toBe('1');
     expect(circle.getAttribute('r')).toBe('3.5');
-    expect(circle.getAttribute('fill')).toBe('#ef4444');
+    expect(circle.getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_DARK);
   });
 
   it('dims junction dot when an unrelated arrow is selected', async () => {
@@ -253,5 +253,40 @@ describe('DependencyArrows component', () => {
       expect(circle.getAttribute('opacity')).toBe('1');
       expect(circle.getAttribute('r')).toBe('3.5');
     }
+  });
+
+  it('uses theme-adaptive neutral colors for normal arrows and updates on html.light toggle', async () => {
+    document.documentElement.classList.remove('light');
+    setupTaskBar('A', { left: 0, right: 100, top: 40, bottom: 60 });
+    setupTaskBar('B', { left: 100, right: 200, top: 90, bottom: 110 });
+    setupTaskBar('T', { left: 400, right: 500, top: 190, bottom: 210 });
+
+    const edges: DependencyEdge[] = [
+      { sourceId: 'A', targetId: 'T', members: [{ sourceId: 'A', targetId: 'T' }], crossProject: false },
+      { sourceId: 'B', targetId: 'T', members: [{ sourceId: 'B', targetId: 'T' }], crossProject: false },
+    ];
+
+    await act(async () => {
+      root!.render(<DependencyArrows edges={edges} containerRef={{ current: chartContainer }} contentWidth={1000} />);
+    });
+
+    const normalMarkerPoly = container!.querySelector('marker#dep-arrow polygon')!;
+    const normalPath = container!.querySelector('path[data-arrow-source="A"]')!;
+    const normalJunction = container!.querySelector('circle[data-arrow-junction]')!;
+    expect(normalMarkerPoly.getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_DARK);
+    expect(normalPath.getAttribute('stroke')).toBe(NORMAL_ARROW_COLOR_DARK);
+    expect(normalJunction.getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_DARK);
+
+    // Toggle light mode on <html> — MutationObserver updates colors without recomputing geometry
+    await act(async () => {
+      document.documentElement.classList.add('light');
+      await Promise.resolve();
+    });
+
+    expect(normalMarkerPoly.getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_LIGHT);
+    expect(normalPath.getAttribute('stroke')).toBe(NORMAL_ARROW_COLOR_LIGHT);
+    expect(normalJunction.getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_LIGHT);
+
+    document.documentElement.classList.remove('light');
   });
 });

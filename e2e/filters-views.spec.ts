@@ -1180,9 +1180,19 @@ test.describe('GanttSmart GCP app', () => {
     // No unscheduled issues, so the summary row has no Unscheduled card
     await expect(page.getByText('Unscheduled', { exact: true })).toHaveCount(0);
 
-    // Dependency arrow renders between completed blocker ENG-100 and active ENG-101
+    // Dependency arrow renders between completed blocker ENG-100 and active ENG-101 with neutral dark-theme stroke
     const arrow = exportTarget.locator('svg path[marker-end="url(#dep-arrow)"]');
     await expect(arrow).toHaveCount(1);
+    await expect(arrow).toHaveAttribute('stroke', '#e4e4e7');
+
+    // Legend pop-up opens from FilterBar in /app
+    await page.getByTestId('legend-button').click();
+    const legendDialog = page.getByRole('dialog', { name: 'Chart legend' });
+    await expect(legendDialog).toBeVisible();
+    await expect(legendDialog).toContainText('Milestone');
+    await expect(legendDialog).toContainText('Schedule conflict');
+    await page.keyboard.press('Escape');
+    await expect(legendDialog).toHaveCount(0);
 
     // ...routed with rounded elbows, and painted beneath the task bars
     await expect(arrow).toHaveAttribute('d', /^M[-\d\s.HVQA,]+$/);
@@ -2468,6 +2478,7 @@ test.describe('GanttSmart GCP app', () => {
       await expect(cell.locator('span[title^="Starts before"]')).toHaveCount(warns ? 1 : 0);
       const bubble = cell.locator(`[data-status-bubble="${id}"]`);
       await expect(bubble).toBeVisible();
+      await bubble.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
 
       const cellBox = (await cell.boundingBox())!;
       expect(cellBox.width).toBeCloseTo(200, 0);

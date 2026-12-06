@@ -7,6 +7,13 @@ import {
   type RoutedDependencyArrow,
 } from '@/utils/dependencyArrows';
 
+export const NORMAL_ARROW_COLOR_DARK = '#e4e4e7';
+export const NORMAL_ARROW_COLOR_LIGHT = '#3f3f46';
+
+function readIsLightTheme(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.classList.contains('light');
+}
+
 interface Props {
   /** Arrows to draw, already rolled up to the visible bars */
   edges: DependencyEdge[];
@@ -28,13 +35,14 @@ interface Arrow extends DependencyArrowEdge {
 
 interface ArrowPathProps {
   arrow: RoutedDependencyArrow & Arrow;
+  normalColor: string;
   isSelected: boolean;
   hasSelection: boolean;
   onSelectArrow?: (sourceId: string, targetId: string) => void;
 }
 
-function ArrowPathItem({ arrow: a, isSelected, hasSelection, onSelectArrow }: ArrowPathProps) {
-  const color = a.violated ? '#f97316' : a.crossProject ? '#8b5cf6' : '#ef4444';
+function ArrowPathItem({ arrow: a, normalColor, isSelected, hasSelection, onSelectArrow }: ArrowPathProps) {
+  const color = a.violated ? '#f97316' : a.crossProject ? '#8b5cf6' : normalColor;
   const markerId = a.violated ? 'dep-arrow-warn' : a.crossProject ? 'dep-arrow-cross' : 'dep-arrow';
 
   // Solid subtle stroke for normal dependencies; dashed for violated and cross-project
@@ -90,6 +98,19 @@ export default memo(function DependencyArrows({
 }: Props) {
   const [arrows, setArrows] = useState<(RoutedDependencyArrow & Arrow)[]>([]);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const [isLightTheme, setIsLightTheme] = useState(readIsLightTheme);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => {
+      setIsLightTheme(root.classList.contains('light'));
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
+  const normalColor = isLightTheme ? NORMAL_ARROW_COLOR_LIGHT : NORMAL_ARROW_COLOR_DARK;
 
   const computeArrows = useCallback(() => {
     void dayWidth;
@@ -98,14 +119,18 @@ export default memo(function DependencyArrows({
     if (!container) return;
 
     const containerRect = container.getBoundingClientRect();
+    const barRects = new Map<string, DOMRect>();
+    for (const el of container.querySelectorAll('[data-task-bar]')) {
+      const id = el.getAttribute('data-task-bar');
+      if (id) barRects.set(id, el.getBoundingClientRect());
+    }
+
     const rawArrows: Arrow[] = [];
 
     for (const edge of edges) {
-      const fromBar = container.querySelector(`[data-task-bar="${edge.sourceId}"]`) as HTMLElement | null;
-      const toBar = container.querySelector(`[data-task-bar="${edge.targetId}"]`) as HTMLElement | null;
-      if (!fromBar || !toBar) continue;
-      const fromRect = fromBar.getBoundingClientRect();
-      const toRect = toBar.getBoundingClientRect();
+      const fromRect = barRects.get(edge.sourceId);
+      const toRect = barRects.get(edge.targetId);
+      if (!fromRect || !toRect) continue;
 
       // Violated when any dependency behind this arrow has the blocked task starting before its blocker is due
       const violated = edge.members.some((m) => depViolations?.get(m.targetId)?.includes(m.sourceId));
@@ -226,7 +251,7 @@ export default memo(function DependencyArrows({
           refY="3"
           orient="auto"
         >
-          <polygon points="0 0, 8 3, 0 6" fill="#ef4444" opacity="0.8" />
+          <polygon points="0 0, 8 3, 0 6" fill={normalColor} opacity="0.85" />
         </marker>
         <marker
           id="dep-arrow-warn"
@@ -257,6 +282,7 @@ export default memo(function DependencyArrows({
           <ArrowPathItem
             key={`${a.sourceId}->${a.targetId}`}
             arrow={a}
+            normalColor={normalColor}
             isSelected={isSelected}
             hasSelection={hasSelection}
             onSelectArrow={onSelectArrow}
@@ -279,19 +305,19 @@ export default memo(function DependencyArrows({
           const selArrow = junction.participating.find(
             (a) => a.sourceId === selectedArrow!.sourceId && a.targetId === selectedArrow!.targetId,
           )!;
-          color = selArrow.violated ? '#f97316' : selArrow.crossProject ? '#8b5cf6' : '#ef4444';
+          color = selArrow.violated ? '#f97316' : selArrow.crossProject ? '#8b5cf6' : normalColor;
           opacity = 1;
           r = 3.5;
         } else if (hasSelection) {
           const hasViolated = junction.participating.some((a) => a.violated);
           const hasCross = junction.participating.some((a) => a.crossProject);
-          color = hasViolated ? '#f97316' : hasCross ? '#8b5cf6' : '#ef4444';
+          color = hasViolated ? '#f97316' : hasCross ? '#8b5cf6' : normalColor;
           opacity = 0.15;
           r = 2.75;
         } else {
           const hasViolated = junction.participating.some((a) => a.violated);
           const hasCross = junction.participating.some((a) => a.crossProject);
-          color = hasViolated ? '#f97316' : hasCross ? '#8b5cf6' : '#ef4444';
+          color = hasViolated ? '#f97316' : hasCross ? '#8b5cf6' : normalColor;
           opacity = hasViolated ? 0.85 : 0.65;
           r = 2.75;
         }

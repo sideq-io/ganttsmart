@@ -8,6 +8,7 @@ import { MOBILE_BREAKPOINT } from '@/utils/scheduleColumns';
 import CustomDropdown from './CustomDropdown';
 import type { DropdownOption } from './CustomDropdown';
 import DateRangePicker from './DateRangePicker';
+import Legend from './Legend';
 
 interface Props {
   assignees: string[];
@@ -25,6 +26,7 @@ interface Props {
   onAllowExternalEditsChange?: (allow: boolean) => void;
   statusColumnHidden?: boolean;
   isNarrow?: boolean;
+  showLegendButton?: boolean;
 }
 
 // Icons
@@ -165,6 +167,26 @@ function CheckIcon() {
   );
 }
 
+function HelpCircleIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="shrink-0"
+    >
+      <circle cx="12" cy="12" r="10" />
+      <path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3" />
+      <line x1="12" y1="17" x2="12.01" y2="17" />
+    </svg>
+  );
+}
+
 function XIcon() {
   return (
     <svg
@@ -198,6 +220,7 @@ export default function FilterBar({
   onAllowExternalEditsChange,
   statusColumnHidden = false,
   isNarrow: isNarrowProp,
+  showLegendButton = false,
 }: Props) {
   const [internalIsNarrow, setInternalIsNarrow] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < MOBILE_BREAKPOINT : false,
@@ -219,6 +242,7 @@ export default function FilterBar({
   const isNarrow = isNarrowProp ?? internalIsNarrow;
 
   const [filterOpen, setFilterOpen] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(false);
 
   useEffect(() => {
     if (!isNarrow) {
@@ -227,8 +251,10 @@ export default function FilterBar({
   }, [isNarrow]);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const legendTriggerRef = useRef<HTMLButtonElement>(null);
   const chipRowRef = useRef<HTMLDivElement>(null);
   const panelId = useId();
+  const legendPanelId = useId();
 
   const hasSearch = !!filters.search;
   const hasAssignee = !!filters.assignee;
@@ -492,6 +518,52 @@ export default function FilterBar({
               </button>
             )}
           </>
+        )}
+
+        {/* Chart legend pop-up */}
+        {showLegendButton && (
+          <div className="ml-auto shrink-0">
+            <button
+              ref={legendTriggerRef}
+              type="button"
+              data-testid="legend-button"
+              data-export-hide
+              onClick={() => setLegendOpen((v) => !v)}
+              aria-expanded={legendOpen}
+              aria-haspopup="dialog"
+              aria-controls={legendOpen ? legendPanelId : undefined}
+              aria-label="Legend"
+              title="Show chart legend"
+              className={`h-7 px-2 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1 shrink-0 ${
+                legendOpen
+                  ? 'border-accent/60 text-accent bg-accent/10'
+                  : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
+              }`}
+            >
+              <HelpCircleIcon />
+              <span className="hidden sm:inline">Legend</span>
+            </button>
+
+            {legendOpen && (
+              <AnchoredPopover
+                anchorRef={legendTriggerRef}
+                open={legendOpen}
+                onClose={(restoreFocus) => {
+                  setLegendOpen(false);
+                  if (restoreFocus) legendTriggerRef.current?.focus();
+                }}
+                align="end"
+                gap={6}
+                viewportMargin={8}
+                id={legendPanelId}
+                role="dialog"
+                aria-label="Chart legend"
+                className="z-50 w-[230px] max-w-[calc(100vw-16px)] bg-bg-card border border-border-secondary rounded-lg shadow-xl p-3"
+              >
+                <Legend variant="popover" />
+              </AnchoredPopover>
+            )}
+          </div>
         )}
       </div>
 
