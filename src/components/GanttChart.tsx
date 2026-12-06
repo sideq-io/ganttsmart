@@ -682,7 +682,7 @@ export default function GanttChart({
 
   // Calendar header (memoized): a top row of coarse groups (months, or years at month
   // scale) and a bottom row of cells matching the current time scale.
-  const { topCells, bottomCells } = useMemo(() => {
+  const { topCells, bottomCells, bgCells } = useMemo(() => {
     const cells = buildTimeCells(chartStart, totalDays, timeScale);
 
     const topCells: { label: string; days: number }[] = [];
@@ -719,7 +719,13 @@ export default function GanttChart({
       };
     });
 
-    return { topCells, bottomCells };
+    const bgCells = bottomCells.map((d) => ({
+      days: d.days,
+      isWeekend: d.isWeekend,
+      isToday: timeScale === 'day' && d.isCurrent,
+    }));
+
+    return { topCells, bottomCells, bgCells };
   }, [chartStart, totalDays, today, timeScale, daysOff]);
 
   // Milestone positions (memoized)
@@ -1217,156 +1223,154 @@ export default function GanttChart({
             </tr>
           </thead>
           <tbody>
-            {milestonesInRange.length > 0 && (
-              <tr data-milestone-row role="row">
-                {visibleColumns.map((key, i) => {
-                  const stickyLeft = stickyColumnInfo.offsets[key];
-                  const isSticky = stickyLeft !== undefined;
-                  const isLastFrozen = key === stickyColumnInfo.lastFrozenKey;
-                  const isFirstCol = i === 0;
+            <tr data-milestone-row role="row">
+              {visibleColumns.map((key, i) => {
+                const stickyLeft = stickyColumnInfo.offsets[key];
+                const isSticky = stickyLeft !== undefined;
+                const isLastFrozen = key === stickyColumnInfo.lastFrozenKey;
+                const isFirstCol = i === 0;
 
-                  return (
-                    <td
-                      key={key}
-                      data-column-key={key}
-                      data-frozen={isSticky ? 'true' : undefined}
-                      className={`border-b-2 border-r border-border-primary align-middle overflow-hidden bg-bg-primary gantt-sticky-cell sticky ${
-                        key === 'task' ? 'px-[18px]' : 'px-3'
-                      } ${isSticky ? 'z-[8]' : 'z-[7]'} ${isFirstCol ? 'border-l-2 border-l-transparent' : ''} ${
-                        isLastFrozen ? 'border-r-border-secondary shadow-[2px_0_4px_-1px_rgba(0,0,0,0.2)]' : ''
-                      }`}
-                      style={{
-                        width: colWidths[key],
-                        minWidth: Math.min(getColumnDef(key).minWidth, colWidths[key]),
-                        maxWidth: colWidths[key],
-                        left: isSticky ? stickyLeft : undefined,
-                        top: headerHeight,
-                        height: MILESTONE_ROW_HEIGHT,
-                      }}
-                    >
-                      {key === 'task' && (
-                        <div className="flex items-center min-w-0">
-                          <span className="text-[12px] font-semibold text-text-secondary uppercase tracking-wider truncate">
-                            Milestones
-                          </span>
-                        </div>
-                      )}
-                    </td>
-                  );
-                })}
-                <td
-                  className="p-0 border-b-2 border-border-primary align-middle bg-bg-primary sticky z-[7]"
-                  style={{
-                    top: headerHeight,
-                    height: MILESTONE_ROW_HEIGHT,
-                  }}
-                >
-                  <div className="relative h-full" style={{ width: totalDays * dayWidth }}>
-                    {/* Background grid for panning and visual continuity */}
-                    <div data-timeline-background className="absolute inset-0 flex cursor-grab">
-                      {bottomCells.map((d, i) => {
-                        const isToday = timeScale === 'day' && d.isCurrent;
-                        return (
-                          <div
-                            key={i}
-                            className={`shrink-0 h-full border-r border-border-primary/30 ${
-                              isToday ? 'bg-accent/[0.08]' : d.isWeekend ? 'bg-bg-hover/30' : ''
-                            } ${d.dayOff ? 'nonwork-company' : ''}`}
-                            style={{ width: d.days * dayWidth }}
-                          />
-                        );
-                      })}
-                    </div>
-
-                    {/* Today line marker */}
-                    {showTodayLine && (
-                      <div
-                        className="absolute top-0 bottom-0 w-px bg-accent/50 pointer-events-none z-[1]"
-                        style={{ left: todayOffset * dayWidth + dayWidth / 2 }}
-                      />
+                return (
+                  <td
+                    key={key}
+                    data-column-key={key}
+                    data-frozen={isSticky ? 'true' : undefined}
+                    className={`border-b-2 border-r border-border-primary align-middle overflow-hidden bg-bg-primary gantt-sticky-cell sticky ${
+                      key === 'task' ? 'px-[18px]' : 'px-3'
+                    } ${isSticky ? 'z-[8]' : 'z-[7]'} ${isFirstCol ? 'border-l-2 border-l-transparent' : ''} ${
+                      isLastFrozen ? 'border-r-border-secondary shadow-[2px_0_4px_-1px_rgba(0,0,0,0.2)]' : ''
+                    }`}
+                    style={{
+                      width: colWidths[key],
+                      minWidth: Math.min(getColumnDef(key).minWidth, colWidths[key]),
+                      maxWidth: colWidths[key],
+                      left: isSticky ? stickyLeft : undefined,
+                      top: headerHeight,
+                      height: MILESTONE_ROW_HEIGHT,
+                    }}
+                  >
+                    {key === 'task' && (
+                      <div className="flex items-center min-w-0">
+                        <span className="text-[12px] font-semibold text-text-secondary uppercase tracking-wider truncate">
+                          Milestones
+                        </span>
+                      </div>
                     )}
-
-                    {/* Staggered milestone diamonds and labels */}
-                    {milestonesInRange.map((m) => {
-                      const dragging = milestoneDrag?.id === m.id;
-                      const dateLabel = draggedDateLabel(m);
-                      const x = milestoneX(m);
-                      const lane = milestoneLanes.get(m.id) ?? 0;
-                      const labelText = dateLabel ?? m.name;
-                      const width = estimateMilestoneWidth(labelText);
-                      const flipLeft = isMilestoneLabelFlipped(x, totalDays * dayWidth, width);
-
+                  </td>
+                );
+              })}
+              <td
+                className="p-0 border-b-2 border-border-primary align-middle bg-bg-primary sticky z-[7]"
+                style={{
+                  top: headerHeight,
+                  height: MILESTONE_ROW_HEIGHT,
+                }}
+              >
+                <div className="relative h-full" style={{ width: totalDays * dayWidth }}>
+                  {/* Background grid for panning and visual continuity */}
+                  <div data-timeline-background className="absolute inset-0 flex cursor-grab">
+                    {bottomCells.map((d, i) => {
+                      const isToday = timeScale === 'day' && d.isCurrent;
                       return (
                         <div
-                          key={m.id}
-                          className="absolute select-none pointer-events-auto"
-                          style={{
-                            left: x,
-                            top: lane === 0 ? 3 : 23,
-                            height: 18,
-                            zIndex: dragging ? 10 : 2,
-                          }}
-                        >
-                          {/* Diamond interactive handle */}
-                          <div
-                            data-milestone-diamond={m.id}
-                            role="button"
-                            tabIndex={0}
-                            className={`absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-accent rounded ${
-                              onUpdateMilestoneDate ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
-                            }`}
-                            onMouseDown={(e) => handleMilestoneMouseDown(e, m)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                openMilestonePanel(m, issuesByMilestone.get(m.id) || []);
-                              }
-                            }}
-                            title={
-                              onUpdateMilestoneDate
-                                ? `${m.name} — ${m.targetDate} · drag to reschedule, click for details`
-                                : `${m.name} — ${m.targetDate}`
-                            }
-                            aria-label={
-                              onUpdateMilestoneDate
-                                ? `${m.name}, milestone target date ${m.targetDate}. Drag to reschedule, click for details.`
-                                : `${m.name}, milestone target date ${m.targetDate}`
-                            }
-                          >
-                            <span
-                              className={`w-2.5 h-2.5 rotate-45 rounded-[2px] transition-transform ${
-                                dragging
-                                  ? 'bg-accent border-2 border-accent scale-125 shadow-md'
-                                  : 'bg-amber-500 border border-amber-600 dark:border-amber-400 shadow-sm hover:scale-125'
-                              }`}
-                            />
-                          </div>
-
-                          {/* Milestone name beside the diamond */}
-                          <span
-                            className={`absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-[11px] max-w-[150px] truncate ${
-                              flipLeft ? 'right-[11px] text-right' : 'left-[11px] text-left'
-                            } ${onUpdateMilestoneDate ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
-                              dragging
-                                ? 'font-bold text-accent dark:text-accent'
-                                : 'font-medium text-text-primary hover:text-accent transition-colors'
-                            }`}
-                            onMouseDown={(e) => handleMilestoneMouseDown(e, m)}
-                            title={
-                              onUpdateMilestoneDate
-                                ? `${m.name} — ${m.targetDate} · drag to reschedule, click for details`
-                                : `${m.name} — ${m.targetDate}`
-                            }
-                          >
-                            {labelText}
-                          </span>
-                        </div>
+                          key={i}
+                          className={`shrink-0 h-full border-r border-border-primary/30 ${
+                            isToday ? 'bg-accent/[0.08]' : d.isWeekend ? 'bg-bg-hover/30' : ''
+                          } ${d.dayOff ? 'nonwork-company' : ''}`}
+                          style={{ width: d.days * dayWidth }}
+                        />
                       );
                     })}
                   </div>
-                </td>
-              </tr>
-            )}
+
+                  {/* Today line marker */}
+                  {showTodayLine && (
+                    <div
+                      className="absolute top-0 bottom-0 w-px bg-accent/50 pointer-events-none z-[1]"
+                      style={{ left: todayOffset * dayWidth + dayWidth / 2 }}
+                    />
+                  )}
+
+                  {/* Staggered milestone diamonds and labels */}
+                  {milestonesInRange.map((m) => {
+                    const dragging = milestoneDrag?.id === m.id;
+                    const dateLabel = draggedDateLabel(m);
+                    const x = milestoneX(m);
+                    const lane = milestoneLanes.get(m.id) ?? 0;
+                    const labelText = dateLabel ?? m.name;
+                    const width = estimateMilestoneWidth(labelText);
+                    const flipLeft = isMilestoneLabelFlipped(x, totalDays * dayWidth, width);
+
+                    return (
+                      <div
+                        key={m.id}
+                        className="absolute select-none pointer-events-auto"
+                        style={{
+                          left: x,
+                          top: lane === 0 ? 3 : 23,
+                          height: 18,
+                          zIndex: dragging ? 10 : 2,
+                        }}
+                      >
+                        {/* Diamond interactive handle */}
+                        <div
+                          data-milestone-diamond={m.id}
+                          role="button"
+                          tabIndex={0}
+                          className={`absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-accent rounded ${
+                            onUpdateMilestoneDate ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                          }`}
+                          onMouseDown={(e) => handleMilestoneMouseDown(e, m)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openMilestonePanel(m, issuesByMilestone.get(m.id) || []);
+                            }
+                          }}
+                          title={
+                            onUpdateMilestoneDate
+                              ? `${m.name} — ${m.targetDate} · drag to reschedule, click for details`
+                              : `${m.name} — ${m.targetDate}`
+                          }
+                          aria-label={
+                            onUpdateMilestoneDate
+                              ? `${m.name}, milestone target date ${m.targetDate}. Drag to reschedule, click for details.`
+                              : `${m.name}, milestone target date ${m.targetDate}`
+                          }
+                        >
+                          <span
+                            className={`w-2.5 h-2.5 rotate-45 rounded-[2px] transition-transform ${
+                              dragging
+                                ? 'bg-accent border-2 border-accent scale-125 shadow-md'
+                                : 'bg-amber-500 border border-amber-600 dark:border-amber-400 shadow-sm hover:scale-125'
+                            }`}
+                          />
+                        </div>
+
+                        {/* Milestone name beside the diamond */}
+                        <span
+                          className={`absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-[11px] max-w-[150px] truncate ${
+                            flipLeft ? 'right-[11px] text-right' : 'left-[11px] text-left'
+                          } ${onUpdateMilestoneDate ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
+                            dragging
+                              ? 'font-bold text-accent dark:text-accent'
+                              : 'font-medium text-text-primary hover:text-accent transition-colors'
+                          }`}
+                          onMouseDown={(e) => handleMilestoneMouseDown(e, m)}
+                          title={
+                            onUpdateMilestoneDate
+                              ? `${m.name} — ${m.targetDate} · drag to reschedule, click for details`
+                              : `${m.name} — ${m.targetDate}`
+                          }
+                        >
+                          {labelText}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </td>
+            </tr>
             {visibleRows.map((task) => (
               <GanttRow
                 key={task.id}
@@ -1401,6 +1405,7 @@ export default function GanttChart({
                 isHighlighted={highlightedTaskIds?.has(task.id)}
                 isNarrow={isNarrowViewport}
                 daysOff={daysOff}
+                bgCells={bgCells}
               />
             ))}
           </tbody>

@@ -148,8 +148,9 @@ test.describe('GanttSmart GCP app', () => {
     await page.goto('/app');
     await expect(page.locator('[data-task-bar="ENG-101"]')).toBeVisible();
 
-    // No milestones in Demo Project, so pinned milestone row is omitted
-    await expect(page.locator('tr[data-milestone-row]')).toHaveCount(0);
+    // Even with no milestones in Demo Project, the pinned Milestones row always renders (IT-167)
+    await expect(page.locator('tr[data-milestone-row]')).toHaveCount(1);
+    await expect(page.locator('[data-milestone-diamond]')).toHaveCount(0);
 
     // Set a task search filter to verify Escape in project search doesn't clear task search
     const taskSearch = page.getByPlaceholder('Search tasks…');

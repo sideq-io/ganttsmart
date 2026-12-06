@@ -290,4 +290,94 @@ test.describe('GanttSmart GCP app', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('always renders the pinned Milestones row even when project has no dated milestones', async ({ page }) => {
+    const errors = trackErrors(page);
+
+    await page.addInitScript(() => {
+      localStorage.setItem('gantt_onboarding_done', '1');
+      localStorage.setItem('gantt_theme', 'dark');
+      localStorage.setItem('linear_selected_project', 'proj-empty-ms');
+    });
+
+    await page.route('**/api/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
+      });
+    });
+
+    await page.route('**/api/linear/graphql', async (route) => {
+      const payload = route.request().postDataJSON() as { query?: string } | null;
+      if (await defaultScheduleMock.handle(route, payload)) return;
+      const query = payload?.query ?? '';
+      const json = (data: unknown) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+
+      if (query.includes('projects(')) {
+        await json({ projects: { nodes: [{ id: 'proj-empty-ms', name: 'No Milestones Project' }] } });
+        return;
+      }
+
+      if (query.includes('project(id:')) {
+        await json({
+          project: {
+            name: 'No Milestones Project',
+            startDate: isoOffsetDays(-5),
+            targetDate: isoOffsetDays(30),
+            projectMilestones: { nodes: [] },
+            issues: {
+              nodes: [
+                {
+                  id: 'uuid-1',
+                  identifier: 'ENG-201',
+                  title: 'Build prototype',
+                  description: `${startTagOffsetDays(-2)}`,
+                  dueDate: isoOffsetDays(10),
+                  url: 'https://linear.app/bluecoreenergy/issue/ENG-201',
+                  priority: 2,
+                  state: { name: 'In Progress', type: 'started' },
+                  createdAt: '2026-01-01T00:00:00Z',
+                  completedAt: null,
+                  assignee: { name: 'Andrew Phillips' },
+                  team: { id: 'team-1' },
+                  projectMilestone: null,
+                },
+              ],
+            },
+            doneIssues: { nodes: [] },
+          },
+        });
+        return;
+      }
+
+      if (query.includes('relations')) {
+        await json({ issues: { nodes: [] } });
+        return;
+      }
+
+      if (query.includes('workflowStates')) {
+        await json({
+          workflowStates: {
+            nodes: [{ id: 'st-2', name: 'In Progress', type: 'started', position: 1 }],
+          },
+        });
+        return;
+      }
+
+      await route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/app');
+    await expect(page.locator('[data-task-bar="ENG-201"]')).toBeVisible();
+
+    const milestoneRow = page.locator('tr[data-milestone-row]');
+    await expect(milestoneRow).toHaveCount(1);
+    await expect(milestoneRow.locator('td[data-column-key="task"]')).toContainText('Milestones');
+    await expect(page.locator('[data-milestone-diamond]')).toHaveCount(0);
+
+    expect(errors).toEqual([]);
+  });
 });

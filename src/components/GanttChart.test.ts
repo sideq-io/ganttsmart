@@ -49,8 +49,17 @@ describe('GanttChart pinned milestone row', () => {
     timeScale: 'day' as const,
   };
 
-  it('omits the milestone row when milestones is empty', () => {
+  it('always renders the pinned milestone row when tasks are shown, even with no milestones', () => {
     const html = renderToStaticMarkup(createElement(GanttChart, { ...defaultProps, milestones: [] }));
+    expect(html).toContain('data-milestone-row');
+    expect(html).toContain('Milestones');
+    expect(html).not.toContain('data-milestone-diamond');
+  });
+
+  it('omits the milestone row when tasks are empty', () => {
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, { ...defaultProps, tasks: [], milestones: [baseMilestone] }),
+    );
     expect(html).not.toContain('data-milestone-row');
   });
 

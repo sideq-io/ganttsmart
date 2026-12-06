@@ -26,6 +26,12 @@ import PriorityIcon from './PriorityIcon';
 import SingleDatePicker from './SingleDatePicker';
 import StatusIcon from './StatusIcon';
 
+export interface BgCell {
+  days: number;
+  isWeekend: boolean;
+  isToday: boolean;
+}
+
 interface Props {
   task: Task;
   chartStart: Date;
@@ -66,6 +72,8 @@ interface Props {
   isNarrow?: boolean;
   /** Days off: shaded on the row and skipped by workday math for this task's assignee */
   daysOff?: DayOff[];
+  /** Precomputed timeline grid cells shared across rows */
+  bgCells?: BgCell[];
 }
 
 const REORDER_MIME = 'application/x-gantt-task';
@@ -102,6 +110,7 @@ export default function GanttRow({
   onToggleCollapse,
   isNarrow: isNarrowProp,
   daysOff,
+  bgCells: bgCellsProp,
 }: Props) {
   const canDragDue = Boolean(onReschedule) && !isExternalReadOnly;
   const canDragStart = Boolean(onRescheduleStart) && !isExternalReadOnly;
@@ -481,11 +490,16 @@ export default function GanttRow({
   );
 
   // Background grid cells (per day/week/month depending on time scale)
-  const bgCells = buildTimeCells(chartStart, totalDays, timeScale).map((c) => ({
-    days: c.days,
-    isWeekend: timeScale === 'day' && isWeekend(c.start),
-    isToday: timeScale === 'day' && c.start.getTime() === today.getTime(),
-  }));
+  const bgCells = useMemo(
+    () =>
+      bgCellsProp ??
+      buildTimeCells(chartStart, totalDays, timeScale).map((c) => ({
+        days: c.days,
+        isWeekend: timeScale === 'day' && isWeekend(c.start),
+        isToday: timeScale === 'day' && c.start.getTime() === today.getTime(),
+      })),
+    [bgCellsProp, chartStart, totalDays, timeScale, today],
+  );
 
   // Days off shading: spans positioned over the grid, valid at every zoom level
   const nonWorkSpans = useMemo(
