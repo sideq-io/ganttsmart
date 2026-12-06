@@ -2,15 +2,22 @@ import { backend } from '@/backend';
 import {
   PRIORITY_MAP,
   type AssignableUser,
+  type DateResolution,
+  type InitiativeHealth,
+  type InitiativeNode,
+  type InitiativeStatus,
   type Milestone,
   type Project,
+  type ProjectNode,
+  type ProjectStatus,
   type ProjectSummary,
   type Task,
   type WorkflowState,
 } from '@/types';
 import { getFeedbackConfig, type FeedbackEnv, type FeedbackType } from '@/utils/feedback';
 import { isIgnoredIssueState, type IssueStateLike } from '@/utils/issues';
-import { buildProjectDeepLink } from '@/utils/projectDeepLink';
+import { buildEntityDeepLink, buildProjectDeepLink } from '@/utils/projectDeepLink';
+import { normalizeInitiativeStatusType, normalizeProjectStatusType } from '@/utils/scheduleState';
 import { sortTasks } from '@/utils/tasks';
 
 // ---- Rate limiter: debounce + queue ----
@@ -199,6 +206,314 @@ export async function fetchProjects(apiKey: string): Promise<Project[]> {
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
+
+const DIRECTORY_PAGE_SIZE = 100;
+const DIRECTORY_MAX_PAGES = 20;
+
+const INITIATIVE_CONTENT_HEADING_RE =
+  /^[ \t]*(?:\*\*[ \t]*GanttSmart schedule[ \t]*:?[ \t]*\*\*|GanttSmart schedule[ \t]*:)[ \t]*$/im;
+
+function findScheduleBlockBounds(lines: string[]): { startIdx: number; endIdx: number } | null {
+  for (let i = 0; i < lines.length; i++) {
+    const normalizedHeading = lines[i].replace(/\\(?=[-_*])/g, '');
+    if (
+      !/^[ \t]*(?:\*\*[ \t]*GanttSmart schedule[ \t]*:?[ \t]*\*\*|GanttSmart schedule[ \t]*:)[ \t]*$/i.test(
+        normalizedHeading,
+      )
+    ) {
+      continue;
+    }
+    let endIdx = i + 1;
+    while (endIdx < lines.length) {
+      const line = lines[endIdx].replace(/\\(?=[-_*])/g, '');
+      if (/^[ \t>*-]*(?:start|end|due)[ \t]*:[ \t]*(?:\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{2})(?!\d)[ \t*]*$/i.test(line)) {
+        endIdx++;
+      } else {
+        break;
+      }
+    }
+    return { startIdx: i, endIdx };
+  }
+  return null;
+}
+
+/** Extract `start: YYYY-MM-DD` from an Initiative's `content` (GanttSmart Schedule block or inline) or `description`. */
+export function parseInitiativeStartDate(content?: string | null, description?: string | null): string | null {
+  const src = (content || '').replace(/\\(?=[-_*])/g, '');
+  if (src) {
+    const lines = src.split(/\r?\n/);
+    const bounds = findScheduleBlockBounds(lines);
+    if (bounds) {
+      const blockText = lines.slice(bounds.startIdx, bounds.endIdx).join('\n');
+      const parsed = parseScheduleComment(blockText);
+      if (parsed?.startDate) return parsed.startDate;
+    }
+    const fromContent = parseStartDate(src);
+    if (fromContent) return fromContent;
+  }
+  if (description) {
+    return parseStartDate(description);
+  }
+  return null;
+}
+
+/** Remove any GanttSmart Schedule block and `start:` lines from Markdown overview text for clean display. */
+export function stripScheduleBlockFromMarkdown(content: string): string {
+  if (!content) return '';
+  const lines = content.split(/\r?\n/);
+  const bounds = findScheduleBlockBounds(lines);
+  const withoutBlock = bounds ? [...lines.slice(0, bounds.startIdx), ...lines.slice(bounds.endIdx)] : lines;
+  const normalized = withoutBlock.map((line) => {
+    const unescaped = line.replace(/\\(?=[-_*])/g, '');
+    return parseStartDate(unescaped) ? unescaped : line;
+  });
+  return stripStartDateFromDescription(normalized.join('\n'));
+}
+
+/**
+ * Upsert or clear the `**GanttSmart Schedule**` start-date block inside an Initiative's `content`.
+ * When `startDate` is null and no other text remains, returns `' '` when original content was non-empty
+ * because Linear's `initiativeUpdate` ignores empty string `""`.
+ */
+export function upsertScheduleBlockInMarkdown(
+  content: string | null | undefined,
+  startDate: string | null,
+): string | null {
+  const original = content ?? '';
+  const stripped = stripScheduleBlockFromMarkdown(original);
+  if (startDate) {
+    const block = `**GanttSmart Schedule**\nstart: ${startDate}`;
+    return stripped ? `${stripped}\n\n${block}` : block;
+  }
+  if (stripped) return stripped;
+  return original.trim() ? ' ' : null;
+}
+
+function normalizeDateResolution(raw: unknown): DateResolution | null {
+  if (raw === 'month' || raw === 'quarter' || raw === 'halfYear' || raw === 'year') return raw;
+  return null;
+}
+
+function normalizeInitiativeHealth(raw: unknown): InitiativeHealth | null {
+  if (raw === 'onTrack' || raw === 'atRisk' || raw === 'offTrack') return raw;
+  return null;
+}
+
+function normalizeInitiativeStatus(raw: unknown): InitiativeStatus {
+  if (raw === 'Proposed' || raw === 'Planned' || raw === 'Active' || raw === 'Completed' || raw === 'Canceled') {
+    return raw;
+  }
+  return 'Planned';
+}
+
+interface RawInitiativeNode {
+  id: string;
+  slugId?: string | null;
+  name: string;
+  description?: string | null;
+  content?: string | null;
+  url?: string | null;
+  status?: string | null;
+  health?: string | null;
+  priority?: number | null;
+  targetDate?: string | null;
+  targetDateResolution?: string | null;
+  completedAt?: string | null;
+  archivedAt?: string | null;
+  parentInitiative?: { id?: string | null } | null;
+  owner?: { id?: string | null; name?: string | null } | null;
+}
+
+/**
+ * Fetch workspace Initiatives using flat scalar pagination (no nested projects/subInitiatives)
+ * so queries stay far below Linear's 10,000 complexity limit.
+ */
+export async function fetchInitiatives(apiKey: string): Promise<InitiativeNode[]> {
+  const byId = new Map<string, InitiativeNode>();
+  let after: string | null = null;
+  for (let page = 0; page < DIRECTORY_MAX_PAGES; page++) {
+    const data = await gql(
+      apiKey,
+      `query InitiativesDirectory($after: String) {
+        initiatives(first: ${DIRECTORY_PAGE_SIZE}, after: $after) {
+          nodes {
+            id
+            slugId
+            name
+            description
+            content
+            url
+            status
+            health
+            priority
+            targetDate
+            targetDateResolution
+            completedAt
+            archivedAt
+            parentInitiative { id }
+            owner { id name }
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+      }`,
+      { after },
+    );
+    const conn = data.initiatives as
+      | {
+          nodes?: RawInitiativeNode[];
+          pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+        }
+      | undefined;
+    for (const node of conn?.nodes ?? []) {
+      if (!node?.id || node.archivedAt) continue;
+      const status = normalizeInitiativeStatus(node.status);
+      if (status === 'Canceled') continue;
+      if (byId.has(node.id)) continue;
+      const priorityVal = typeof node.priority === 'number' ? node.priority : 0;
+      const content = node.content || '';
+      const description = node.description || '';
+      byId.set(node.id, {
+        id: node.id,
+        slugId: node.slugId ?? null,
+        name: node.name,
+        description,
+        content,
+        url: node.url || '',
+        status,
+        statusType: normalizeInitiativeStatusType(status),
+        health: normalizeInitiativeHealth(node.health),
+        priorityVal,
+        priority: PRIORITY_MAP[priorityVal] || 'None',
+        ownerName: node.owner?.name || 'Unassigned',
+        ownerId: node.owner?.id ?? null,
+        startDate: parseInitiativeStartDate(content, description),
+        targetDate: node.targetDate ?? null,
+        targetDateResolution: normalizeDateResolution(node.targetDateResolution),
+        parentInitiativeId: node.parentInitiative?.id ?? null,
+        completedAt: node.completedAt || undefined,
+      });
+    }
+    const next = conn?.pageInfo?.endCursor;
+    if (!conn?.pageInfo?.hasNextPage || !next) break;
+    after = next;
+  }
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+interface RawProjectDirectoryNode {
+  id: string;
+  name: string;
+  description?: string | null;
+  url?: string | null;
+  startDate?: string | null;
+  startDateResolution?: string | null;
+  targetDate?: string | null;
+  targetDateResolution?: string | null;
+  priority?: number | null;
+  completedAt?: string | null;
+  canceledAt?: string | null;
+  archivedAt?: string | null;
+  status?: { id?: string | null; name?: string | null; type?: string | null } | null;
+  lead?: { id?: string | null; name?: string | null } | null;
+  initiatives?: { nodes?: Array<{ id?: string | null }> } | null;
+}
+
+/**
+ * Fetch workspace Projects with dates, status, lead, and linked initiative IDs using flat pagination
+ * (milestones are loaded separately in 25-project batches via `fetchProjectMilestonesBatch`).
+ */
+export async function fetchProjectDirectory(apiKey: string): Promise<ProjectNode[]> {
+  const byId = new Map<string, ProjectNode>();
+  let after: string | null = null;
+  for (let page = 0; page < DIRECTORY_MAX_PAGES; page++) {
+    const data = await gql(
+      apiKey,
+      `query ProjectDirectory($after: String) {
+        projects(first: ${DIRECTORY_PAGE_SIZE}, after: $after) {
+          nodes {
+            id
+            name
+            description
+            url
+            startDate
+            startDateResolution
+            targetDate
+            targetDateResolution
+            priority
+            completedAt
+            canceledAt
+            archivedAt
+            status { id name type }
+            lead { id name }
+            initiatives(first: 20) { nodes { id } }
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+      }`,
+      { after },
+    );
+    const conn = data.projects as
+      | {
+          nodes?: RawProjectDirectoryNode[];
+          pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+        }
+      | undefined;
+    for (const node of conn?.nodes ?? []) {
+      if (!node?.id || node.archivedAt) continue;
+      if (isIgnoredIssueState(node.status, node.canceledAt)) continue;
+      if (byId.has(node.id)) continue;
+      const priorityVal = typeof node.priority === 'number' ? node.priority : 0;
+      const initiativeIds = (node.initiatives?.nodes ?? [])
+        .map((i) => i?.id)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0);
+      byId.set(node.id, {
+        id: node.id,
+        name: node.name,
+        description: node.description || '',
+        url: node.url || '',
+        startDate: node.startDate ?? null,
+        startDateResolution: normalizeDateResolution(node.startDateResolution),
+        targetDate: node.targetDate ?? null,
+        targetDateResolution: normalizeDateResolution(node.targetDateResolution),
+        status: node.status?.name || 'Planned',
+        statusId: node.status?.id || '',
+        statusType: normalizeProjectStatusType(node.status?.type),
+        priorityVal,
+        priority: PRIORITY_MAP[priorityVal] || 'None',
+        leadName: node.lead?.name || 'Unassigned',
+        leadId: node.lead?.id ?? null,
+        initiativeIds,
+        milestones: [],
+        completedAt: node.completedAt || undefined,
+      });
+    }
+    const next = conn?.pageInfo?.endCursor;
+    if (!conn?.pageInfo?.hasNextPage || !next) break;
+    after = next;
+  }
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function fetchProjectStatuses(apiKey: string): Promise<ProjectStatus[]> {
+  const data = await gql(
+    apiKey,
+    `query ProjectStatuses {
+      projectStatuses(first: 100) {
+        nodes {
+          id
+          name
+          type
+          position
+          color
+        }
+      }
+    }`,
+  );
+  const nodes = (data.projectStatuses as { nodes?: ProjectStatus[] } | undefined)?.nodes ?? [];
+  return [...nodes].sort((a, b) => a.position - b.position);
+}
+
+export { INITIATIVE_CONTENT_HEADING_RE };
 
 // ---- Schedule dates ----
 //
@@ -535,6 +850,9 @@ async function fetchExternalProjectMilestones(
 
   return result;
 }
+
+/** Batch-fetch milestones for any list of project IDs (25 projects per request). */
+export const fetchProjectMilestonesBatch = fetchExternalProjectMilestones;
 
 const PROJECT_ISSUE_FIELDS = `
   id
@@ -1498,6 +1816,311 @@ export async function updateIssueTitle(apiKey: string, issueId: string, title: s
   }
 }
 
+// ---- Project & Initiative Mutations ----
+
+export interface ProjectSchedulePatch {
+  startDate?: string | null;
+  startDateResolution?: DateResolution | null;
+  targetDate?: string | null;
+  targetDateResolution?: DateResolution | null;
+}
+
+export const PROJECT_SCHEDULE_QUERY = `query ProjectSchedule($id: String!) {
+  project(id: $id) {
+    startDate
+    targetDate
+  }
+}`;
+
+function writeProjectSchedule(apiKey: string, projectId: string, patch: ProjectSchedulePatch): Promise<void> {
+  return enqueueScheduleWrite(`project:${projectId}`, async () => {
+    if (patch.startDate && patch.targetDate && patch.startDate > patch.targetDate) {
+      throw new Error('Start date cannot be after target date.');
+    }
+
+    const needsExistingDates =
+      (patch.startDate !== undefined) !== (patch.targetDate !== undefined) &&
+      Boolean(patch.startDate || patch.targetDate);
+    if (needsExistingDates) {
+      const currentData = await gql(apiKey, PROJECT_SCHEDULE_QUERY, { id: projectId });
+      const project = currentData.project as { startDate?: string | null; targetDate?: string | null } | null;
+      if (project) {
+        const nextStart = patch.startDate !== undefined ? patch.startDate : (project.startDate ?? null);
+        const nextTarget = patch.targetDate !== undefined ? patch.targetDate : (project.targetDate ?? null);
+        if (nextStart && nextTarget && nextStart > nextTarget) {
+          throw new Error('Start date cannot be after target date.');
+        }
+      }
+    }
+
+    const input: Record<string, unknown> = {};
+    if (patch.startDate !== undefined) {
+      input.startDate = patch.startDate;
+      input.startDateResolution = patch.startDateResolution !== undefined ? patch.startDateResolution : null;
+    }
+    if (patch.targetDate !== undefined) {
+      input.targetDate = patch.targetDate;
+      input.targetDateResolution = patch.targetDateResolution !== undefined ? patch.targetDateResolution : null;
+    }
+    if (Object.keys(input).length === 0) return;
+    const data = await gql(
+      apiKey,
+      `mutation($id: String!, $input: ProjectUpdateInput!) {
+        projectUpdate(id: $id, input: $input) {
+          success
+        }
+      }`,
+      { id: projectId, input },
+    );
+    const res = data.projectUpdate as { success?: boolean } | undefined;
+    if (res && res.success === false) {
+      throw new Error('Linear did not confirm project schedule update.');
+    }
+  });
+}
+
+export async function updateProjectSchedule(
+  apiKey: string,
+  projectId: string,
+  patch: ProjectSchedulePatch,
+): Promise<void> {
+  const keyPrefix =
+    patch.startDate !== undefined && patch.targetDate !== undefined
+      ? 'project-schedule'
+      : patch.startDate !== undefined
+        ? 'project-start'
+        : 'project-target';
+  await debouncedApiCall(`${keyPrefix}-${projectId}`, () => writeProjectSchedule(apiKey, projectId, patch));
+}
+
+export async function updateProjectTitle(apiKey: string, projectId: string, name: string): Promise<void> {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error('Project name cannot be empty.');
+  const data = await gql(
+    apiKey,
+    `mutation($id: String!, $name: String!) {
+      projectUpdate(id: $id, input: { name: $name }) {
+        success
+      }
+    }`,
+    { id: projectId, name: trimmed },
+  );
+  const res = data.projectUpdate as { success?: boolean } | undefined;
+  if (res && res.success === false) {
+    throw new Error('Linear did not confirm project name update.');
+  }
+}
+
+export async function updateProjectLead(apiKey: string, projectId: string, leadId: string | null): Promise<void> {
+  const data = await gql(
+    apiKey,
+    `mutation($id: String!, $leadId: String) {
+      projectUpdate(id: $id, input: { leadId: $leadId }) {
+        success
+      }
+    }`,
+    { id: projectId, leadId },
+  );
+  const res = data.projectUpdate as { success?: boolean } | undefined;
+  if (res && res.success === false) {
+    throw new Error('Linear did not confirm project lead update.');
+  }
+}
+
+export async function updateProjectStatus(apiKey: string, projectId: string, statusId: string): Promise<void> {
+  const trimmed = statusId.trim();
+  if (!trimmed) throw new Error('Project status ID cannot be empty.');
+  const data = await gql(
+    apiKey,
+    `mutation($id: String!, $statusId: String!) {
+      projectUpdate(id: $id, input: { statusId: $statusId }) {
+        success
+      }
+    }`,
+    { id: projectId, statusId: trimmed },
+  );
+  const res = data.projectUpdate as { success?: boolean } | undefined;
+  if (res && res.success === false) {
+    throw new Error('Linear did not confirm project status update.');
+  }
+}
+
+export async function updateProjectPriority(apiKey: string, projectId: string, priority: number): Promise<void> {
+  if (!Number.isInteger(priority) || priority < 0 || priority > 4) {
+    throw new Error('Priority must be an integer between 0 and 4.');
+  }
+  const data = await gql(
+    apiKey,
+    `mutation($id: String!, $priority: Int!) {
+      projectUpdate(id: $id, input: { priority: $priority }) {
+        success
+      }
+    }`,
+    { id: projectId, priority },
+  );
+  const res = data.projectUpdate as { success?: boolean } | undefined;
+  if (res && res.success === false) {
+    throw new Error('Linear did not confirm project priority update.');
+  }
+}
+
+export interface InitiativeSchedulePatch {
+  startDate?: string | null;
+  targetDate?: string | null;
+  targetDateResolution?: DateResolution | null;
+}
+
+export const INITIATIVE_SCHEDULE_QUERY = `query InitiativeSchedule($id: String!) {
+  initiative(id: $id) {
+    content
+    description
+    targetDate
+  }
+}`;
+
+function writeInitiativeSchedule(apiKey: string, initiativeId: string, patch: InitiativeSchedulePatch): Promise<void> {
+  return enqueueScheduleWrite(`initiative:${initiativeId}`, async () => {
+    const currentData = await gql(apiKey, INITIATIVE_SCHEDULE_QUERY, { id: initiativeId });
+    const initiative = currentData.initiative as {
+      content?: string | null;
+      description?: string | null;
+      targetDate?: string | null;
+    } | null;
+    if (!initiative) throw new Error('Linear initiative not found.');
+
+    const currentStart = parseInitiativeStartDate(initiative.content, initiative.description);
+    const currentTarget = initiative.targetDate ?? null;
+    const nextStart = patch.startDate !== undefined ? patch.startDate : currentStart;
+    const nextTarget = patch.targetDate !== undefined ? patch.targetDate : currentTarget;
+
+    if (nextStart && nextTarget && nextStart > nextTarget) {
+      throw new Error('Start date cannot be after target date.');
+    }
+
+    const input: Record<string, unknown> = {};
+    if (patch.targetDate !== undefined) {
+      input.targetDate = patch.targetDate;
+      input.targetDateResolution = patch.targetDateResolution !== undefined ? patch.targetDateResolution : null;
+    }
+
+    if (patch.startDate !== undefined) {
+      const nextContent = upsertScheduleBlockInMarkdown(initiative.content, patch.startDate);
+      if (nextContent !== null) {
+        input.content = nextContent;
+      }
+      if (patch.startDate === null && initiative.description && parseStartDate(initiative.description)) {
+        input.description = stripStartDateFromDescription(initiative.description);
+      }
+    }
+
+    if (Object.keys(input).length === 0) return;
+
+    const res = await gql(
+      apiKey,
+      `mutation($id: String!, $input: InitiativeUpdateInput!) {
+        initiativeUpdate(id: $id, input: $input) {
+          success
+        }
+      }`,
+      { id: initiativeId, input },
+    );
+    if ((res.initiativeUpdate as { success?: boolean } | undefined)?.success === false) {
+      throw new Error('Linear did not confirm initiative schedule update.');
+    }
+  });
+}
+
+export async function updateInitiativeSchedule(
+  apiKey: string,
+  initiativeId: string,
+  patch: InitiativeSchedulePatch,
+): Promise<void> {
+  const keyPrefix =
+    patch.startDate !== undefined && patch.targetDate !== undefined
+      ? 'initiative-schedule'
+      : patch.startDate !== undefined
+        ? 'initiative-start'
+        : 'initiative-target';
+  await debouncedApiCall(`${keyPrefix}-${initiativeId}`, () => writeInitiativeSchedule(apiKey, initiativeId, patch));
+}
+
+export async function updateInitiativeTitle(apiKey: string, initiativeId: string, name: string): Promise<void> {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error('Initiative name cannot be empty.');
+  const data = await gql(
+    apiKey,
+    `mutation($id: String!, $name: String!) {
+      initiativeUpdate(id: $id, input: { name: $name }) {
+        success
+      }
+    }`,
+    { id: initiativeId, name: trimmed },
+  );
+  const res = data.initiativeUpdate as { success?: boolean } | undefined;
+  if (res && res.success === false) {
+    throw new Error('Linear did not confirm initiative name update.');
+  }
+}
+
+export async function updateInitiativeOwner(
+  apiKey: string,
+  initiativeId: string,
+  ownerId: string | null,
+): Promise<void> {
+  const data = await gql(
+    apiKey,
+    `mutation($id: String!, $ownerId: String) {
+      initiativeUpdate(id: $id, input: { ownerId: $ownerId }) {
+        success
+      }
+    }`,
+    { id: initiativeId, ownerId },
+  );
+  const res = data.initiativeUpdate as { success?: boolean } | undefined;
+  if (res && res.success === false) {
+    throw new Error('Linear did not confirm initiative owner update.');
+  }
+}
+
+export async function updateInitiativeStatus(
+  apiKey: string,
+  initiativeId: string,
+  status: InitiativeStatus,
+): Promise<void> {
+  const data = await gql(
+    apiKey,
+    `mutation($id: String!, $status: InitiativeStatus!) {
+      initiativeUpdate(id: $id, input: { status: $status }) {
+        success
+      }
+    }`,
+    { id: initiativeId, status },
+  );
+  const res = data.initiativeUpdate as { success?: boolean } | undefined;
+  if (res && res.success === false) {
+    throw new Error('Linear did not confirm initiative status update.');
+  }
+}
+
+export async function updateInitiativePriority(apiKey: string, initiativeId: string, priority: number): Promise<void> {
+  if (!Number.isInteger(priority) || priority < 0 || priority > 4) {
+    throw new Error('Priority must be an integer between 0 and 4.');
+  }
+  const data = await gql(
+    apiKey,
+    `mutation($id: String!, $priority: Int!) {
+      initiativeUpdate(id: $id, input: { priority: $priority }) {
+        success
+      }
+    }`,
+    { id: initiativeId, priority },
+  );
+  const res = data.initiativeUpdate as { success?: boolean } | undefined;
+  if (res && res.success === false) {
+    throw new Error('Linear did not confirm initiative priority update.');
+  }
+}
+
 const ASSIGNABLE_USERS_PAGE_SIZE = 100;
 const ASSIGNABLE_USERS_MAX_PAGES = 5;
 const WORKSPACE_USERS_KEY = '__workspace__';
@@ -1982,12 +2605,17 @@ export function findActiveExternalLink(
   return links.find((link) => link.archivedAt == null && normalizeLinkUrl(link.url) === normalizedTarget);
 }
 
-/** Fetch a Linear project's URL and active external resource links. */
-export async function fetchProjectExternalLinks(apiKey: string, projectId: string): Promise<ProjectLinearMetadata> {
+/** Fetch a Linear project or initiative's URL and active external resource links. */
+export async function fetchEntityExternalLinks(
+  apiKey: string,
+  target: { kind: 'project' | 'initiative'; id: string },
+): Promise<ProjectLinearMetadata> {
+  const field = target.kind === 'initiative' ? 'initiative' : 'project';
+  const queryName = target.kind === 'initiative' ? 'InitiativeExternalLinks' : 'ProjectExternalLinks';
   const data = await gql(
     apiKey,
-    `query ProjectExternalLinks($id: String!) {
-      project(id: $id) {
+    `query ${queryName}($id: String!) {
+      ${field}(id: $id) {
         url
         externalLinks {
           nodes {
@@ -1999,40 +2627,45 @@ export async function fetchProjectExternalLinks(apiKey: string, projectId: strin
         }
       }
     }`,
-    { id: projectId },
+    { id: target.id },
   );
 
-  const project = data?.project as {
+  const entity = data?.[field] as {
     url?: string | null;
     externalLinks?: { nodes?: ProjectExternalLink[] } | null;
   } | null;
 
-  const nodes = project?.externalLinks?.nodes ?? [];
+  const nodes = entity?.externalLinks?.nodes ?? [];
   return {
-    url: typeof project?.url === 'string' && project.url ? project.url : null,
+    url: typeof entity?.url === 'string' && entity.url ? entity.url : null,
     externalLinks: nodes.filter((link): link is ProjectExternalLink => Boolean(link) && link.archivedAt == null),
   };
 }
 
+/** Fetch a Linear project's URL and active external resource links. */
+export function fetchProjectExternalLinks(apiKey: string, projectId: string): Promise<ProjectLinearMetadata> {
+  return fetchEntityExternalLinks(apiKey, { kind: 'project', id: projectId });
+}
+
 /**
- * Create an "Open in GanttSmart" external link on a Linear project pointing to
- * `${origin}/app?project=${projectId}`. Avoids creating a duplicate if an active
- * link with the same URL already exists.
+ * Create an "Open in GanttSmart" external link on a Linear project or initiative pointing to
+ * `${origin}/app?project=${id}` or `${origin}/app?initiative=${id}`.
  */
-export async function createProjectExternalLink(
+export async function createEntityExternalLink(
   apiKey: string,
-  projectId: string,
+  target: { kind: 'project' | 'initiative'; id: string },
   origin: string,
   options?: { label?: string; existingLinks?: ProjectExternalLink[]; projectUrl?: string | null },
 ): Promise<{ link: ProjectExternalLink; created: boolean; projectUrl: string | null }> {
   const label = options?.label ?? GANTT_LINK_LABEL;
-  const targetUrl = buildProjectDeepLink(origin, projectId);
+  const targetUrl =
+    target.kind === 'project' ? buildProjectDeepLink(origin, target.id) : buildEntityDeepLink(origin, target);
 
   let projectUrl: string | null = options?.projectUrl ?? null;
   let linksToCheck = options?.existingLinks;
 
   if (!linksToCheck) {
-    const meta = await fetchProjectExternalLinks(apiKey, projectId);
+    const meta = await fetchEntityExternalLinks(apiKey, target);
     projectUrl = meta.url;
     linksToCheck = meta.externalLinks;
   }
@@ -2041,6 +2674,11 @@ export async function createProjectExternalLink(
   if (existing) {
     return { link: existing, created: false, projectUrl };
   }
+
+  const input =
+    target.kind === 'initiative'
+      ? { initiativeId: target.id, url: targetUrl, label }
+      : { projectId: target.id, url: targetUrl, label };
 
   const data = await gql(
     apiKey,
@@ -2054,13 +2692,7 @@ export async function createProjectExternalLink(
         }
       }
     }`,
-    {
-      input: {
-        projectId,
-        url: targetUrl,
-        label,
-      },
-    },
+    { input },
   );
 
   const res = data?.entityExternalLinkCreate as {
@@ -2069,7 +2701,7 @@ export async function createProjectExternalLink(
   } | null;
 
   if (!res?.success || !res.entityExternalLink) {
-    throw new Error('Could not create external link on Linear project');
+    throw new Error(`Could not create external link on Linear ${target.kind}`);
   }
 
   return {
@@ -2082,4 +2714,18 @@ export async function createProjectExternalLink(
     created: true,
     projectUrl,
   };
+}
+
+/**
+ * Create an "Open in GanttSmart" external link on a Linear project pointing to
+ * `${origin}/app?project=${projectId}`. Avoids creating a duplicate if an active
+ * link with the same URL already exists.
+ */
+export function createProjectExternalLink(
+  apiKey: string,
+  projectId: string,
+  origin: string,
+  options?: { label?: string; existingLinks?: ProjectExternalLink[]; projectUrl?: string | null },
+): Promise<{ link: ProjectExternalLink; created: boolean; projectUrl: string | null }> {
+  return createEntityExternalLink(apiKey, { kind: 'project', id: projectId }, origin, options);
 }

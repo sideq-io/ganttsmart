@@ -55,6 +55,120 @@ export interface Project {
   name: string;
 }
 
+export type ScopeKind = 'workspace' | 'initiative' | 'project';
+
+export interface ActiveScope {
+  kind: ScopeKind;
+  /** Initiative UUID or Project UUID; empty string when kind === 'workspace' */
+  id: string;
+}
+
+export type DateResolution = 'month' | 'quarter' | 'halfYear' | 'year';
+
+export type InitiativeStatus = 'Proposed' | 'Planned' | 'Active' | 'Completed' | 'Canceled';
+export type InitiativeHealth = 'onTrack' | 'atRisk' | 'offTrack';
+
+export interface InitiativeNode {
+  id: string;
+  slugId?: string | null;
+  name: string;
+  description: string;
+  content: string;
+  url: string;
+  status: InitiativeStatus;
+  statusType: string; // normalized: 'backlog' | 'unstarted' | 'started' | 'completed' | 'canceled'
+  health: InitiativeHealth | null;
+  priorityVal: number;
+  priority: string;
+  ownerName: string;
+  ownerId: string | null;
+  startDate: string | null;
+  targetDate: string | null;
+  targetDateResolution: DateResolution | null;
+  parentInitiativeId: string | null;
+  completedAt?: string;
+}
+
+export interface ProjectStatus {
+  id: string;
+  name: string;
+  type: string; // 'backlog' | 'planned' | 'started' | 'completed' | 'canceled'
+  position: number;
+  color?: string;
+}
+
+export interface ProjectNode {
+  id: string;
+  name: string;
+  description: string;
+  url: string;
+  startDate: string | null;
+  startDateResolution: DateResolution | null;
+  targetDate: string | null;
+  targetDateResolution: DateResolution | null;
+  status: string;
+  statusId: string;
+  statusType: string;
+  priorityVal: number;
+  priority: string;
+  leadName: string;
+  leadId: string | null;
+  initiativeIds: string[];
+  milestones: Milestone[];
+  completedAt?: string;
+}
+
+export type RowKind = 'initiative' | 'project' | 'issue';
+
+export interface GanttRowItem {
+  /** Path-qualified UI key so shared projects under two sub-initiatives never collide */
+  rowKey: string;
+  kind: RowKind;
+  /** Display ID: slug/short ID for initiatives, 'PROJ' for projects, 'ENG-123' for issues */
+  id: string;
+  /** Underlying Linear UUID (for mutations & normalized lookups) */
+  uuid: string;
+  title: string;
+  description: string;
+  startDate: string | null;
+  due: string;
+  isStartImplicit?: boolean;
+  isDueImplicit?: boolean;
+  isUnscheduled?: boolean;
+  status: string;
+  statusType: string;
+  statusId?: string;
+  health?: InitiativeHealth | null;
+  priorityVal: number;
+  priority: string;
+  assignee: string;
+  assigneeId: string | null;
+  url: string;
+  depth: number;
+  childCount: number;
+  isExpandable: boolean;
+  isExpanded: boolean;
+  isLoadingChildren?: boolean;
+  /** Non-empty on issue rows; empty on initiative/project rows */
+  teamId: string;
+  projectId: string | null;
+  projectName: string | null;
+  milestones?: Milestone[];
+  blocks: string[];
+  blockedBy: string[];
+  progress: number;
+  totalChildren: number;
+  completedChildren: number;
+  completedAt?: string;
+  isExternal?: boolean;
+  isUnscheduledExternal?: boolean;
+}
+
+export type DetailPanelItem =
+  | { kind: 'issue'; data: Task }
+  | { kind: 'project'; data: ProjectNode }
+  | { kind: 'initiative'; data: InitiativeNode };
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -100,6 +214,16 @@ export interface InlineEditHandlers {
   setStatus: (taskUuid: string, state: WorkflowState) => Promise<void>;
   setAssignee: (taskUuid: string, user: AssignableUser | null) => Promise<void>;
   renameTask: (taskUuid: string, title: string) => Promise<void>;
+}
+
+/** Unified inline edit handlers supporting issues, projects, and initiatives. */
+export interface RowInlineEditHandlers {
+  loadWorkflowStates: (teamId: string) => Promise<WorkflowState[]>;
+  loadAssignableUsers: (teamId: string) => Promise<AssignableUser[]>;
+  loadProjectStatuses: () => Promise<ProjectStatus[]>;
+  setStatus: (row: GanttRowItem, stateOrStatus: WorkflowState | ProjectStatus | InitiativeStatus) => Promise<void>;
+  setAssignee: (row: GanttRowItem, user: AssignableUser | null) => Promise<void>;
+  renameRow: (row: GanttRowItem, title: string) => Promise<void>;
 }
 
 export const PRIORITY_MAP: Record<number, string> = {

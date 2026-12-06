@@ -1,6 +1,37 @@
-import type { Task } from '@/types';
+import type { InitiativeStatus, Task } from '@/types';
 import { daysBetween } from '@/utils/date';
 import { isTaskDone } from '@/utils/tasks';
+
+const INITIATIVE_STATUS_TYPE_MAP: Record<InitiativeStatus, string> = {
+  Proposed: 'backlog',
+  Planned: 'unstarted',
+  Active: 'started',
+  Completed: 'completed',
+  Canceled: 'canceled',
+};
+
+/** Normalize Linear Initiative status strings (`Proposed`, `Planned`, `Active`, `Completed`, `Canceled`) to GanttSmart statusType. */
+export function normalizeInitiativeStatusType(status: string | null | undefined): string {
+  if (!status) return 'backlog';
+  const exact = INITIATIVE_STATUS_TYPE_MAP[status as InitiativeStatus];
+  if (exact) return exact;
+  const lower = status.trim().toLowerCase();
+  if (lower === 'proposed') return 'backlog';
+  if (lower === 'planned') return 'unstarted';
+  if (lower === 'active') return 'started';
+  if (lower === 'completed') return 'completed';
+  if (lower === 'canceled' || lower === 'cancelled') return 'canceled';
+  return 'unstarted';
+}
+
+/** Normalize Linear ProjectStatus.type (`backlog`, `planned`, `started`, `completed`, `canceled`) to GanttSmart statusType. */
+export function normalizeProjectStatusType(type: string | null | undefined): string {
+  if (!type) return 'unstarted';
+  const lower = type.trim().toLowerCase();
+  if (lower === 'planned' || lower === 'paused') return 'unstarted';
+  if (lower === 'cancelled') return 'canceled';
+  return lower;
+}
 
 /** Legend states in the order the legend lists them. */
 export const SCHEDULE_STATES = ['done', 'overdue', 'in-progress', 'late-start', 'not-started'] as const;

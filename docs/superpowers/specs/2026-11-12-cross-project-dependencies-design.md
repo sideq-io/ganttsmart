@@ -63,3 +63,7 @@ Processing rules:
 - `DetailPanel` displays a cross-project banner for external tasks with a `Open <Project>` jump button and an `Unlock editing` / `Editing unlocked` control.
 - Dependency chips in `DetailPanel` enrich linked tasks with project name and schedule status (including unscheduled external tasks) and provide a quick jump button for cross-project links.
 - `Tooltip` shows a compact project badge on external bars.
+
+---
+
+> **See also (`Linear alignment & initiatives`):** `docs/superpowers/specs/2026-12-06-initiatives-subinitiatives-design.md` extends this model for Initiative and Sub-initiative views: projects belonging to the active Initiative render as primary editable rows in the unified tree, while dependencies pointing *outside* the active Initiative continue to appear as `isExternal` ghost rows.
