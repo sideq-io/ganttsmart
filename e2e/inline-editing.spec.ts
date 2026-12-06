@@ -4,6 +4,7 @@ import {
   createScheduleMock,
   isoOffsetDays,
   localOffsetDate,
+  mockDaysOffApi,
   startTagOffsetDays,
   trackErrors,
 } from './helpers/index.js';
@@ -1446,6 +1447,401 @@ test.describe('GanttSmart GCP app', () => {
     await expect(startCellCtrl).toBeVisible();
     await page.getByRole('button', { name: 'Editing external' }).click();
     await expect(startCellCtrl).toHaveCount(0);
+
+    expect(errors).toEqual([]);
+  });
+  test('edits duration inline, sets missing start date from duration — with focus handoff, uses d in bar drag, and respects days off', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    const dueUpdates: Array<{ id: string; dueDate: string }> = [];
+    const scheduleCreates: Array<{ issueId: string; body: string }> = [];
+    const scheduleUpdates: Array<{ commentId: string; body: string }> = [];
+
+    const today = new Date();
+    const nextMonth = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+    const firstMondayOffset = (8 - nextMonth.getDay()) % 7;
+    const mondayDay = 1 + firstMondayOffset;
+    const targetYear = nextMonth.getFullYear();
+    const targetMonth = nextMonth.getMonth();
+
+    const formatYMD = (year: number, month: number, day: number) => {
+      const mm = String(month + 1).padStart(2, '0');
+      const dd = String(day).padStart(2, '0');
+      return `${year}-${mm}-${dd}`;
+    };
+
+    // Week 1: Mon..Fri with a company holiday on Wednesday (4 workdays)
+    const comm101Start = formatYMD(targetYear, targetMonth, mondayDay);
+    const holidayDate = formatYMD(targetYear, targetMonth, mondayDay + 2);
+    const comm101Due = formatYMD(targetYear, targetMonth, mondayDay + 4);
+    // 5 workdays from Monday skipping Wednesday holiday + Sat/Sun lands on Monday of week 2
+    const comm101NewDue = formatYMD(targetYear, targetMonth, mondayDay + 7);
+
+    // Week 2: Mon..Fri (5 workdays once start date is picked)
+    const comm102NewStart = formatYMD(targetYear, targetMonth, mondayDay + 7);
+    const comm102Due = formatYMD(targetYear, targetMonth, mondayDay + 11);
+    const projectTarget = formatYMD(targetYear, targetMonth, mondayDay + 18);
+
+    const ctrlStart = formatYMD(targetYear, targetMonth, mondayDay + 1);
+    const ctrlDue = formatYMD(targetYear, targetMonth, mondayDay + 3);
+
+    await mockDaysOffApi(page, [
+      {
+        id: 'nwd-1',
+        label: 'Company Holiday',
+        startDate: holidayDate,
+        endDate: holidayDate,
+        assigneeName: null,
+      },
+    ]);
+
+    await page.addInitScript(() => {
+      localStorage.setItem('gantt_onboarding_done', '1');
+      localStorage.setItem('gantt_theme', 'dark');
+      localStorage.setItem('linear_selected_project', 'proj-1');
+      localStorage.setItem(
+        'gantt_columns',
+        JSON.stringify(['id', 'task', 'assignee', 'status', 'start', 'due', 'duration']),
+      );
+    });
+
+    await page.route('**/api/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
+      });
+    });
+
+    let comm101CurrentDue = comm101Due;
+    const comm101Comments = [
+      {
+        id: 'comment-comm-1',
+        body: `**GanttSmart Schedule**\nstart: ${comm101Start}\nend: ${comm101Due}`,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const comm102Comments: Array<{ id: string; body: string; createdAt: string; updatedAt: string }> = [];
+    const comm101Desc = `start: ${comm101Start}\nLoop check details`;
+
+    await page.route('**/api/linear/graphql', async (route) => {
+      const payload = route.request().postDataJSON() as {
+        query?: string;
+        variables?: Record<string, unknown>;
+      } | null;
+      const query = payload?.query ?? '';
+      const variables = payload?.variables ?? {};
+
+      if (query.includes('projects(')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              projects: {
+                nodes: [
+                  { id: 'proj-1', name: 'Commissioning' },
+                  { id: 'proj-2', name: 'Controls' },
+                ],
+              },
+            },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('externalLinks')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: { project: { url: 'https://linear.app/bluecoreenergy/project/demo', externalLinks: { nodes: [] } } },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('project(id:')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              project: {
+                name: 'Commissioning',
+                startDate: comm101Start,
+                targetDate: projectTarget,
+                projectMilestones: { nodes: [] },
+                issues: {
+                  nodes: [
+                    {
+                      id: 'uuid-comm-1',
+                      identifier: 'COMM-101',
+                      title: 'Run commissioning loop check',
+                      description: comm101Desc,
+                      dueDate: comm101CurrentDue,
+                      url: 'https://linear.app/bluecoreenergy/issue/COMM-101',
+                      priority: 2,
+                      state: { name: 'Todo', type: 'unstarted' },
+                      createdAt: '2026-01-01T00:00:00Z',
+                      completedAt: null,
+                      assignee: { name: 'Andrew Phillips' },
+                      team: { id: 'team-comm' },
+                      projectMilestone: null,
+                    },
+                    {
+                      id: 'uuid-comm-2',
+                      identifier: 'COMM-102',
+                      title: 'Hand over documentation',
+                      description: 'Handover details without start tag',
+                      dueDate: comm102Due,
+                      url: 'https://linear.app/bluecoreenergy/issue/COMM-102',
+                      priority: 3,
+                      state: { name: 'Todo', type: 'unstarted' },
+                      createdAt: '2026-01-01T00:00:00Z',
+                      completedAt: null,
+                      assignee: { name: 'Andrew Phillips' },
+                      team: { id: 'team-comm' },
+                      projectMilestone: null,
+                    },
+                  ],
+                },
+                doneIssues: { nodes: [] },
+              },
+            },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('relations')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              issues: {
+                nodes: [
+                  {
+                    id: 'uuid-comm-1',
+                    identifier: 'COMM-101',
+                    relations: {
+                      nodes: [
+                        {
+                          type: 'blocked_by',
+                          relatedIssue: {
+                            id: 'uuid-ctrl-42',
+                            identifier: 'CTRL-42',
+                            title: 'Wire PLC cabinet',
+                            description: `start: ${ctrlStart}\nPLC cabinet wiring`,
+                            dueDate: ctrlDue,
+                            url: 'https://linear.app/bluecoreenergy/issue/CTRL-42',
+                            priority: 1,
+                            completedAt: null,
+                            canceledAt: null,
+                            state: { name: 'In Progress', type: 'started' },
+                            assignee: { name: 'Carol Vance' },
+                            team: { id: 'team-ctrl' },
+                            project: { id: 'proj-2', name: 'Controls', targetDate: projectTarget },
+                          },
+                        },
+                      ],
+                    },
+                    children: { nodes: [] },
+                  },
+                ],
+              },
+            },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('ScheduleComments')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              issues: {
+                nodes: [
+                  { id: 'uuid-comm-1', comments: { nodes: comm101Comments } },
+                  { id: 'uuid-comm-2', comments: { nodes: comm102Comments } },
+                ],
+              },
+            },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('IssueSchedule')) {
+        const id = String(variables.id ?? '');
+        const isComm1 = id === 'uuid-comm-1';
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              issue: {
+                description: isComm1 ? comm101Desc : 'Handover details without start tag',
+                dueDate: isComm1 ? comm101CurrentDue : comm102Due,
+                updatedAt: '2026-01-01T00:00:00Z',
+                comments: { nodes: isComm1 ? comm101Comments : comm102Comments },
+              },
+            },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('commentCreate')) {
+        const body = String(variables.body ?? '');
+        const issueId = String(variables.issueId ?? '');
+        scheduleCreates.push({ issueId, body });
+        const newComment = {
+          id: `comment-${Date.now()}`,
+          body,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        if (issueId === 'uuid-comm-1') comm101Comments.push(newComment);
+        else comm102Comments.push(newComment);
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { commentCreate: { success: true } } }),
+        });
+        return;
+      }
+
+      if (query.includes('commentUpdate')) {
+        const commentId = String(variables.commentId ?? '');
+        const body = String(variables.body ?? '');
+        scheduleUpdates.push({ commentId, body });
+        for (const c of [...comm101Comments, ...comm102Comments]) {
+          if (c.id === commentId) {
+            c.body = body;
+            c.updatedAt = new Date().toISOString();
+          }
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { commentUpdate: { success: true } } }),
+        });
+        return;
+      }
+
+      if (query.includes('issueUpdate')) {
+        const id = String(variables.id ?? '');
+        if (typeof variables.dueDate === 'string') {
+          dueUpdates.push({ id, dueDate: variables.dueDate });
+          if (id === 'uuid-comm-1') comm101CurrentDue = variables.dueDate;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { issueUpdate: { success: true } } }),
+        });
+        return;
+      }
+
+      if (query.includes('workflowStates')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: { workflowStates: { nodes: [{ id: 'st-todo', name: 'Todo', type: 'unstarted', position: 0 }] } },
+          }),
+        });
+        return;
+      }
+
+      if (query.includes('viewer')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { viewer: { id: 'usr-1', name: 'Demo User' } } }),
+        });
+        return;
+      }
+
+      await route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
+    });
+
+    await page.goto('/app');
+
+    const durCell101 = page.locator('button[data-duration-cell="COMM-101"]');
+    const durCell102 = page.locator('button[data-duration-cell="COMM-102"]');
+    const durInput = page.locator('input[data-inline-edit="duration"]');
+    const bar101 = page.locator('[data-task-bar="COMM-101"]');
+
+    await expect(durCell101).toBeVisible();
+    await expect(bar101).toBeVisible();
+
+    // 1. 5 weekdays minus 1 company holiday = 4d
+    await expect(durCell101).toHaveText('4d');
+
+    // 2. Rejects > 3650 workdays without mutating
+    await durCell101.click();
+    await expect(durInput).toBeVisible();
+    await durInput.fill('3651');
+    await durInput.press('Enter');
+    await expect(page.getByText('Duration cannot exceed 3650 workdays')).toBeVisible();
+    expect(dueUpdates).toHaveLength(0);
+    expect(scheduleUpdates).toHaveLength(0);
+
+    // 3. Escape cancels inline edit and restores focus to the duration button
+    await durCell101.click();
+    await expect(durInput).toBeVisible();
+    await durInput.press('Escape');
+    await expect(durInput).toHaveCount(0);
+    await expect(durCell101).toBeFocused();
+
+    // 4. Setting duration to 5 updates dueDate skipping weekend & holiday, leaving startDate unchanged
+    await durCell101.click();
+    await expect(durInput).toBeVisible();
+    await durInput.fill('5');
+    await durInput.press('Enter');
+    await expect(durInput).toHaveCount(0);
+    await expect.poll(() => dueUpdates).toEqual([{ id: 'uuid-comm-1', dueDate: comm101NewDue }]);
+    await expect.poll(() => scheduleUpdates.length).toBe(1);
+    expect(scheduleUpdates[0].body).toContain(`start: ${comm101Start}`);
+    expect(scheduleUpdates[0].body).toContain(`end: ${comm101NewDue}`);
+    await expect(durCell101).toHaveText('5d');
+
+    // 5. Missing startDate shows "—" in duration cell; picking start date closes popover, shows 5d, and focuses button
+    await expect(durCell102).toHaveText('—');
+    await durCell102.click();
+    const startPopover = page.locator('[data-popover="start-date"][data-popover-task="COMM-102"]');
+    await expect(startPopover).toBeVisible();
+    await startPopover.locator(`[data-day="${comm102NewStart}"] button`).click();
+    await expect(startPopover).toHaveCount(0);
+    await expect(durInput).toHaveCount(0);
+    await expect(durCell102).toHaveText('5d');
+    await expect(durCell102).toBeFocused();
+    await expect.poll(() => scheduleCreates.length).toBe(1);
+    expect(scheduleCreates[0].body).toContain(`start: ${comm102NewStart}`);
+
+    // 6. Dragging bar horizontally displays "d)" (not "wd)") in bar label while dragging
+    await bar101.scrollIntoViewIfNeeded();
+    const barBox = (await bar101.boundingBox())!;
+    const cx = barBox.x + barBox.width / 2;
+    const cy = barBox.y + barBox.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 56, cy, { steps: 5 });
+    await expect(bar101).toContainText('d)');
+    expect(await bar101.textContent()).not.toContain('wd)');
+    await page.mouse.up();
+    await expect.poll(() => dueUpdates.length).toBe(2);
+
+    // 7. External row duration cell is non-editable (span, not button)
+    await expect(page.locator('span[data-duration-cell="CTRL-42"]')).toBeVisible();
+    await expect(page.locator('button[data-duration-cell="CTRL-42"]')).toHaveCount(0);
 
     expect(errors).toEqual([]);
   });

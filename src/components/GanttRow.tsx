@@ -7,12 +7,15 @@ import { isSafeUrl } from '@/utils/url';
 import { BAR_HEIGHT, CELL_HIT_PAD, computeTaskIndent, ROW_HEIGHT } from '@/utils/ganttLayout';
 import { priorityBadgeClasses, priorityClass, statusDotColorFor } from '@/utils/colors';
 import {
+  addWorkdaysInclusive,
   buildTimeCells,
   computeBarDayRange,
+  countWorkdaysInclusive,
   daysBetween,
   formatDate,
   formatIsoDate,
   isWeekend,
+  MAX_DURATION_WORKDAYS,
   moveTaskDatesPreservingWorkdays,
 } from '@/utils/date';
 import { buildNonWorkSpans, calendarFor, formatDayOffRange } from '@/utils/daysOff';
@@ -25,6 +28,7 @@ import DueDatePicker from './DueDatePicker';
 import PriorityIcon from './PriorityIcon';
 import SingleDatePicker from './SingleDatePicker';
 import StatusIcon from './StatusIcon';
+import { toastError } from './toastStore';
 
 export interface BgCell {
   days: number;
@@ -122,6 +126,17 @@ export default function GanttRow({
     () => (task.startDate ? new Date(task.startDate + 'T00:00:00') : null),
     [task.startDate],
   );
+  const canEditDuration = canDragDue && Boolean(onReschedule) && hasStartDate;
+
+  // Company-wide days off plus this assignee's own: what a bar move or duration math skips over
+  const calendar = useMemo(
+    () => (daysOff && daysOff.length > 0 ? calendarFor(daysOff, task.assignee) : undefined),
+    [daysOff, task.assignee],
+  );
+  const workdays = useMemo(
+    () => (taskStartDate ? countWorkdaysInclusive(taskStartDate, dueDate, calendar) : null),
+    [taskStartDate, dueDate, calendar],
+  );
 
   // What the bar's colour says: how this issue is tracking, not how important it is
   const barState = useMemo(() => scheduleState(task, today), [task, today]);
@@ -159,11 +174,32 @@ export default function GanttRow({
   const titleDoneRef = useRef(false);
   const isEditingTitle = editingTitle && canInlineEdit;
 
+  const [editingDuration, setEditingDuration] = useState(false);
+  const [durationDraft, setDurationDraft] = useState('');
+  const durationInputRef = useRef<HTMLInputElement>(null);
+  const durationButtonRef = useRef<HTMLButtonElement>(null);
+  const durationDoneRef = useRef(false);
+  const pendingDurationFocusRef = useRef(false);
+  const isEditingDuration = editingDuration && canEditDuration && !task.isUnscheduledExternal;
+
   useEffect(() => {
     if (!isEditingTitle) return;
     titleInputRef.current?.focus();
     titleInputRef.current?.select();
   }, [isEditingTitle]);
+
+  useEffect(() => {
+    if (!isEditingDuration) return;
+    durationInputRef.current?.focus();
+    durationInputRef.current?.select();
+  }, [isEditingDuration]);
+
+  useEffect(() => {
+    if (hasStartDate && pendingDurationFocusRef.current) {
+      pendingDurationFocusRef.current = false;
+      durationButtonRef.current?.focus();
+    }
+  }, [hasStartDate]);
 
   const toggleMenu = (kind: 'status' | 'assignee') => {
     if (!canInlineEdit) return;
@@ -247,6 +283,37 @@ export default function GanttRow({
     if (save && inlineEdit && next && next !== task.title) void inlineEdit.renameTask(task.uuid, next);
   };
 
+  const startDurationEdit = () => {
+    if (!canEditDuration) return;
+    setMenu(null);
+    durationDoneRef.current = false;
+    setDurationDraft(String(workdays ?? ''));
+    setEditingDuration(true);
+  };
+
+  const finishDurationEdit = (save: boolean, restoreFocus = false) => {
+    if (durationDoneRef.current) return;
+    durationDoneRef.current = true;
+    setEditingDuration(false);
+    if (restoreFocus) {
+      requestAnimationFrame(() => durationButtonRef.current?.focus());
+    }
+    if (!save || !canEditDuration || !onReschedule || !taskStartDate) return;
+    const raw = durationDraft.trim().replace(/d$/i, '').trim();
+    if (!/^\d+$/.test(raw)) return;
+    const n = Number(raw);
+    if (n < 1) return;
+    if (n > MAX_DURATION_WORKDAYS) {
+      toastError(`Duration cannot exceed ${MAX_DURATION_WORKDAYS} workdays`);
+      return;
+    }
+    if (n === workdays && !task.isDueImplicit) return;
+    const nextDue = formatIsoDate(addWorkdaysInclusive(taskStartDate, n, calendar));
+    if (nextDue !== task.due || task.isDueImplicit) {
+      void onReschedule(task.uuid, nextDue);
+    }
+  };
+
   // Row reorder drag state (HTML5 DnD, initiated from the grip handle only)
   const [rowDragEnabled, setRowDragEnabled] = useState(false);
   const [isRowDragging, setIsRowDragging] = useState(false);
@@ -268,12 +335,6 @@ export default function GanttRow({
     if (isDone || overdue) return dueDate;
     return today <= dueDate ? today : dueDate;
   }, [taskStartDate, isDone, overdue, dueDate, today]);
-
-  // Company-wide days off plus this assignee's own: what a bar move skips over
-  const calendar = useMemo(
-    () => (daysOff && daysOff.length > 0 ? calendarFor(daysOff, task.assignee) : undefined),
-    [daysOff, task.assignee],
-  );
 
   const moveDays = Math.round(moveDelta / dayWidth);
   const movedPreview =
@@ -324,7 +385,7 @@ export default function GanttRow({
     const sLabel = movedPreview.start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     const dLabel = movedPreview.due.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     barLabel =
-      movedPreview.workdays > 0 ? `${sLabel} → ${dLabel} (${movedPreview.workdays}wd)` : `${sLabel} → ${dLabel}`;
+      movedPreview.workdays > 0 ? `${sLabel} → ${dLabel} (${movedPreview.workdays}d)` : `${sLabel} → ${dLabel}`;
   } else if (isMoving && moveDays !== 0) {
     barLabel = `${moveDays > 0 ? '+' : ''}${moveDays}d`;
   } else if (isDone) {
@@ -913,6 +974,107 @@ export default function GanttRow({
             title={dueTitle}
           >
             {dueLabel}
+          </span>
+        );
+      }
+
+      case 'duration': {
+        if (task.isUnscheduledExternal) {
+          return (
+            <span data-duration-cell={task.id} className="text-[11.5px] text-text-muted">
+              —
+            </span>
+          );
+        }
+        if (hasStartDate) {
+          const durationTitle = workdays === 1 ? '1 workday' : `${workdays ?? 0} workdays`;
+          if (isEditingDuration) {
+            return (
+              <input
+                ref={durationInputRef}
+                type="text"
+                inputMode="numeric"
+                data-inline-edit="duration"
+                aria-label={`Duration in workdays for ${task.id}`}
+                value={durationDraft}
+                onChange={(e) => setDurationDraft(e.target.value)}
+                onBlur={() => finishDurationEdit(true, false)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    finishDurationEdit(true, true);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    finishDurationEdit(false, true);
+                  }
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                className="w-full min-w-0 -my-0.5 px-1 py-0.5 rounded bg-bg-primary border border-accent text-[11.5px] font-mono tabular-nums text-text-primary outline-none"
+              />
+            );
+          }
+          if (canEditDuration) {
+            return (
+              <button
+                ref={durationButtonRef}
+                type="button"
+                data-duration-cell={task.id}
+                aria-label={`Edit duration for ${task.id}, currently ${durationTitle}`}
+                title={`${durationTitle} — click to edit`}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  startDurationEdit();
+                }}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+                }}
+                className="-mx-1.5 px-1.5 py-0.5 rounded text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap bg-transparent border-0 cursor-pointer hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                {workdays ?? 0}d
+              </button>
+            );
+          }
+          return (
+            <span
+              data-duration-cell={task.id}
+              className="text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap"
+              title={durationTitle}
+            >
+              {workdays ?? 0}d
+            </span>
+          );
+        }
+        if (canDragStart && onRescheduleStart) {
+          return (
+            <SingleDatePicker
+              taskId={task.id}
+              kind="start"
+              cellAttr="duration"
+              value={null}
+              title="No start date — click to set start date and calculate duration"
+              maxDate={task.due}
+              onChange={(iso) => {
+                if (task.due && iso > task.due) return;
+                pendingDurationFocusRef.current = true;
+                void onRescheduleStart(task.uuid, iso);
+              }}
+            >
+              <span className="text-text-muted">—</span>
+            </SingleDatePicker>
+          );
+        }
+        return (
+          <span
+            data-duration-cell={task.id}
+            className="text-[11.5px] font-mono tabular-nums text-text-muted whitespace-nowrap"
+            title="No start date"
+          >
+            —
           </span>
         );
       }

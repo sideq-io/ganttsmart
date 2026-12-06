@@ -1,6 +1,6 @@
 import type { Filters } from '@/types';
 
-export type ColumnKey = 'task' | 'assignee' | 'status' | 'start' | 'due' | 'priority' | 'progress' | 'id';
+export type ColumnKey = 'task' | 'assignee' | 'status' | 'start' | 'due' | 'duration' | 'priority' | 'progress' | 'id';
 
 export interface ColumnDef {
   key: ColumnKey;
@@ -22,6 +22,7 @@ export const COLUMN_DEFS: ColumnDef[] = [
   { key: 'status', label: 'Status', defaultWidth: 128, minWidth: 90 },
   { key: 'start', label: 'Start', pickerLabel: 'Start date', defaultWidth: 86, minWidth: 70 },
   { key: 'due', label: 'Due', pickerLabel: 'Due date', defaultWidth: 86, minWidth: 70 },
+  { key: 'duration', label: 'Duration', defaultWidth: 80, minWidth: 68 },
   { key: 'priority', label: 'Priority', defaultWidth: 96, minWidth: 80 },
   { key: 'progress', label: 'Sub-issues', pickerLabel: 'Sub-issue progress', defaultWidth: 96, minWidth: 70 },
 ];

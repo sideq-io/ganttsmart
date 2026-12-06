@@ -40,22 +40,46 @@ describe('column definitions', () => {
     expect(DEFAULT_VISIBLE_COLUMNS).toEqual(['id', 'task', 'assignee', 'status', 'due']);
   });
 
+  it('keeps NARROW_COLUMNS as ID and task only', () => {
+    expect(NARROW_COLUMNS).toEqual(['id', 'task']);
+  });
+
   it('places the ID column before the task column', () => {
     const keys = COLUMN_DEFS.map((c) => c.key);
     expect(keys[0]).toBe('id');
     expect(keys.indexOf('id')).toBeLessThan(keys.indexOf('task'));
   });
 
-  it('offers start date, priority and sub-issue progress as extras (Project column removed)', () => {
+  it('offers start date, duration, priority and sub-issue progress as extras (Project column removed)', () => {
     const optional = COLUMN_DEFS.filter((c) => !DEFAULT_VISIBLE_COLUMNS.includes(c.key)).map((c) => c.key);
-    expect(optional).toEqual(['start', 'priority', 'progress']);
+    expect(optional).toEqual(['start', 'duration', 'priority', 'progress']);
     expect(COLUMN_DEFS.some((c) => (c.key as string) === 'project')).toBe(false);
+  });
+
+  it('defines duration with expected label, widths, and canonical position', () => {
+    expect(COLUMN_DEFS.find((c) => c.key === 'duration')).toEqual({
+      key: 'duration',
+      label: 'Duration',
+      defaultWidth: 80,
+      minWidth: 68,
+    });
+    const keys = COLUMN_DEFS.map((c) => c.key);
+    expect(keys.indexOf('duration')).toBe(keys.indexOf('due') + 1);
   });
 });
 
 describe('normalizeVisibleColumns', () => {
   it('keeps the canonical order regardless of the order chosen', () => {
     expect(normalizeVisibleColumns(['id', 'due', 'task', 'assignee'])).toEqual(['id', 'task', 'assignee', 'due']);
+  });
+
+  it('places duration in canonical order', () => {
+    expect(normalizeVisibleColumns(['duration', 'task', 'due', 'progress'])).toEqual([
+      'task',
+      'due',
+      'duration',
+      'progress',
+    ]);
   });
 
   it('always keeps the task column', () => {

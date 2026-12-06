@@ -338,7 +338,7 @@ test.describe('GanttSmart GCP app', () => {
     await page.mouse.down();
     await page.mouse.move(startX + 56, startY, { steps: 4 });
     // The live preview already shows the calendar-aware result
-    await expect(bar).toContainText('(2wd)');
+    await expect(bar).toContainText('(2d)');
     await page.mouse.up();
 
     await expect.poll(() => dueUpdates).toEqual([{ id: 'uuid-231', dueDate: isoOffsetDays(mon + 4) }]);

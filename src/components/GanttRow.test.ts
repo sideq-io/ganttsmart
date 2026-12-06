@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TaskBaseline } from '@/backend/types';
 import type { Task } from '@/types';
 import { DEFAULT_COLUMN_WIDTHS, DEFAULT_VISIBLE_COLUMNS } from '@/utils/scheduleColumns';
@@ -191,5 +191,90 @@ describe('GanttRow - External task Issue cell', () => {
     expect(html).not.toContain('>Billing Platform<');
     expect(html).not.toContain('External project — click to open project');
     expect(html).toContain('External Dependency');
+  });
+});
+
+describe('GanttRow - Duration cell', () => {
+  it('renders Nd as an editable button when startDate and onReschedule are present', () => {
+    // 2026-05-05 (Tue) to 2026-05-15 (Fri) = 9 workdays
+    const task = makeTask({ startDate: '2026-05-05', due: '2026-05-15' });
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        visibleColumns: ['id', 'task', 'duration'],
+        onReschedule: vi.fn(async () => {}),
+      }),
+    );
+
+    expect(html).toContain('<button');
+    expect(html).toContain('data-duration-cell="ENG-1"');
+    expect(html).toContain('>9d</button>');
+  });
+
+  it('renders Nd as a plain span when read-only', () => {
+    const task = makeTask({ startDate: '2026-05-05', due: '2026-05-15' });
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        visibleColumns: ['id', 'task', 'duration'],
+        onReschedule: vi.fn(async () => {}),
+        isExternalReadOnly: true,
+      }),
+    );
+
+    expect(html).toContain('<span data-duration-cell="ENG-1"');
+    expect(html).toContain('>9d</span>');
+    expect(html).not.toContain('<button type="button" data-duration-cell');
+  });
+
+  it('renders SingleDatePicker trigger with data-duration-cell when startDate is missing and onRescheduleStart is present', () => {
+    const task = makeTask({ startDate: null, due: '2026-05-15' });
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        visibleColumns: ['id', 'task', 'duration'],
+        onRescheduleStart: vi.fn(async () => {}),
+      }),
+    );
+
+    expect(html).toContain('data-duration-cell="ENG-1"');
+    expect(html).toContain('aria-label="Set start date to calculate duration for ENG-1"');
+    expect(html).toContain('>—</span></button>');
+    expect(html).not.toContain('data-start-cell="ENG-1"');
+  });
+
+  it('renders plain — span when startDate is missing and row is read-only', () => {
+    const task = makeTask({ startDate: null, due: '2026-05-15' });
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        visibleColumns: ['id', 'task', 'duration'],
+      }),
+    );
+
+    expect(html).toContain('<span data-duration-cell="ENG-1"');
+    expect(html).toContain('>—</span>');
+    expect(html).not.toContain('aria-haspopup="dialog"');
+  });
+
+  it('renders plain — span for unscheduled external tasks even when handlers are provided', () => {
+    const task = makeTask({ startDate: null, isExternal: true, isUnscheduledExternal: true });
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        visibleColumns: ['id', 'task', 'duration'],
+        onRescheduleStart: vi.fn(async () => {}),
+        onReschedule: vi.fn(async () => {}),
+      }),
+    );
+
+    expect(html).toContain('<span data-duration-cell="ENG-1"');
+    expect(html).toContain('>—</span>');
+    expect(html).not.toContain('aria-haspopup="dialog"');
   });
 });

@@ -8,6 +8,7 @@ import {
   entryAppliesTo,
   formatIsoDate,
   isNonWorkDay,
+  MAX_DURATION_WORKDAYS,
   MAX_NON_WORK_SCAN_DAYS,
   moveTaskDatesPreservingWorkdays,
   snapToWorkday,
@@ -281,5 +282,104 @@ describe('custom non-work days (days off)', () => {
     const snapped = snapToWorkday(start, 1, long);
     expect(snapped.getTime()).toBeGreaterThan(end.getTime());
     expect(isNonWorkDay(snapped, long)).toBe(false);
+  });
+
+  it('exports MAX_DURATION_WORKDAYS equal to 3650', () => {
+    expect(MAX_DURATION_WORKDAYS).toBe(3650);
+  });
+
+  it('countWorkdaysInclusive matches brute-force counting across DST transitions', () => {
+    function bruteForceCountWorkdays(start: Date, end: Date, cal?: WorkCalendar): number {
+      const s = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+      const e = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+      let count = 0;
+      const cur = new Date(s);
+      while (cur <= e) {
+        if (!isNonWorkDay(cur, cal)) count++;
+        cur.setDate(cur.getDate() + 1);
+      }
+      return count;
+    }
+
+    // US DST spring-forward: Sunday 2026-03-08
+    expect(countWorkdaysInclusive(d('2026-03-07'), d('2026-03-10'))).toBe(
+      bruteForceCountWorkdays(d('2026-03-07'), d('2026-03-10')),
+    );
+    expect(countWorkdaysInclusive(d('2026-03-07'), d('2026-03-10'))).toBe(2);
+
+    // US DST fall-back: Sunday 2026-11-01
+    expect(countWorkdaysInclusive(d('2026-10-31'), d('2026-11-03'))).toBe(
+      bruteForceCountWorkdays(d('2026-10-31'), d('2026-11-03')),
+    );
+    expect(countWorkdaysInclusive(d('2026-10-31'), d('2026-11-03'))).toBe(2);
+
+    // DST spans with non-work day entries inside
+    const dstCal: WorkCalendar = {
+      assignee: 'Alex',
+      entries: [
+        { startDate: '2026-03-09', endDate: '2026-03-09' },
+        { startDate: '2026-11-02', endDate: '2026-11-02', assigneeName: 'alex' },
+      ],
+    };
+    expect(countWorkdaysInclusive(d('2026-03-07'), d('2026-03-10'), dstCal)).toBe(
+      bruteForceCountWorkdays(d('2026-03-07'), d('2026-03-10'), dstCal),
+    );
+    expect(countWorkdaysInclusive(d('2026-10-31'), d('2026-11-03'), dstCal)).toBe(
+      bruteForceCountWorkdays(d('2026-10-31'), d('2026-11-03'), dstCal),
+    );
+  });
+
+  it('countWorkdaysInclusive handles overlapping, duplicate, clamped, and multi-month / 3650-workday ranges', () => {
+    function bruteForceCountWorkdays(start: Date, end: Date, cal?: WorkCalendar): number {
+      const s = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+      const e = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+      let count = 0;
+      const cur = new Date(s);
+      while (cur <= e) {
+        if (!isNonWorkDay(cur, cal)) count++;
+        cur.setDate(cur.getDate() + 1);
+      }
+      return count;
+    }
+
+    const complexCal: WorkCalendar = {
+      assignee: 'Alex',
+      entries: [
+        // Extends before start and overlaps inside
+        { startDate: '2026-10-28', endDate: '2026-11-04' },
+        // Duplicate of part of the first range + extends slightly
+        { startDate: '2026-11-02', endDate: '2026-11-05', assigneeName: '  ALEX ' },
+        // Exact duplicate
+        { startDate: '2026-11-02', endDate: '2026-11-05', assigneeName: 'Alex' },
+        // Different assignee (must be ignored)
+        { startDate: '2026-11-10', endDate: '2026-11-13', assigneeName: 'Sam' },
+        // Weekend-only off entry (must subtract 0 weekdays)
+        { startDate: '2026-11-14', endDate: '2026-11-15' },
+        // Extends past end
+        { startDate: '2026-11-26', endDate: '2026-12-05' },
+        // Completely outside range (before and after)
+        { startDate: '2026-09-01', endDate: '2026-09-10' },
+        { startDate: '2027-01-01', endDate: '2027-01-05' },
+      ],
+    };
+
+    // Single month with overlapping, duplicate, and boundary-clamped entries
+    expect(countWorkdaysInclusive(d('2026-11-01'), d('2026-11-30'), complexCal)).toBe(
+      bruteForceCountWorkdays(d('2026-11-01'), d('2026-11-30'), complexCal),
+    );
+
+    // Multi-month range across year boundary
+    expect(countWorkdaysInclusive(d('2026-10-15'), d('2027-02-15'), complexCal)).toBe(
+      bruteForceCountWorkdays(d('2026-10-15'), d('2027-02-15'), complexCal),
+    );
+
+    // 3650 workdays (730 full weeks = 5110 calendar days)
+    const start3650 = d('2026-01-05'); // Monday
+    const end3650 = addDays(start3650, 730 * 7 - 1); // Sunday 730 weeks later
+    expect(countWorkdaysInclusive(start3650, end3650)).toBe(MAX_DURATION_WORKDAYS);
+
+    // Weekend-only and inverted ranges with calendar
+    expect(countWorkdaysInclusive(d('2026-11-14'), d('2026-11-15'), complexCal)).toBe(0);
+    expect(countWorkdaysInclusive(d('2026-11-30'), d('2026-11-01'), complexCal)).toBe(0);
   });
 });

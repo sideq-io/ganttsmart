@@ -52,6 +52,7 @@ export interface WorkCalendar {
  * instead of looping for ages.
  */
 export const MAX_NON_WORK_SCAN_DAYS = 3660;
+export const MAX_DURATION_WORKDAYS = 3650;
 
 /** Whether a custom entry (not the weekend) takes `isoDate` off for a person. */
 export function entryAppliesTo(entry: NonWorkDayRange, isoDate: string, assignee?: string | null): boolean {
@@ -92,19 +93,75 @@ export function snapToWorkday(date: Date, direction: 1 | -1, calendar?: WorkCale
   return d;
 }
 
+function parseIsoLocal(iso: string): Date {
+  const [y, m, day] = iso.split('-').map(Number);
+  return new Date(y, m - 1, day);
+}
+
+function countWeekdaysInclusive(s: Date, e: Date): number {
+  const totalDays = daysBetween(s, e) + 1;
+  if (totalDays <= 0) return 0;
+  const fullWeeks = Math.floor(totalDays / 7);
+  let weekdays = fullWeeks * 5;
+  const rem = totalDays % 7;
+  const startDay = s.getDay();
+  for (let i = 0; i < rem; i++) {
+    const dow = (startDay + i) % 7;
+    if (dow !== 0 && dow !== 6) weekdays++;
+  }
+  return weekdays;
+}
+
 /** Count workdays between `start` and `end` inclusive. Returns 0 if `end < start`. */
 export function countWorkdaysInclusive(start: Date, end: Date, calendar?: WorkCalendar): number {
   const s = new Date(start.getFullYear(), start.getMonth(), start.getDate());
   const e = new Date(end.getFullYear(), end.getMonth(), end.getDate());
   if (e < s) return 0;
 
-  let count = 0;
-  const cursor = new Date(s);
-  while (cursor <= e) {
-    if (!isNonWorkDay(cursor, calendar)) count++;
-    cursor.setDate(cursor.getDate() + 1);
+  if (!calendar || calendar.entries.length === 0) {
+    return countWeekdaysInclusive(s, e);
   }
-  return count;
+
+  const startIso = formatIsoDate(s);
+  const endIso = formatIsoDate(e);
+  const targetAssignee = (calendar.assignee ?? '').trim().toLowerCase();
+
+  const intervals: Array<{ start: string; end: string }> = [];
+  for (const entry of calendar.entries) {
+    if (entry.assigneeName && entry.assigneeName.trim().toLowerCase() !== targetAssignee) {
+      continue;
+    }
+    const clampedStart = entry.startDate > startIso ? entry.startDate : startIso;
+    const clampedEnd = entry.endDate < endIso ? entry.endDate : endIso;
+    if (clampedStart <= clampedEnd) {
+      intervals.push({ start: clampedStart, end: clampedEnd });
+    }
+  }
+
+  if (intervals.length === 0) {
+    return countWeekdaysInclusive(s, e);
+  }
+
+  intervals.sort((a, b) =>
+    a.start < b.start ? -1 : a.start > b.start ? 1 : a.end < b.end ? -1 : a.end > b.end ? 1 : 0,
+  );
+
+  const merged: Array<{ start: string; end: string }> = [intervals[0]];
+  for (let i = 1; i < intervals.length; i++) {
+    const next = intervals[i];
+    const cur = merged[merged.length - 1];
+    if (next.start <= cur.end) {
+      if (next.end > cur.end) cur.end = next.end;
+    } else {
+      merged.push(next);
+    }
+  }
+
+  let result = countWeekdaysInclusive(s, e);
+  for (const iv of merged) {
+    result -= countWeekdaysInclusive(parseIsoLocal(iv.start), parseIsoLocal(iv.end));
+  }
+  return Math.max(0, result);
 }
 
 /**

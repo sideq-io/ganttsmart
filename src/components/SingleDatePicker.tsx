@@ -7,6 +7,7 @@ import { formatIsoDate } from '@/utils/date';
 interface Props {
   taskId: string;
   kind: 'due' | 'start';
+  cellAttr?: 'due' | 'start' | 'duration';
   /** Current date, YYYY-MM-DD or null */
   value: string | null;
   title: string;
@@ -31,6 +32,7 @@ const VIEWPORT_MARGIN = 8;
 export default function SingleDatePicker({
   taskId,
   kind,
+  cellAttr,
   value,
   title,
   color,
@@ -59,7 +61,13 @@ export default function SingleDatePicker({
   }, [maxDate, minDate]);
 
   const isDue = kind === 'due';
-  const triggerLabel = isDue ? `Edit due date for ${taskId}` : `Edit start date for ${taskId}`;
+  const attrKind = cellAttr ?? kind;
+  const triggerLabel =
+    cellAttr === 'duration'
+      ? `Set start date to calculate duration for ${taskId}`
+      : isDue
+        ? `Edit due date for ${taskId}`
+        : `Edit start date for ${taskId}`;
   const popoverLabel = isDue ? `Due date for ${taskId}` : `Start date for ${taskId}`;
   const popoverKind = isDue ? 'due-date' : 'start-date';
   const triggerTitle = title.includes('click to')
@@ -73,8 +81,9 @@ export default function SingleDatePicker({
       <button
         ref={triggerRef}
         type="button"
-        data-due-cell={isDue ? taskId : undefined}
-        data-start-cell={!isDue ? taskId : undefined}
+        data-due-cell={attrKind === 'due' ? taskId : undefined}
+        data-start-cell={attrKind === 'start' ? taskId : undefined}
+        data-duration-cell={attrKind === 'duration' ? taskId : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={triggerLabel}
