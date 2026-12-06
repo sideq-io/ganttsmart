@@ -1,5 +1,17 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AssignableUser, InlineEditHandlers, DayOff, Task, TimeScale, WorkflowState } from '@/types';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  PRIORITY_MAP,
+  type AssignableUser,
+  type DayOff,
+  type GanttRowItem,
+  type InitiativeStatus,
+  type InlineEditHandlers,
+  type ProjectStatus,
+  type RowInlineEditHandlers,
+  type Task,
+  type TimeScale,
+  type WorkflowState,
+} from '@/types';
 import type { TaskBaseline } from '@/hooks/usePlanningHistory';
 import { getColumnDef, type ColumnKey, type ColumnWidths } from '@/utils/scheduleColumns';
 import { Avatar } from '@/utils/avatar';
@@ -7,19 +19,30 @@ import { isSafeUrl } from '@/utils/url';
 import { BAR_HEIGHT, CELL_HIT_PAD, computeTaskIndent, ROW_HEIGHT } from '@/utils/ganttLayout';
 import { priorityBadgeClasses, priorityClass, statusDotColorFor } from '@/utils/colors';
 import {
+  addDays,
   addWorkdaysInclusive,
-  buildTimeCells,
   computeBarDayRange,
   countWorkdaysInclusive,
   daysBetween,
-  formatDate,
+  formatDateCompact,
   formatIsoDate,
-  isWeekend,
   MAX_DURATION_WORKDAYS,
   moveTaskDatesPreservingWorkdays,
 } from '@/utils/date';
 import { buildNonWorkSpans, calendarFor, formatDayOffRange } from '@/utils/daysOff';
-import { scheduleState, scheduleStateClass } from '@/utils/scheduleState';
+import {
+  assignMilestoneLanes,
+  classifyMilestones,
+  estimateMilestoneWidth,
+  isMilestoneLabelFlipped,
+  type ClassifiedMilestone,
+} from '@/utils/milestones';
+import {
+  normalizeInitiativeStatusType,
+  normalizeProjectStatusType,
+  scheduleState,
+  scheduleStateClass,
+} from '@/utils/scheduleState';
 import { isTaskDone } from '@/utils/tasks';
 import { findWorkflowStateForTask, sortWorkflowStatesForMenu } from '@/utils/workflowStates';
 import CellMenu, { type CellMenuOption } from './CellMenu';
@@ -31,14 +54,12 @@ import SingleDatePicker from './SingleDatePicker';
 import StatusIcon from './StatusIcon';
 import { toastError } from './toastStore';
 
-export interface BgCell {
-  days: number;
-  isWeekend: boolean;
-  isToday: boolean;
-}
+const INITIATIVE_STATUSES: InitiativeStatus[] = ['Proposed', 'Planned', 'Active', 'Completed', 'Canceled'];
+const PRIORITY_LEVELS = [1, 2, 3, 4, 0] as const;
 
 interface Props {
-  task: Task;
+  task?: Task;
+  row?: GanttRowItem;
   chartStart: Date;
   totalDays: number;
   today: Date;
@@ -51,8 +72,22 @@ interface Props {
   onReschedule?: (taskUuid: string, newDueDate: string) => Promise<void>;
   onRescheduleStart?: (taskUuid: string, newStartDate: string | null) => Promise<void>;
   onRescheduleRange?: (taskUuid: string, newDueDate: string, newStartDate: string | null) => Promise<void>;
-  /** Enables the status/assignee dropdowns and double-click title rename (never for read-only rows) */
+  onRescheduleRow?: (row: GanttRowItem, newDueDate: string) => Promise<void>;
+  onRescheduleStartRow?: (row: GanttRowItem, newStartDate: string | null) => Promise<void>;
+  onRescheduleRangeRow?: (row: GanttRowItem, newDueDate: string, newStartDate: string | null) => Promise<void>;
+  /** Enables the status/assignee/priority dropdowns and double-click title rename (never for read-only rows) */
   inlineEdit?: InlineEditHandlers;
+  rowInlineEdit?: RowInlineEditHandlers;
+  onOpenDetail?: (row: GanttRowItem) => void;
+  showInlineMilestones?: boolean;
+  onMilestoneMouseDown?: (
+    e: React.MouseEvent,
+    milestone: ClassifiedMilestone & { dayOffset: number },
+    allowDrag: boolean,
+  ) => void;
+  onMilestoneClick?: (milestone: ClassifiedMilestone) => void;
+  activeMilestoneDrag?: { id: string; delta: number } | null;
+  multiYear?: boolean;
   onConnectStart?: (taskId: string, direction: 'blocks' | 'blockedBy', e: React.MouseEvent) => void;
   allKnownTasks?: Task[];
   taskByIdMap?: ReadonlyMap<string, Task>;
@@ -77,19 +112,144 @@ interface Props {
   collapsed?: boolean;
   /** The chevron is shown but inert — every matching row is revealed while filtering */
   toggleLocked?: boolean;
-  onToggleCollapse?: (taskId: string) => void;
+  onToggleCollapse?: (rowKey: string) => void;
   /** Force narrow-viewport layout rules (e.g. mobile 200px Issue column) */
   isNarrow?: boolean;
   /** Days off: shaded on the row and skipped by workday math for this task's assignee */
   daysOff?: DayOff[];
-  /** Precomputed timeline grid cells shared across rows */
-  bgCells?: BgCell[];
 }
 
 const REORDER_MIME = 'application/x-gantt-task';
 
-export default function GanttRow({
+function sameStringArray(a?: readonly string[], b?: readonly string[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameMilestones(a?: GanttRowItem['milestones'], b?: GanttRowItem['milestones']): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].name !== b[i].name ||
+      a[i].targetDate !== b[i].targetDate ||
+      a[i].effectiveTargetDate !== b[i].effectiveTargetDate
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameRowContent(a?: GanttRowItem, b?: GanttRowItem): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.rowKey === b.rowKey &&
+    a.kind === b.kind &&
+    a.id === b.id &&
+    a.uuid === b.uuid &&
+    a.title === b.title &&
+    a.description === b.description &&
+    a.startDate === b.startDate &&
+    a.due === b.due &&
+    a.isStartImplicit === b.isStartImplicit &&
+    a.isDueImplicit === b.isDueImplicit &&
+    a.isUnscheduled === b.isUnscheduled &&
+    a.status === b.status &&
+    a.statusType === b.statusType &&
+    a.statusId === b.statusId &&
+    a.health === b.health &&
+    a.priorityVal === b.priorityVal &&
+    a.priority === b.priority &&
+    a.assignee === b.assignee &&
+    a.assigneeId === b.assigneeId &&
+    a.url === b.url &&
+    a.depth === b.depth &&
+    a.childCount === b.childCount &&
+    a.isExpandable === b.isExpandable &&
+    a.isExpanded === b.isExpanded &&
+    a.isLoadingChildren === b.isLoadingChildren &&
+    a.progress === b.progress &&
+    a.totalChildren === b.totalChildren &&
+    a.completedChildren === b.completedChildren &&
+    a.isExternal === b.isExternal &&
+    a.isUnscheduledExternal === b.isUnscheduledExternal &&
+    sameMilestones(a.milestones, b.milestones) &&
+    sameStringArray(a.blocks, b.blocks) &&
+    sameStringArray(a.blockedBy, b.blockedBy)
+  );
+}
+
+function areGanttRowPropsEqual(prev: Props, next: Props): boolean {
+  if (
+    prev.task !== next.task ||
+    !sameRowContent(prev.row, next.row) ||
+    prev.chartStart.getTime() !== next.chartStart.getTime() ||
+    prev.totalDays !== next.totalDays ||
+    prev.today.getTime() !== next.today.getTime() ||
+    prev.dayWidth !== next.dayWidth ||
+    prev.timeScale !== next.timeScale ||
+    prev.visibleColumns !== next.visibleColumns ||
+    prev.colWidths !== next.colWidths ||
+    prev.stickyOffsets !== next.stickyOffsets ||
+    prev.lastFrozenColumn !== next.lastFrozenColumn ||
+    prev.onReschedule !== next.onReschedule ||
+    prev.onRescheduleStart !== next.onRescheduleStart ||
+    prev.onRescheduleRange !== next.onRescheduleRange ||
+    prev.onRescheduleRow !== next.onRescheduleRow ||
+    prev.onRescheduleStartRow !== next.onRescheduleStartRow ||
+    prev.onRescheduleRangeRow !== next.onRescheduleRangeRow ||
+    prev.inlineEdit !== next.inlineEdit ||
+    prev.rowInlineEdit !== next.rowInlineEdit ||
+    prev.onOpenDetail !== next.onOpenDetail ||
+    prev.showInlineMilestones !== next.showInlineMilestones ||
+    prev.onMilestoneMouseDown !== next.onMilestoneMouseDown ||
+    prev.onMilestoneClick !== next.onMilestoneClick ||
+    prev.activeMilestoneDrag?.id !== next.activeMilestoneDrag?.id ||
+    prev.activeMilestoneDrag?.delta !== next.activeMilestoneDrag?.delta ||
+    prev.multiYear !== next.multiYear ||
+    prev.onConnectStart !== next.onConnectStart ||
+    prev.onCreateRelationsByIdentifiers !== next.onCreateRelationsByIdentifiers ||
+    prev.onRemoveRelation !== next.onRemoveRelation ||
+    prev.isConnecting !== next.isConnecting ||
+    !sameStringArray(prev.depViolation, next.depViolation) ||
+    prev.baseline !== next.baseline ||
+    prev.onReorder !== next.onReorder ||
+    prev.isExternalReadOnly !== next.isExternalReadOnly ||
+    prev.isHighlighted !== next.isHighlighted ||
+    prev.depth !== next.depth ||
+    prev.childCount !== next.childCount ||
+    prev.showTreeGutter !== next.showTreeGutter ||
+    prev.collapsed !== next.collapsed ||
+    prev.toggleLocked !== next.toggleLocked ||
+    prev.onToggleCollapse !== next.onToggleCollapse ||
+    prev.isNarrow !== next.isNarrow ||
+    prev.daysOff !== next.daysOff
+  ) {
+    return false;
+  }
+
+  const kind = next.row?.kind ?? 'issue';
+  const blocksLen =
+    (next.row?.blocks.length ?? next.task?.blocks.length ?? 0) +
+    (next.row?.blockedBy.length ?? next.task?.blockedBy.length ?? 0);
+  if ((kind === 'issue' && blocksLen > 0) || (next.showInlineMilestones && kind === 'project')) {
+    if (prev.allKnownTasks !== next.allKnownTasks || prev.taskByIdMap !== next.taskByIdMap) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const GanttRow = memo(function GanttRow({
   task,
+  row,
   chartStart,
   totalDays,
   today,
@@ -102,7 +262,17 @@ export default function GanttRow({
   onReschedule,
   onRescheduleStart,
   onRescheduleRange,
+  onRescheduleRow,
+  onRescheduleStartRow,
+  onRescheduleRangeRow,
   inlineEdit,
+  rowInlineEdit,
+  onOpenDetail,
+  showInlineMilestones = false,
+  onMilestoneMouseDown,
+  onMilestoneClick,
+  activeMilestoneDrag,
+  multiYear,
   onConnectStart,
   allKnownTasks,
   taskByIdMap,
@@ -114,53 +284,142 @@ export default function GanttRow({
   onReorder,
   isExternalReadOnly = false,
   isHighlighted = false,
-  depth = 0,
-  childCount = 0,
+  depth: depthProp,
+  childCount: childCountProp,
   showTreeGutter = false,
-  collapsed = false,
+  collapsed: collapsedProp,
   toggleLocked = false,
   onToggleCollapse,
   isNarrow: isNarrowProp,
   daysOff,
-  bgCells: bgCellsProp,
 }: Props) {
-  const canDragDue = Boolean(onReschedule) && !isExternalReadOnly;
-  const canDragStart = Boolean(onRescheduleStart) && !isExternalReadOnly;
-  const canConnect = Boolean(onConnectStart) && !isExternalReadOnly;
-  const canInlineEdit = Boolean(inlineEdit) && !isExternalReadOnly;
-  const canEditDeps =
-    Boolean(inlineEdit && onCreateRelationsByIdentifiers && onRemoveRelation) &&
-    !isExternalReadOnly &&
-    !task.isExternal;
-  const isDone = isTaskDone(task);
-  const pCls = priorityClass(task.priorityVal);
-  const dueDate = useMemo(() => new Date(task.due + 'T00:00:00'), [task.due]);
-  const daysLeft = daysBetween(today, dueDate);
-  const overdue = daysLeft < 0;
+  const item = useMemo<GanttRowItem>(() => {
+    if (row) return row;
+    if (!task) {
+      throw new Error('GanttRow requires either `row` or `task` prop');
+    }
+    return {
+      rowKey: task.id,
+      kind: 'issue',
+      id: task.id,
+      uuid: task.uuid,
+      title: task.title,
+      description: task.description,
+      startDate: task.startDate,
+      due: task.due,
+      isDueImplicit: task.isDueImplicit,
+      status: task.status,
+      statusType: task.statusType,
+      priorityVal: task.priorityVal,
+      priority: task.priority,
+      assignee: task.assignee,
+      assigneeId: task.assigneeId ?? null,
+      url: task.url,
+      depth: depthProp ?? 0,
+      childCount: childCountProp ?? 0,
+      isExpandable: (childCountProp ?? 0) > 0,
+      isExpanded: !(collapsedProp ?? false),
+      teamId: task.teamId,
+      projectId: task.projectId ?? null,
+      projectName: task.projectName ?? null,
+      blocks: task.blocks,
+      blockedBy: task.blockedBy,
+      progress: task.progress,
+      totalChildren: task.totalChildren,
+      completedChildren: task.completedChildren,
+      completedAt: task.completedAt,
+      isExternal: task.isExternal,
+      isUnscheduledExternal: task.isUnscheduledExternal,
+    };
+  }, [row, task, depthProp, childCountProp, collapsedProp]);
 
-  const hasStartDate = !!task.startDate;
-  const taskStartDate = useMemo(
-    () => (task.startDate ? new Date(task.startDate + 'T00:00:00') : null),
-    [task.startDate],
+  const effectiveDepth = depthProp ?? item.depth;
+  const effectiveChildCount = childCountProp ?? item.childCount;
+  const effectiveCollapsed = collapsedProp ?? !item.isExpanded;
+  const effectiveIsExpandable = item.isExpandable || effectiveChildCount > 0;
+  const isIssueRow = item.kind === 'issue';
+  const cellAttrId = isIssueRow ? item.id : item.rowKey;
+
+  const hasReschedule = Boolean(onRescheduleRow || onReschedule);
+  const hasRescheduleStart = Boolean(onRescheduleStartRow || onRescheduleStart);
+  const hasRescheduleRange = Boolean(onRescheduleRangeRow || onRescheduleRange);
+
+  const canDragDue = hasReschedule && !isExternalReadOnly && !item.isUnscheduledExternal;
+  const canDragStart = hasRescheduleStart && !isExternalReadOnly && !item.isUnscheduledExternal;
+  const canConnect = Boolean(onConnectStart) && isIssueRow && !isExternalReadOnly && !item.isExternal;
+  const canInlineEdit = Boolean(rowInlineEdit || inlineEdit) && !isExternalReadOnly && !item.isUnscheduledExternal;
+  const canEditDeps =
+    Boolean((rowInlineEdit || inlineEdit) && onCreateRelationsByIdentifiers && onRemoveRelation) &&
+    isIssueRow &&
+    !isExternalReadOnly &&
+    !item.isExternal;
+
+  const triggerReschedule = useCallback(
+    (newDueDate: string) => {
+      if (onRescheduleRow) return onRescheduleRow(item, newDueDate);
+      if (onReschedule) return onReschedule(item.uuid, newDueDate);
+      return undefined;
+    },
+    [onRescheduleRow, onReschedule, item],
   );
-  const canEditDuration = canDragDue && Boolean(onReschedule) && hasStartDate;
+
+  const triggerRescheduleStart = useCallback(
+    (newStartDate: string | null) => {
+      if (onRescheduleStartRow) return onRescheduleStartRow(item, newStartDate);
+      if (onRescheduleStart) return onRescheduleStart(item.uuid, newStartDate);
+      return undefined;
+    },
+    [onRescheduleStartRow, onRescheduleStart, item],
+  );
+
+  const triggerRescheduleRange = useCallback(
+    (newDueDate: string, newStartDate: string | null) => {
+      if (onRescheduleRangeRow) return onRescheduleRangeRow(item, newDueDate, newStartDate);
+      if (onRescheduleRange) return onRescheduleRange(item.uuid, newDueDate, newStartDate);
+      return undefined;
+    },
+    [onRescheduleRangeRow, onRescheduleRange, item],
+  );
+
+  const isDone = isTaskDone(item);
+  const pCls = priorityClass(item.priorityVal);
+  const hasDueDate = Boolean(item.due);
+  const dueDate = useMemo(() => (item.due ? new Date(item.due + 'T00:00:00') : null), [item.due]);
+  const daysLeft = dueDate ? daysBetween(today, dueDate) : 0;
+  const overdue = dueDate ? daysLeft < 0 : false;
+
+  const hasStartDate = !!item.startDate;
+  const itemStartDate = useMemo(
+    () => (item.startDate ? new Date(item.startDate + 'T00:00:00') : null),
+    [item.startDate],
+  );
+  const canEditDuration = canDragDue && hasReschedule && hasStartDate && hasDueDate;
+
+  const includeYear = Boolean(multiYear || chartStart.getFullYear() !== today.getFullYear());
+  const todayYear = today.getFullYear();
+  const formatCompactDateObj = (d: Date) =>
+    formatDateCompact(formatIsoDate(d), includeYear || d.getFullYear() !== todayYear);
+  const formatCompactIso = (iso: string) => {
+    const d = new Date(iso + 'T00:00:00');
+    return formatDateCompact(iso, includeYear || d.getFullYear() !== todayYear);
+  };
 
   // Company-wide days off plus this assignee's own: what a bar move or duration math skips over
   const calendar = useMemo(
-    () => (daysOff && daysOff.length > 0 ? calendarFor(daysOff, task.assignee) : undefined),
-    [daysOff, task.assignee],
+    () => (daysOff && daysOff.length > 0 ? calendarFor(daysOff, item.assignee) : undefined),
+    [daysOff, item.assignee],
   );
   const workdays = useMemo(
-    () => (taskStartDate ? countWorkdaysInclusive(taskStartDate, dueDate, calendar) : null),
-    [taskStartDate, dueDate, calendar],
+    () => (itemStartDate && dueDate ? countWorkdaysInclusive(itemStartDate, dueDate, calendar) : null),
+    [itemStartDate, dueDate, calendar],
   );
   const depViolationSet = useMemo(
     () => (depViolation && depViolation.length > 0 ? new Set(depViolation) : null),
     [depViolation],
   );
 
-  // What the bar's colour says: how this issue is tracking, not how important it is
-  const barState = useMemo(() => scheduleState(task, today), [task, today]);
+  // What the bar's colour says: how this item is tracking, not how important it is
+  const barState = useMemo(() => scheduleState(item, today), [item, today]);
 
   // Drag state — due date (right edge)
   const [dragDelta, setDragDelta] = useState(0);
@@ -177,18 +436,21 @@ export default function GanttRow({
   const [isMoving, setIsMoving] = useState(false);
   const moveRef = useRef<{ startX: number } | null>(null);
   const didDragRef = useRef(false);
+  const milestoneDragTrackRef = useRef<{ startX: number; didDrag: boolean } | null>(null);
 
   const isAnyDrag = isDragging || isDraggingStart || isMoving;
 
   // Inline cell editing: status/assignee/dependency dropdowns (portaled menus), title rename, duration edit
-  const [menu, setMenu] = useState<'status' | 'assignee' | 'blockedBy' | 'blocks' | null>(null);
+  const [menu, setMenu] = useState<'status' | 'assignee' | 'priority' | 'blockedBy' | 'blocks' | null>(null);
   const [menuErrors, setMenuErrors] = useState<{ status: string; assignee: string }>({ status: '', assignee: '' });
   const menuLoadIdRef = useRef({ status: 0, assignee: 0 });
   const [teamStates, setTeamStates] = useState<WorkflowState[] | null>(null);
+  const [projectStatuses, setProjectStatuses] = useState<ProjectStatus[] | null>(null);
   const [teamUsers, setTeamUsers] = useState<AssignableUser[] | null>(null);
   const statusAnchorRef = useRef<HTMLDivElement>(null);
   const issueStatusAnchorRef = useRef<HTMLButtonElement>(null);
   const assigneeAnchorRef = useRef<HTMLDivElement>(null);
+  const priorityAnchorRef = useRef<HTMLDivElement>(null);
   const blockedByAnchorRef = useRef<HTMLDivElement>(null);
   const blocksAnchorRef = useRef<HTMLDivElement>(null);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -203,7 +465,7 @@ export default function GanttRow({
   const durationButtonRef = useRef<HTMLButtonElement>(null);
   const durationDoneRef = useRef(false);
   const pendingDurationFocusRef = useRef(false);
-  const isEditingDuration = editingDuration && canEditDuration && !task.isUnscheduledExternal;
+  const isEditingDuration = editingDuration && canEditDuration && !item.isUnscheduledExternal;
 
   useEffect(() => {
     if (!isEditingTitle) return;
@@ -238,11 +500,24 @@ export default function GanttRow({
       if (menuLoadIdRef.current[kind] !== loadId) return;
       setMenuErrors((prev) => ({ ...prev, [kind]: `Failed to load ${label}: ${(e as Error).message}` }));
     };
-    if (kind === 'status' && !teamStates) {
-      inlineEdit?.loadWorkflowStates(task.teamId).then(setTeamStates).catch(fail('statuses'));
+    if (kind === 'status') {
+      if (item.kind === 'issue' && !teamStates) {
+        if (rowInlineEdit) {
+          rowInlineEdit.loadWorkflowStates(item.teamId).then(setTeamStates).catch(fail('statuses'));
+        } else {
+          inlineEdit?.loadWorkflowStates(item.teamId).then(setTeamStates).catch(fail('statuses'));
+        }
+      } else if (item.kind === 'project' && !projectStatuses) {
+        rowInlineEdit?.loadProjectStatuses().then(setProjectStatuses).catch(fail('statuses'));
+      }
     }
     if (kind === 'assignee' && !teamUsers) {
-      inlineEdit?.loadAssignableUsers(task.teamId).then(setTeamUsers).catch(fail('users'));
+      const teamIdForUsers = item.kind === 'issue' ? item.teamId : '';
+      if (rowInlineEdit) {
+        rowInlineEdit.loadAssignableUsers(teamIdForUsers).then(setTeamUsers).catch(fail('users'));
+      } else {
+        inlineEdit?.loadAssignableUsers(teamIdForUsers).then(setTeamUsers).catch(fail('users'));
+      }
     }
   };
 
@@ -251,16 +526,52 @@ export default function GanttRow({
     setMenu((prev) => (prev === kind ? null : kind));
   };
 
-  const statusMenuOptions = useMemo<CellMenuOption[]>(
-    () =>
-      sortWorkflowStatesForMenu(teamStates ?? []).map((s) => ({
-        value: s.id,
-        label: s.name,
-        icon: <StatusIcon type={s.type} color={statusDotColorFor(s.type)} size={14} />,
-      })),
-    [teamStates],
-  );
-  const activeStatusId = teamStates ? (findWorkflowStateForTask(task, teamStates)?.id ?? '') : '';
+  const statusMenuOptions = useMemo<CellMenuOption[]>(() => {
+    if (item.kind === 'initiative') {
+      return INITIATIVE_STATUSES.map((st) => {
+        const normType = normalizeInitiativeStatusType(st);
+        return {
+          value: st,
+          label: st,
+          icon: <StatusIcon type={normType} color={statusDotColorFor(normType)} size={14} />,
+        };
+      });
+    }
+    if (item.kind === 'project') {
+      return (projectStatuses ?? [])
+        .slice()
+        .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+        .map((s) => {
+          const normType = normalizeProjectStatusType(s.type);
+          return {
+            value: s.id,
+            label: s.name,
+            icon: <StatusIcon type={normType} color={s.color || statusDotColorFor(normType)} size={14} />,
+          };
+        });
+    }
+    return sortWorkflowStatesForMenu(teamStates ?? []).map((s) => ({
+      value: s.id,
+      label: s.name,
+      icon: <StatusIcon type={s.type} color={statusDotColorFor(s.type)} size={14} />,
+    }));
+  }, [item.kind, teamStates, projectStatuses]);
+
+  const activeStatusId =
+    item.kind === 'initiative'
+      ? item.status
+      : item.kind === 'project'
+        ? (item.statusId ?? projectStatuses?.find((s) => s.name.toLowerCase() === item.status.toLowerCase())?.id ?? '')
+        : teamStates
+          ? (findWorkflowStateForTask(item, teamStates)?.id ?? '')
+          : '';
+
+  const statusLoading =
+    item.kind === 'initiative'
+      ? false
+      : item.kind === 'project'
+        ? !projectStatuses && !menuErrors.status
+        : !teamStates && !menuErrors.status;
 
   const renderStatusMenu = (anchorRef: React.RefObject<HTMLElement | null>) =>
     canInlineEdit && menu === 'status' ? (
@@ -268,14 +579,27 @@ export default function GanttRow({
         anchorRef={anchorRef}
         options={statusMenuOptions}
         value={activeStatusId}
-        loading={!teamStates && !menuErrors.status}
+        loading={statusLoading}
         error={menuErrors.status}
         emptyMessage="No workflow states"
-        ariaLabel={`Status for ${task.id}`}
+        ariaLabel={`Status for ${item.id}`}
         onClose={() => setMenu(null)}
-        onSelect={(id) => {
-          const state = teamStates?.find((st) => st.id === id);
-          if (state) void inlineEdit?.setStatus(task.uuid, state);
+        onSelect={(val) => {
+          if (item.kind === 'initiative') {
+            const st = INITIATIVE_STATUSES.find((s) => s === val);
+            if (st) void rowInlineEdit?.setStatus(item, st);
+            return;
+          }
+          if (item.kind === 'project') {
+            const ps = projectStatuses?.find((s) => s.id === val);
+            if (ps) void rowInlineEdit?.setStatus(item, ps);
+            return;
+          }
+          const state = teamStates?.find((st) => st.id === val);
+          if (state) {
+            if (rowInlineEdit) void rowInlineEdit.setStatus(item, state);
+            else void inlineEdit?.setStatus(item.uuid, state);
+          }
         }}
       />
     ) : null;
@@ -293,13 +617,13 @@ export default function GanttRow({
     [teamUsers],
   );
   const activeAssigneeId =
-    task.assigneeId ?? (teamUsers?.find((u) => u.name === task.assignee && task.assignee !== 'Unassigned')?.id || '');
+    item.assigneeId ?? (teamUsers?.find((u) => u.name === item.assignee && item.assignee !== 'Unassigned')?.id || '');
 
   const startTitleEdit = () => {
     if (!canInlineEdit) return;
     setMenu(null);
     titleDoneRef.current = false;
-    setTitleDraft(task.title);
+    setTitleDraft(item.title);
     setEditingTitle(true);
   };
 
@@ -308,7 +632,10 @@ export default function GanttRow({
     titleDoneRef.current = true;
     setEditingTitle(false);
     const next = titleDraft.trim();
-    if (save && inlineEdit && next && next !== task.title) void inlineEdit.renameTask(task.uuid, next);
+    if (save && next && next !== item.title) {
+      if (rowInlineEdit) void rowInlineEdit.renameRow(item, next);
+      else if (inlineEdit) void inlineEdit.renameTask(item.uuid, next);
+    }
   };
 
   const startDurationEdit = () => {
@@ -326,7 +653,7 @@ export default function GanttRow({
     if (restoreFocus) {
       requestAnimationFrame(() => durationButtonRef.current?.focus());
     }
-    if (!save || !canEditDuration || !onReschedule || !taskStartDate) return;
+    if (!save || !canEditDuration || !hasReschedule || !itemStartDate) return;
     const raw = durationDraft.trim().replace(/d$/i, '').trim();
     if (!/^\d+$/.test(raw)) return;
     const n = Number(raw);
@@ -335,10 +662,10 @@ export default function GanttRow({
       toastError(`Duration cannot exceed ${MAX_DURATION_WORKDAYS} workdays`);
       return;
     }
-    if (n === workdays && !task.isDueImplicit) return;
-    const nextDue = formatIsoDate(addWorkdaysInclusive(taskStartDate, n, calendar));
-    if (nextDue !== task.due || task.isDueImplicit) {
-      void onReschedule(task.uuid, nextDue);
+    if (n === workdays && !item.isDueImplicit) return;
+    const nextDue = formatIsoDate(addWorkdaysInclusive(itemStartDate, n, calendar));
+    if (nextDue !== item.due || item.isDueImplicit) {
+      void triggerReschedule(nextDue);
     }
   };
 
@@ -348,25 +675,33 @@ export default function GanttRow({
   const [dropPosition, setDropPosition] = useState<'above' | 'below' | null>(null);
 
   // Bar position — always render verbatim from startDate/today to dueDate (never extend overdue bars to today)
-  const { barLeft, barWidth } = computeBarDayRange({
-    chartStart,
-    today,
-    dueDate,
-    startDate: taskStartDate,
-    isDone,
-    dayWidth,
-  });
+  const { barLeft, barWidth } = useMemo(() => {
+    if (!dueDate) return { barLeft: 0, barWidth: 0 };
+    return computeBarDayRange({
+      chartStart,
+      today,
+      dueDate,
+      startDate: itemStartDate,
+      isDone,
+      dayWidth,
+    });
+  }, [chartStart, today, dueDate, itemStartDate, isDone, dayWidth]);
 
   // Base start date for start-edge drag and whole-bar move
   const barStartBaseDate = useMemo(() => {
-    if (taskStartDate) return taskStartDate;
+    if (itemStartDate) return itemStartDate;
+    if (!dueDate) return today;
     if (isDone || overdue) return dueDate;
     return today <= dueDate ? today : dueDate;
-  }, [taskStartDate, isDone, overdue, dueDate, today]);
+  }, [itemStartDate, isDone, overdue, dueDate, today]);
 
   const moveDays = Math.round(moveDelta / dayWidth);
   const movedPreview =
-    isMoving && moveDays !== 0 ? moveTaskDatesPreservingWorkdays(barStartBaseDate, dueDate, moveDays, calendar) : null;
+    dueDate && isMoving && moveDays !== 0
+      ? isIssueRow
+        ? moveTaskDatesPreservingWorkdays(barStartBaseDate, dueDate, moveDays, calendar)
+        : { start: addDays(barStartBaseDate, moveDays), due: addDays(dueDate, moveDays) }
+      : null;
 
   // Apply due date drag (extends/shrinks right edge), start drag (moves left edge), or whole-bar move
   let displayBarWidth = Math.max(barWidth + dragDelta - startDragDelta, dayWidth);
@@ -386,7 +721,7 @@ export default function GanttRow({
   // Calculate new dates from drag deltas
   const dragDays = Math.round(dragDelta / dayWidth);
   const newDueDate =
-    dragDays !== 0
+    dueDate && dragDays !== 0
       ? (() => {
           const d = new Date(dueDate);
           d.setDate(d.getDate() + dragDays);
@@ -406,20 +741,22 @@ export default function GanttRow({
 
   let barLabel: string;
   if (isDragging && newDueDate) {
-    barLabel = newDueDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    barLabel = formatCompactDateObj(newDueDate);
   } else if (isDraggingStart && newStartDate) {
-    barLabel = newStartDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    barLabel = formatCompactDateObj(newStartDate);
   } else if (movedPreview) {
-    const sLabel = movedPreview.start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-    const dLabel = movedPreview.due.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const sLabel = formatCompactDateObj(movedPreview.start);
+    const dLabel = formatCompactDateObj(movedPreview.due);
     barLabel =
-      movedPreview.workdays > 0 ? `${sLabel} → ${dLabel} (${movedPreview.workdays}d)` : `${sLabel} → ${dLabel}`;
+      'workdays' in movedPreview && movedPreview.workdays > 0
+        ? `${sLabel} → ${dLabel} (${movedPreview.workdays}d)`
+        : `${sLabel} → ${dLabel}`;
   } else if (isMoving && moveDays !== 0) {
     barLabel = `${moveDays > 0 ? '+' : ''}${moveDays}d`;
   } else if (isDone) {
     barLabel = '✓ Done';
-  } else if (task.totalChildren > 0) {
-    barLabel = `${task.completedChildren}/${task.totalChildren}`;
+  } else if (item.totalChildren > 0) {
+    barLabel = `${item.completedChildren}/${item.totalChildren}`;
   } else {
     barLabel = overdue ? `${Math.abs(daysLeft)}d late` : `${daysLeft}d`;
   }
@@ -431,6 +768,7 @@ export default function GanttRow({
   // Due date drag (right edge)
   const handleDragStart = useCallback(
     (e: React.MouseEvent) => {
+      if (!dueDate) return;
       e.preventDefault();
       e.stopPropagation();
       dragRef.current = { startX: e.clientX };
@@ -453,19 +791,19 @@ export default function GanttRow({
         dragRef.current = null;
         setDragDelta(0);
 
-        if (onReschedule && days !== 0) {
+        if (hasReschedule && days !== 0) {
           const nd = new Date(dueDate);
           nd.setDate(nd.getDate() + days);
           const nextDue = formatIsoDate(nd);
-          if (task.startDate && nextDue < task.startDate) return;
-          onReschedule(task.uuid, nextDue);
+          if (item.startDate && nextDue < item.startDate) return;
+          void triggerReschedule(nextDue);
         }
       };
 
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
     },
-    [dayWidth, dueDate, onReschedule, task.uuid, task.startDate],
+    [dayWidth, dueDate, hasReschedule, triggerReschedule, item.startDate],
   );
 
   // Start date drag (left edge)
@@ -493,24 +831,25 @@ export default function GanttRow({
         startDragRef.current = null;
         setStartDragDelta(0);
 
-        if (onRescheduleStart && days !== 0) {
+        if (hasRescheduleStart && days !== 0) {
           const nd = new Date(barStartBaseDate);
           nd.setDate(nd.getDate() + days);
           const nextStart = formatIsoDate(nd);
-          if (task.due && nextStart > task.due) return;
-          onRescheduleStart(task.uuid, nextStart);
+          if (item.due && nextStart > item.due) return;
+          void triggerRescheduleStart(nextStart);
         }
       };
 
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
     },
-    [dayWidth, barStartBaseDate, onRescheduleStart, task.uuid, task.due],
+    [dayWidth, barStartBaseDate, hasRescheduleStart, triggerRescheduleStart, item.due],
   );
 
   // Whole bar move (shift both start and due dates while preserving workday duration)
   const handleMoveStart = useCallback(
     (e: React.MouseEvent) => {
+      if (!dueDate) return;
       e.preventDefault();
       e.stopPropagation();
       moveRef.current = { startX: e.clientX };
@@ -537,19 +876,21 @@ export default function GanttRow({
         setMoveDelta(0);
 
         if (days !== 0) {
-          const moved = moveTaskDatesPreservingWorkdays(barStartBaseDate, dueDate, days, calendar);
+          const moved = isIssueRow
+            ? moveTaskDatesPreservingWorkdays(barStartBaseDate, dueDate, days, calendar)
+            : { start: addDays(barStartBaseDate, days), due: addDays(dueDate, days) };
           const nextDue = formatIsoDate(moved.due);
           const nextStart = formatIsoDate(moved.start);
-          if (onRescheduleRange) {
-            if (nextDue !== task.due || nextStart !== task.startDate || task.isDueImplicit) {
-              void onRescheduleRange(task.uuid, nextDue, nextStart);
+          if (hasRescheduleRange) {
+            if (nextDue !== item.due || nextStart !== item.startDate || item.isDueImplicit) {
+              void triggerRescheduleRange(nextDue, nextStart);
             }
           } else {
-            if (onReschedule && nextDue !== task.due) {
-              onReschedule(task.uuid, nextDue);
+            if (hasReschedule && nextDue !== item.due) {
+              void triggerReschedule(nextDue);
             }
-            if (onRescheduleStart && nextStart !== task.startDate) {
-              onRescheduleStart(task.uuid, nextStart);
+            if (hasRescheduleStart && nextStart !== item.startDate) {
+              void triggerRescheduleStart(nextStart);
             }
           }
         }
@@ -562,48 +903,108 @@ export default function GanttRow({
       dayWidth,
       dueDate,
       barStartBaseDate,
+      isIssueRow,
       calendar,
-      onReschedule,
-      onRescheduleStart,
-      onRescheduleRange,
-      task.uuid,
-      task.due,
-      task.startDate,
-      task.isDueImplicit,
+      hasReschedule,
+      hasRescheduleStart,
+      hasRescheduleRange,
+      triggerReschedule,
+      triggerRescheduleStart,
+      triggerRescheduleRange,
+      item.due,
+      item.startDate,
+      item.isDueImplicit,
     ],
   );
 
-  // Background grid cells (per day/week/month depending on time scale)
-  const bgCells = useMemo(
-    () =>
-      bgCellsProp ??
-      buildTimeCells(chartStart, totalDays, timeScale).map((c) => ({
-        days: c.days,
-        isWeekend: timeScale === 'day' && isWeekend(c.start),
-        isToday: timeScale === 'day' && c.start.getTime() === today.getTime(),
-      })),
-    [bgCellsProp, chartStart, totalDays, timeScale, today],
+  // CSS background grid style (eliminates per-day DOM nodes)
+  const timelineBackgroundStyle = useMemo<React.CSSProperties | undefined>(() => {
+    const lineColor = 'color-mix(in srgb, var(--color-border-primary) 30%, transparent)';
+    if (timeScale === 'day') {
+      const weekendColor = 'color-mix(in srgb, var(--color-bg-hover) 30%, transparent)';
+      const satOffsetPx = ((6 - chartStart.getDay() + 7) % 7) * dayWidth;
+      const lineStop = Math.max(0, dayWidth - 1);
+      return {
+        backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${lineStop}px, ${lineColor} ${lineStop}px, ${lineColor} ${dayWidth}px), repeating-linear-gradient(to right, ${weekendColor} 0, ${weekendColor} ${2 * dayWidth}px, transparent ${2 * dayWidth}px, transparent ${7 * dayWidth}px)`,
+        backgroundSize: `${dayWidth}px 100%, ${7 * dayWidth}px 100%`,
+        backgroundPosition: `0 0, ${satOffsetPx}px 0`,
+      };
+    }
+    if (timeScale === 'week') {
+      const weekWidth = 7 * dayWidth;
+      const monOffsetPx = ((1 - chartStart.getDay() + 7) % 7) * dayWidth;
+      const lineStop = Math.max(0, weekWidth - 1);
+      return {
+        backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${lineStop}px, ${lineColor} ${lineStop}px, ${lineColor} ${weekWidth}px)`,
+        backgroundSize: `${weekWidth}px 100%`,
+        backgroundPosition: `${monOffsetPx}px 0`,
+      };
+    }
+    return undefined;
+  }, [timeScale, chartStart, dayWidth]);
+
+  // Days off shading: spans positioned over the grid (issues only for personal days off; company-wide for all)
+  const nonWorkSpans = useMemo(
+    () => (daysOff ? buildNonWorkSpans(daysOff, isIssueRow ? item.assignee : '', chartStart, totalDays) : []),
+    [daysOff, isIssueRow, item.assignee, chartStart, totalDays],
   );
 
-  // Days off shading: spans positioned over the grid, valid at every zoom level
-  const nonWorkSpans = useMemo(
-    () => (daysOff ? buildNonWorkSpans(daysOff, task.assignee, chartStart, totalDays) : []),
-    [daysOff, task.assignee, chartStart, totalDays],
+  // Inline project milestones (only when enabled on project rows)
+  const inlineMilestones = useMemo(() => {
+    if (!showInlineMilestones || item.kind !== 'project' || !item.milestones || item.milestones.length === 0) {
+      return [];
+    }
+    const projectTasks =
+      item.projectId && allKnownTasks
+        ? allKnownTasks.filter((t) => !t.isExternal && t.projectId === item.projectId)
+        : [];
+    const { scheduled } = classifyMilestones({
+      milestones: item.milestones,
+      tasks: projectTasks,
+      projectTargetDate: item.due || null,
+      today,
+    });
+    return scheduled
+      .map((m) => {
+        const mDate = new Date(m.effectiveTargetDate + 'T00:00:00');
+        const dayOffset = daysBetween(chartStart, mDate);
+        return { ...m, dayOffset };
+      })
+      .filter((m) => m.dayOffset >= 0 && m.dayOffset <= totalDays);
+  }, [
+    showInlineMilestones,
+    item.kind,
+    item.milestones,
+    item.projectId,
+    item.due,
+    allKnownTasks,
+    today,
+    chartStart,
+    totalDays,
+  ]);
+
+  const inlineMilestoneLanes = useMemo(
+    () =>
+      inlineMilestones.length > 0
+        ? assignMilestoneLanes(inlineMilestones, dayWidth, totalDays * dayWidth)
+        : new Map<string, 0 | 1>(),
+    [inlineMilestones, dayWidth, totalDays],
   );
 
   // At week/month scale a whole cell spans many days, so mark today with a thin line instead
   const todayOffset = daysBetween(chartStart, today);
+  const showTodayCell = timeScale === 'day' && todayOffset >= 0 && todayOffset < totalDays;
   const showTodayLine = timeScale !== 'day' && todayOffset >= 0 && todayOffset < totalDays;
 
-  const progressWidth = task.totalChildren > 0 ? `${task.progress}%` : undefined;
-  const statusDotColor = statusDotColorFor(task.statusType);
+  const progressWidth = item.totalChildren > 0 ? `${item.progress}%` : undefined;
+  const statusDotColor = statusDotColorFor(item.statusType);
 
   // Ghost bar for baseline (planned vs actual) — only show when dates have drifted
   const baselineBar = (() => {
-    if (!baseline || isDone) return null;
+    if (!baseline || isDone || !dueDate) return null;
     const baseStart = baseline.planned_start ? new Date(baseline.planned_start + 'T00:00:00') : null;
     const baseDue = new Date(baseline.planned_due + 'T00:00:00');
-    const actualStart = taskStartDate;
+    const actualStart = itemStartDate;
     const actualDue = dueDate;
     // Check if dates have changed
     const startChanged = (baseStart?.getTime() ?? null) !== (actualStart?.getTime() ?? null);
@@ -620,16 +1021,16 @@ export default function GanttRow({
 
   const showsColumn = (key: ColumnKey) => visibleColumns.includes(key);
 
-  /** Status dot in the Issue cell when the status column is hidden */
+  /** Status dot in the Issue/Title cell when the status column is hidden */
   const renderIssueStatusDot = () => {
     if (!canInlineEdit) {
       return (
         <span
-          data-status-bubble={task.id}
+          data-status-bubble={cellAttrId}
           className="w-4 h-4 flex items-center justify-center shrink-0"
-          title={task.isExternal ? `${task.status} · ${task.projectName || 'External'} (read-only)` : task.status}
+          title={item.isExternal ? `${item.status} · ${item.projectName || 'External'} (read-only)` : item.status}
         >
-          <StatusIcon type={task.statusType} color={statusDotColor} size={14} />
+          <StatusIcon type={item.statusType} color={statusDotColor} size={14} />
         </span>
       );
     }
@@ -637,11 +1038,11 @@ export default function GanttRow({
       <button
         ref={issueStatusAnchorRef}
         type="button"
-        data-status-bubble={task.id}
+        data-status-bubble={cellAttrId}
         aria-haspopup="listbox"
         aria-expanded={menu === 'status'}
-        aria-label={`Change status, currently ${task.status}`}
-        title={`${task.status} — click to change`}
+        aria-label={`Change status, currently ${item.status}`}
+        title={`${item.status} — click to change`}
         onClick={(e) => {
           e.stopPropagation();
           toggleMenu('status');
@@ -650,86 +1051,164 @@ export default function GanttRow({
         className="group/status w-5 h-5 -m-0.5 flex items-center justify-center rounded shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         <span className="transition-transform group-hover/status:scale-110 flex items-center justify-center">
-          <StatusIcon type={task.statusType} color={statusDotColor} size={14} />
+          <StatusIcon type={item.statusType} color={statusDotColor} size={14} />
         </span>
       </button>
     );
   };
 
-  const dueColor = isDone
-    ? 'var(--color-success)'
-    : overdue
-      ? 'var(--color-urgent)'
-      : daysLeft <= 7
-        ? 'var(--color-high)'
-        : 'var(--color-text-secondary)';
+  const dueColor = !hasDueDate
+    ? 'var(--color-text-muted)'
+    : isDone
+      ? 'var(--color-success)'
+      : overdue
+        ? 'var(--color-urgent)'
+        : daysLeft <= 7
+          ? 'var(--color-high)'
+          : 'var(--color-text-secondary)';
 
-  const issueIdLink = isSafeUrl(task.url) ? (
-    <a
-      href={task.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="font-mono text-[10px] text-text-muted tracking-[0.03em] hover:text-accent hover:underline shrink-0"
-      onClick={(e) => e.stopPropagation()}
-    >
-      {task.id}
-    </a>
-  ) : (
-    <span className="font-mono text-[10px] text-text-muted tracking-[0.03em] shrink-0">{task.id}</span>
-  );
-
-  /** Chevron for parents, an elbow connector for leaf sub-issues, empty space otherwise */
-  const treeGutter =
-    childCount > 0 ? (
-      <button
-        type="button"
-        data-collapse-toggle={task.id}
-        aria-expanded={!collapsed}
-        aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${childCount} ${childCount === 1 ? 'sub-issue' : 'sub-issues'} of ${task.id}`}
-        title={
-          toggleLocked
-            ? 'Sub-issues stay expanded while filtering'
-            : `${collapsed ? 'Expand' : 'Collapse'} ${childCount} ${childCount === 1 ? 'sub-issue' : 'sub-issues'}`
-        }
-        disabled={toggleLocked}
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleCollapse?.(task.id);
-        }}
-        onMouseDown={(e) => e.stopPropagation()}
-        className="w-[18px] h-[18px] -ml-0.5 shrink-0 flex items-center justify-center rounded text-text-muted hover:text-text-primary hover:bg-bg-hover disabled:opacity-50 disabled:cursor-default disabled:hover:bg-transparent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      >
-        <svg
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          className="transition-transform duration-150"
-          style={{ transform: collapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}
-          aria-hidden="true"
+  const renderIdCell = () => {
+    if (item.kind === 'initiative') {
+      const healthDotClass =
+        item.health === 'onTrack'
+          ? 'bg-emerald-500'
+          : item.health === 'atRisk'
+            ? 'bg-amber-500'
+            : item.health === 'offTrack'
+              ? 'bg-red-500'
+              : null;
+      const healthTitle =
+        item.health === 'onTrack'
+          ? 'On track'
+          : item.health === 'atRisk'
+            ? 'At risk'
+            : item.health === 'offTrack'
+              ? 'Off track'
+              : undefined;
+      const badge = (
+        <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold tracking-[0.04em] px-1.5 py-0.5 rounded bg-accent/12 text-accent border border-accent/25 shrink-0">
+          {healthDotClass && (
+            <span
+              data-health-dot={item.health}
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${healthDotClass}`}
+              title={healthTitle}
+              aria-label={healthTitle}
+            />
+          )}
+          <span>{item.id || 'INIT'}</span>
+        </span>
+      );
+      return isSafeUrl(item.url) ? (
+        <a
+          href={item.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center hover:opacity-85 shrink-0"
+          onClick={(e) => e.stopPropagation()}
         >
-          <polyline points="9 18 15 12 9 6" />
-        </svg>
-      </button>
-    ) : depth > 0 ? (
-      <span
-        className="w-[18px] h-[18px] -ml-0.5 shrink-0 flex items-center justify-center text-border-secondary"
+          {badge}
+        </a>
+      ) : (
+        badge
+      );
+    }
+
+    if (item.kind === 'project') {
+      const badge = (
+        <span className="inline-flex items-center font-mono text-[10px] font-semibold tracking-[0.04em] px-1.5 py-0.5 rounded bg-bg-hover text-text-secondary border border-border-secondary shrink-0">
+          PROJ
+        </span>
+      );
+      return isSafeUrl(item.url) ? (
+        <a
+          href={item.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center hover:opacity-85 shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {badge}
+        </a>
+      ) : (
+        badge
+      );
+    }
+
+    return isSafeUrl(item.url) ? (
+      <a
+        href={item.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-mono text-[10px] text-text-muted tracking-[0.03em] hover:text-accent hover:underline shrink-0"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {item.id}
+      </a>
+    ) : (
+      <span className="font-mono text-[10px] text-text-muted tracking-[0.03em] shrink-0">{item.id}</span>
+    );
+  };
+
+  /** Spinner while loading children, chevron for expandable rows, elbow connector for nested leaves, empty space otherwise */
+  const treeGutter = item.isLoadingChildren ? (
+    <span
+      data-loading-children={item.rowKey}
+      className="w-[18px] h-[18px] -ml-0.5 shrink-0 flex items-center justify-center text-accent"
+      aria-label={`Loading children of ${item.title}`}
+      title="Loading…"
+    >
+      <span className="w-3 h-3 border-[1.5px] border-border-secondary border-t-accent rounded-full animate-spin" />
+    </span>
+  ) : effectiveIsExpandable ? (
+    <button
+      type="button"
+      data-collapse-toggle={item.rowKey}
+      aria-expanded={!effectiveCollapsed}
+      aria-label={`${effectiveCollapsed ? 'Expand' : 'Collapse'}${effectiveChildCount > 0 ? ` ${effectiveChildCount}` : ''} ${item.kind === 'initiative' ? (effectiveChildCount === 1 ? 'child' : 'children') : item.kind === 'project' ? (effectiveChildCount === 1 ? 'issue' : 'issues') : effectiveChildCount === 1 ? 'sub-issue' : 'sub-issues'} of ${item.id}`}
+      title={
+        toggleLocked
+          ? 'Sub-issues stay expanded while filtering'
+          : `${effectiveCollapsed ? 'Expand' : 'Collapse'}${effectiveChildCount > 0 ? ` ${effectiveChildCount}` : ''}`
+      }
+      disabled={toggleLocked}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggleCollapse?.(item.rowKey);
+      }}
+      onMouseDown={(e) => e.stopPropagation()}
+      className="w-[18px] h-[18px] -ml-0.5 shrink-0 flex items-center justify-center rounded text-text-muted hover:text-text-primary hover:bg-bg-hover disabled:opacity-50 disabled:cursor-default disabled:hover:bg-transparent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    >
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="transition-transform duration-150"
+        style={{ transform: effectiveCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}
         aria-hidden="true"
       >
-        <span className="block w-2 h-2 border-l border-b border-current rounded-bl-sm -mt-1.5" />
-      </span>
-    ) : (
-      <span className="w-[18px] shrink-0 -ml-0.5" aria-hidden="true" />
-    );
+        <polyline points="9 18 15 12 9 6" />
+      </svg>
+    </button>
+  ) : effectiveDepth > 0 ? (
+    <span
+      className="w-[18px] h-[18px] -ml-0.5 shrink-0 flex items-center justify-center text-border-secondary"
+      aria-hidden="true"
+    >
+      <span className="block w-2 h-2 border-l border-b border-current rounded-bl-sm -mt-1.5" />
+    </span>
+  ) : (
+    <span className="w-[18px] shrink-0 -ml-0.5" aria-hidden="true" />
+  );
 
   function renderCell(key: ColumnKey) {
     switch (key) {
       case 'task': {
-        const indent = computeTaskIndent(depth, { isNarrow: isNarrowProp, colWidth: colWidths.task });
+        const indent = computeTaskIndent(effectiveDepth, { isNarrow: isNarrowProp, colWidth: colWidths.task });
         return (
           <div className="flex items-center gap-2.5 min-w-0">
             {onReorder && (
@@ -753,7 +1232,7 @@ export default function GanttRow({
             <div
               className="min-w-0 flex-1 flex items-center gap-1"
               style={indent > 0 ? { paddingLeft: indent } : undefined}
-              data-task-indent={depth}
+              data-task-indent={effectiveDepth}
             >
               {showTreeGutter && treeGutter}
               <div className="min-w-0 flex-1 flex items-center gap-1.5">
@@ -773,7 +1252,7 @@ export default function GanttRow({
                     ref={titleInputRef}
                     type="text"
                     data-inline-edit="title"
-                    aria-label={`Rename ${task.id}`}
+                    aria-label={`Rename ${item.kind}`}
                     value={titleDraft}
                     onChange={(e) => setTitleDraft(e.target.value)}
                     onBlur={() => finishTitleEdit(true)}
@@ -794,9 +1273,9 @@ export default function GanttRow({
                   />
                 ) : (
                   <div
-                    data-task-title={task.id}
+                    data-task-title={cellAttrId}
                     className={`min-w-0 flex-auto text-[13px] font-medium leading-snug truncate ${isDone ? 'text-text-secondary line-through opacity-75' : 'text-text-primary'}`}
-                    title={task.title}
+                    title={item.title}
                     onDoubleClick={
                       canInlineEdit
                         ? (e) => {
@@ -806,7 +1285,7 @@ export default function GanttRow({
                         : undefined
                     }
                   >
-                    {task.title}
+                    {item.title}
                   </div>
                 )}
                 {/* Keep status dropdown reachable when the status column is hidden, stepping aside during rename */}
@@ -825,16 +1304,16 @@ export default function GanttRow({
       case 'assignee':
         if (!canInlineEdit) {
           return (
-            <div className="flex items-center gap-2 min-w-0" title={task.assignee}>
-              <Avatar name={task.assignee} size="sm" />
-              <span className="text-[11.5px] text-text-secondary truncate">{task.assignee}</span>
+            <div className="flex items-center gap-2 min-w-0" title={item.assignee}>
+              <Avatar name={item.assignee} size="sm" />
+              <span className="text-[11.5px] text-text-secondary truncate">{item.assignee}</span>
             </div>
           );
         }
         return (
           <div
             ref={assigneeAnchorRef}
-            data-assignee-cell={task.id}
+            data-assignee-cell={cellAttrId}
             className="flex items-center gap-2 min-w-0 cursor-pointer"
             style={{ paddingBlock: CELL_HIT_PAD, marginBlock: -CELL_HIT_PAD }}
             onMouseDown={(e) => e.stopPropagation()}
@@ -844,16 +1323,16 @@ export default function GanttRow({
             }}
             onDoubleClick={(e) => e.stopPropagation()}
           >
-            <Avatar name={task.assignee} size="sm" />
+            <Avatar name={item.assignee} size="sm" />
             <button
               type="button"
               aria-haspopup="listbox"
               aria-expanded={menu === 'assignee'}
-              aria-label={`Change assignee, currently ${task.assignee}`}
-              title={`${task.assignee} — click to change`}
+              aria-label={`Change assignee, currently ${item.assignee}`}
+              title={`${item.assignee} — click to change`}
               className="text-[11.5px] text-text-secondary truncate min-w-0 text-left cursor-pointer outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent rounded"
             >
-              {task.assignee}
+              {item.assignee}
             </button>
             {menu === 'assignee' && (
               <CellMenu
@@ -865,12 +1344,13 @@ export default function GanttRow({
                 emptyMessage="No matching people"
                 loading={!teamUsers && !menuErrors.assignee}
                 error={menuErrors.assignee}
-                ariaLabel={`Assignee for ${task.id}`}
+                ariaLabel={`Assignee for ${item.id}`}
                 onClose={() => setMenu(null)}
                 onSelect={(id) => {
                   const user = id ? (teamUsers?.find((u) => u.id === id) ?? null) : null;
                   if (id && !user) return;
-                  void inlineEdit?.setAssignee(task.uuid, user);
+                  if (rowInlineEdit) void rowInlineEdit.setAssignee(item, user);
+                  else void inlineEdit?.setAssignee(item.uuid, user);
                 }}
               />
             )}
@@ -882,14 +1362,14 @@ export default function GanttRow({
           return (
             <div className="flex items-center gap-2 min-w-0">
               <span
-                data-status-bubble={task.id}
+                data-status-bubble={cellAttrId}
                 className="w-4 h-4 flex items-center justify-center shrink-0"
-                title={task.isExternal ? `${task.status} · ${task.projectName || 'External'} (read-only)` : task.status}
+                title={item.isExternal ? `${item.status} · ${item.projectName || 'External'} (read-only)` : item.status}
               >
-                <StatusIcon type={task.statusType} color={statusDotColor} size={14} />
+                <StatusIcon type={item.statusType} color={statusDotColor} size={14} />
               </span>
-              <span className="text-[11.5px] text-text-secondary truncate" title={task.status}>
-                {task.status}
+              <span className="text-[11.5px] text-text-secondary truncate" title={item.status}>
+                {item.status}
               </span>
             </div>
           );
@@ -897,7 +1377,7 @@ export default function GanttRow({
         return (
           <div
             ref={statusAnchorRef}
-            data-status-cell={task.id}
+            data-status-cell={cellAttrId}
             className="flex items-center gap-2 min-w-0 cursor-pointer"
             style={{ paddingBlock: CELL_HIT_PAD, marginBlock: -CELL_HIT_PAD }}
             onMouseDown={(e) => e.stopPropagation()}
@@ -909,20 +1389,20 @@ export default function GanttRow({
           >
             <button
               type="button"
-              data-status-bubble={task.id}
+              data-status-bubble={cellAttrId}
               aria-haspopup="listbox"
               aria-expanded={menu === 'status'}
-              aria-label={`Change status, currently ${task.status}`}
-              title={`${task.status} — click to change`}
+              aria-label={`Change status, currently ${item.status}`}
+              title={`${item.status} — click to change`}
               className="group/status flex items-center gap-2 min-w-0 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
             >
               <span className="w-5 h-5 -m-0.5 flex items-center justify-center rounded shrink-0">
                 <span className="transition-transform group-hover/status:scale-110 flex items-center justify-center">
-                  <StatusIcon type={task.statusType} color={statusDotColor} size={14} />
+                  <StatusIcon type={item.statusType} color={statusDotColor} size={14} />
                 </span>
               </span>
               <span className="text-[11.5px] text-text-secondary truncate group-hover/status:text-text-primary">
-                {task.status}
+                {item.status}
               </span>
             </button>
             {renderStatusMenu(statusAnchorRef)}
@@ -930,23 +1410,30 @@ export default function GanttRow({
         );
 
       case 'start': {
-        const startTitle = hasStartDate
-          ? formatDate(task.startDate!)
-          : 'No start date — the bar starts on its due date';
-        const startLabel = hasStartDate ? formatDate(task.startDate!) : <span className="text-text-muted">—</span>;
-        if (canDragStart && onRescheduleStart) {
+        const formattedStart = hasStartDate ? formatCompactIso(item.startDate!) : '';
+        const startTitle = hasStartDate ? formattedStart : 'No start date — the bar starts on its due date';
+        const startLabel = hasStartDate ? (
+          item.isStartImplicit ? (
+            <span className="italic opacity-75">~{formattedStart}</span>
+          ) : (
+            formattedStart
+          )
+        ) : (
+          <span className="text-text-muted">—</span>
+        );
+        if (canDragStart && hasRescheduleStart) {
           return (
             <SingleDatePicker
-              taskId={task.id}
+              taskId={cellAttrId}
               kind="start"
-              value={task.startDate}
+              value={item.startDate}
               title={startTitle}
-              maxDate={task.due}
-              onClear={hasStartDate ? () => void onRescheduleStart(task.uuid, null) : undefined}
+              maxDate={item.due || undefined}
+              onClear={hasStartDate && !item.isStartImplicit ? () => void triggerRescheduleStart(null) : undefined}
               onChange={(iso) => {
-                if (iso === task.startDate) return;
-                if (task.due && iso > task.due) return;
-                void onRescheduleStart(task.uuid, iso);
+                if (iso === item.startDate && !item.isStartImplicit) return;
+                if (item.due && iso > item.due) return;
+                void triggerRescheduleStart(iso);
               }}
             >
               {startLabel}
@@ -955,7 +1442,7 @@ export default function GanttRow({
         }
         return (
           <span
-            data-start-cell={task.id}
+            data-start-cell={cellAttrId}
             className="text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap"
             title={startTitle}
           >
@@ -965,29 +1452,33 @@ export default function GanttRow({
       }
 
       case 'due': {
-        const dueTitle =
-          (hasStartDate ? `${formatDate(task.startDate!)} → ` : '') +
-          formatDate(task.due) +
-          (task.isDueImplicit ? ' (from project target)' : '') +
-          (isDone ? ' · Completed' : overdue ? ` · ${Math.abs(daysLeft)}d late` : ` · ${daysLeft}d left`);
-        const dueLabel = task.isDueImplicit ? (
-          <span className="italic opacity-75">~{formatDate(task.due)}</span>
+        const formattedDue = hasDueDate ? formatCompactIso(item.due) : '';
+        const dueTitle = hasDueDate
+          ? (hasStartDate ? `${formatCompactIso(item.startDate!)} → ` : '') +
+            formattedDue +
+            (item.isDueImplicit ? (isIssueRow ? ' (from project target)' : ' (estimated from child dates)') : '') +
+            (isDone ? ' · Completed' : overdue ? ` · ${Math.abs(daysLeft)}d late` : ` · ${daysLeft}d left`)
+          : 'Unscheduled — click to set date';
+        const dueLabel = !hasDueDate ? (
+          <span className="text-text-muted">—</span>
+        ) : item.isDueImplicit ? (
+          <span className="italic opacity-75">~{formattedDue}</span>
         ) : (
-          formatDate(task.due)
+          formattedDue
         );
-        if (canDragDue && onReschedule) {
+        if (canDragDue && hasReschedule) {
           return (
             <DueDatePicker
-              taskId={task.id}
-              value={task.due}
+              taskId={cellAttrId}
+              value={item.due}
               title={dueTitle}
               color={dueColor}
-              minDate={task.startDate}
+              minDate={item.startDate}
               onChange={(iso) => {
                 // Same explicit date is a no-op; an implicit (~) date still needs confirming as explicit
-                if (iso === task.due && !task.isDueImplicit) return;
-                if (task.startDate && iso < task.startDate) return;
-                void onReschedule(task.uuid, iso);
+                if (iso === item.due && !item.isDueImplicit) return;
+                if (item.startDate && iso < item.startDate) return;
+                void triggerReschedule(iso);
               }}
             >
               {dueLabel}
@@ -996,7 +1487,7 @@ export default function GanttRow({
         }
         return (
           <span
-            data-due-cell={task.id}
+            data-due-cell={cellAttrId}
             className="text-[11.5px] font-mono tabular-nums whitespace-nowrap"
             style={{ color: dueColor }}
             title={dueTitle}
@@ -1007,9 +1498,9 @@ export default function GanttRow({
       }
 
       case 'duration': {
-        if (task.isUnscheduledExternal) {
+        if (item.isUnscheduledExternal || !hasDueDate) {
           return (
-            <span data-duration-cell={task.id} className="text-[11.5px] text-text-muted">
+            <span data-duration-cell={cellAttrId} className="text-[11.5px] text-text-muted">
               —
             </span>
           );
@@ -1023,7 +1514,7 @@ export default function GanttRow({
                 type="text"
                 inputMode="numeric"
                 data-inline-edit="duration"
-                aria-label={`Duration in workdays for ${task.id}`}
+                aria-label={`Duration in workdays for ${item.id}`}
                 value={durationDraft}
                 onChange={(e) => setDurationDraft(e.target.value)}
                 onBlur={() => finishDurationEdit(true, false)}
@@ -1049,8 +1540,8 @@ export default function GanttRow({
               <button
                 ref={durationButtonRef}
                 type="button"
-                data-duration-cell={task.id}
-                aria-label={`Edit duration for ${task.id}, currently ${durationTitle}`}
+                data-duration-cell={cellAttrId}
+                aria-label={`Edit duration for ${item.id}, currently ${durationTitle}`}
                 title={`${durationTitle} — click to edit`}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
@@ -1069,7 +1560,7 @@ export default function GanttRow({
           }
           return (
             <span
-              data-duration-cell={task.id}
+              data-duration-cell={cellAttrId}
               className="text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap"
               title={durationTitle}
             >
@@ -1077,19 +1568,19 @@ export default function GanttRow({
             </span>
           );
         }
-        if (canDragStart && onRescheduleStart) {
+        if (canDragStart && hasRescheduleStart) {
           return (
             <SingleDatePicker
-              taskId={task.id}
+              taskId={cellAttrId}
               kind="start"
               cellAttr="duration"
               value={null}
               title="No start date — click to set start date and calculate duration"
-              maxDate={task.due}
+              maxDate={item.due}
               onChange={(iso) => {
-                if (task.due && iso > task.due) return;
+                if (item.due && iso > item.due) return;
                 pendingDurationFocusRef.current = true;
-                void onRescheduleStart(task.uuid, iso);
+                void triggerRescheduleStart(iso);
               }}
             >
               <span className="text-text-muted">—</span>
@@ -1098,7 +1589,7 @@ export default function GanttRow({
         }
         return (
           <span
-            data-duration-cell={task.id}
+            data-duration-cell={cellAttrId}
             className="text-[11.5px] font-mono tabular-nums text-text-muted whitespace-nowrap"
             title="No start date"
           >
@@ -1107,27 +1598,75 @@ export default function GanttRow({
         );
       }
 
-      case 'priority':
-        return (
+      case 'priority': {
+        const canEditPriority = canInlineEdit && Boolean(rowInlineEdit?.setPriority || inlineEdit?.setPriority);
+        const priorityBadge = (
           <span
             className={`flex w-fit items-center gap-1.5 text-[11px] font-medium py-[2px] px-2 rounded-[4px] ${priorityBadgeClasses[pCls]}`}
           >
-            <PriorityIcon priority={task.priorityVal} size={13} className="shrink-0" />
-            <span>{task.priority}</span>
+            <PriorityIcon priority={item.priorityVal} size={13} className="shrink-0" />
+            <span>{item.priority}</span>
           </span>
         );
+        if (!canEditPriority) return priorityBadge;
+        const priorityOptions: CellMenuOption[] = PRIORITY_LEVELS.map((val) => ({
+          value: String(val),
+          label: PRIORITY_MAP[val] || 'None',
+          icon: <PriorityIcon priority={val} size={13} className="shrink-0" />,
+        }));
+        return (
+          <div
+            ref={priorityAnchorRef}
+            data-priority-cell={cellAttrId}
+            className="flex items-center cursor-pointer"
+            style={{ paddingBlock: CELL_HIT_PAD, marginBlock: -CELL_HIT_PAD }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenu((prev) => (prev === 'priority' ? null : 'priority'));
+            }}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={menu === 'priority'}
+              aria-label={`Change priority, currently ${item.priority}`}
+              title={`${item.priority} — click to change`}
+              className="cursor-pointer outline-none rounded hover:brightness-110 focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {priorityBadge}
+            </button>
+            {menu === 'priority' && (
+              <CellMenu
+                anchorRef={priorityAnchorRef}
+                options={priorityOptions}
+                value={String(item.priorityVal)}
+                ariaLabel={`Priority for ${item.id}`}
+                onClose={() => setMenu(null)}
+                onSelect={(id) => {
+                  const val = Number(id);
+                  if (!Number.isInteger(val)) return;
+                  if (rowInlineEdit?.setPriority) void rowInlineEdit.setPriority(item, val);
+                  else void inlineEdit?.setPriority?.(item.uuid, val);
+                }}
+              />
+            )}
+          </div>
+        );
+      }
 
       case 'progress':
-        return task.totalChildren > 0 ? (
+        return item.totalChildren > 0 ? (
           <div
             className="flex items-center gap-1.5 min-w-0"
-            title={`${task.completedChildren} of ${task.totalChildren} subtasks complete`}
+            title={`${item.completedChildren} of ${item.totalChildren} subtasks complete`}
           >
             <span className="text-[11px] font-mono tabular-nums text-text-secondary shrink-0">
-              {task.completedChildren}/{task.totalChildren}
+              {item.completedChildren}/{item.totalChildren}
             </span>
             <span className="h-1 flex-1 min-w-[16px] rounded-full bg-bg-hover overflow-hidden">
-              <span className="block h-full rounded-full bg-accent" style={{ width: `${task.progress}%` }} />
+              <span className="block h-full rounded-full bg-accent" style={{ width: `${item.progress}%` }} />
             </span>
           </div>
         ) : (
@@ -1137,16 +1676,23 @@ export default function GanttRow({
       case 'blockedBy':
       case 'blocks': {
         const isBlockedBy = key === 'blockedBy';
-        const ids = isBlockedBy ? task.blockedBy : task.blocks;
+        const cellAttr = isBlockedBy ? { 'data-blocked-by-cell': cellAttrId } : { 'data-blocks-cell': cellAttrId };
+        if (!isIssueRow) {
+          return (
+            <div {...cellAttr} className="flex items-center min-w-0">
+              <span className="text-[11.5px] text-text-muted">—</span>
+            </div>
+          );
+        }
+        const ids = isBlockedBy ? item.blockedBy : item.blocks;
         const anchorRef = isBlockedBy ? blockedByAnchorRef : blocksAnchorRef;
-        const cellAttr = isBlockedBy ? { 'data-blocked-by-cell': task.id } : { 'data-blocks-cell': task.id };
         const entries = ids.map((id) => {
           const linked = taskByIdMap?.get(id);
           return linked ? `${id} · ${linked.title}` : id;
         });
         const emptyLabel = isBlockedBy ? 'No blockers' : 'Not blocking any issues';
         const baseTitle = entries.length > 0 ? entries.join('\n') : emptyLabel;
-        const depTitle = task.isExternal
+        const depTitle = item.isExternal
           ? entries.length > 0
             ? `${baseTitle}\nRead-only: external row shows partial links only`
             : 'Read-only: external row shows partial links only'
@@ -1181,6 +1727,8 @@ export default function GanttRow({
           );
         }
 
+        const popoverTask: Task = task ?? { ...item };
+
         return (
           <div
             ref={anchorRef}
@@ -1198,7 +1746,7 @@ export default function GanttRow({
               type="button"
               aria-haspopup="listbox"
               aria-expanded={menu === key}
-              aria-label={`${isBlockedBy ? 'Edit blockers' : 'Edit blocked issues'} for ${task.id}${ids.length > 0 ? `, currently ${ids.join(', ')}` : ''}`}
+              aria-label={`${isBlockedBy ? 'Edit blockers' : 'Edit blocked issues'} for ${item.id}${ids.length > 0 ? `, currently ${ids.join(', ')}` : ''}`}
               title={depTitle}
               className="min-w-0 w-full text-left truncate cursor-pointer outline-none rounded hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent"
             >
@@ -1206,13 +1754,13 @@ export default function GanttRow({
             </button>
             {menu === key && (
               <DependencyCellPopover
-                task={task}
+                task={popoverTask}
                 direction={key}
                 anchorRef={anchorRef}
                 allKnownTasks={allKnownTasks ?? []}
                 taskByIdMap={taskByIdMap}
                 depViolation={depViolation}
-                onAddIdentifiers={(identifiers) => onCreateRelationsByIdentifiers!(task.id, key, identifiers)}
+                onAddIdentifiers={(identifiers) => onCreateRelationsByIdentifiers!(item.id, key, identifiers)}
                 onRemoveRelation={onRemoveRelation!}
                 onClose={() => setMenu(null)}
               />
@@ -1222,7 +1770,7 @@ export default function GanttRow({
       }
 
       case 'id':
-        return issueIdLink;
+        return renderIdCell();
     }
   }
 
@@ -1234,26 +1782,39 @@ export default function GanttRow({
         ? '[&>td]:shadow-[inset_0_-2px_0_var(--color-accent)]'
         : '';
 
+  const rowTintCls = isHighlighted
+    ? '!bg-accent/[0.08]'
+    : item.kind === 'initiative'
+      ? 'bg-bg-header/60'
+      : item.kind === 'project' || item.isExternal
+        ? 'bg-bg-header/35'
+        : '';
+
+  const barAttr = isIssueRow ? item.id : item.rowKey;
+
   return (
     <tr
-      data-task-id={task.id}
-      data-task-uuid={task.uuid}
-      data-task-depth={depth}
+      data-row-kind={item.kind}
+      data-row-key={item.rowKey}
+      data-task-id={item.id}
+      data-task-uuid={item.uuid}
+      data-task-depth={effectiveDepth}
       data-task-done={isDone ? 'true' : undefined}
-      data-external-task={task.isExternal ? 'true' : undefined}
+      data-external-task={item.isExternal ? 'true' : undefined}
       data-highlighted={isHighlighted ? 'true' : undefined}
-      className={`group transition-[background-color,border-color] duration-150 [&>td>*]:transition-opacity [&>td>*]:duration-150 hover:bg-accent/[0.03] ${isHighlighted ? '!bg-accent/[0.08]' : task.isExternal ? 'bg-bg-header/35' : ''} focus-within:bg-accent/[0.04] ${isRowDragging ? '[&>td>*]:opacity-40' : isDone ? '[&>td>*]:opacity-65 hover:[&>td>*]:opacity-100 focus-within:[&>td>*]:opacity-100' : ''} ${dropIndicatorCls}`}
+      className={`group transition-[background-color,border-color] duration-150 [&>td>*]:transition-opacity [&>td>*]:duration-150 hover:bg-accent/[0.03] ${rowTintCls} focus-within:bg-accent/[0.04] ${isRowDragging ? '[&>td>*]:opacity-40' : isDone ? '[&>td>*]:opacity-65 hover:[&>td>*]:opacity-100 focus-within:[&>td>*]:opacity-100' : ''} ${dropIndicatorCls}`}
       tabIndex={0}
       role="row"
-      aria-label={`${task.id}: ${task.title}${task.isExternal ? `, from ${task.projectName || 'External project'}` : ''}, ${task.priority} priority, due ${formatDate(task.due)}, ${task.status}`}
+      aria-label={`${item.id}: ${item.title}${item.isExternal ? `, from ${item.projectName || 'External project'}` : ''}, ${item.priority} priority, ${dueDate ? `due ${formatCompactIso(item.due)}` : 'unscheduled'}, ${item.status}`}
       draggable={rowDragEnabled}
       onDragStart={(e) => {
         if (!rowDragEnabled) {
           e.preventDefault();
           return;
         }
-        e.dataTransfer.setData(REORDER_MIME, task.uuid);
-        e.dataTransfer.setData('text/plain', task.uuid);
+        const reorderKey = row ? item.rowKey : item.uuid;
+        e.dataTransfer.setData(REORDER_MIME, reorderKey);
+        e.dataTransfer.setData('text/plain', reorderKey);
         e.dataTransfer.effectAllowed = 'move';
         setIsRowDragging(true);
       }}
@@ -1278,8 +1839,9 @@ export default function GanttRow({
         const rect = e.currentTarget.getBoundingClientRect();
         const placeAfter = e.clientY >= rect.top + rect.height / 2;
         setDropPosition(null);
-        const draggedUuid = e.dataTransfer.getData(REORDER_MIME);
-        if (draggedUuid && draggedUuid !== task.uuid) onReorder(draggedUuid, task.uuid, placeAfter);
+        const draggedKey = e.dataTransfer.getData(REORDER_MIME);
+        const targetKey = row ? item.rowKey : item.uuid;
+        if (draggedKey && draggedKey !== targetKey) onReorder(draggedKey, targetKey, placeAfter);
       }}
       onKeyDown={(e) => {
         const targetEl = e.target instanceof Element ? e.target : null;
@@ -1291,7 +1853,7 @@ export default function GanttRow({
         if (e.key === 'Enter' || e.key === ' ') {
           if (isInteractiveChild) return;
           e.preventDefault();
-          if (isSafeUrl(task.url)) window.open(task.url, '_blank', 'noopener,noreferrer');
+          if (isSafeUrl(item.url)) window.open(item.url, '_blank', 'noopener,noreferrer');
         }
         if (e.key === 's' && !e.ctrlKey && !e.metaKey && !e.altKey && canInlineEdit) {
           if (targetEl?.closest('input, select, textarea')) return;
@@ -1301,19 +1863,22 @@ export default function GanttRow({
         // Alt+Arrow: move row up/down in the custom order
         if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && onReorder) {
           e.preventDefault();
-          const row = e.currentTarget as HTMLElement;
+          const rowEl = e.currentTarget as HTMLElement;
           let sibling = (
-            e.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling
+            e.key === 'ArrowDown' ? rowEl.nextElementSibling : rowEl.previousElementSibling
           ) as HTMLElement | null;
-          // Moving a parent down steps over its own sub-issues, which travel with it
-          while (e.key === 'ArrowDown' && sibling && Number(sibling.dataset.taskDepth ?? 0) > depth) {
+          // Moving a parent down/up steps over a sibling's expanded children
+          while (e.key === 'ArrowDown' && sibling && Number(sibling.dataset.taskDepth ?? 0) > effectiveDepth) {
             sibling = sibling.nextElementSibling as HTMLElement | null;
           }
+          while (e.key === 'ArrowUp' && sibling && Number(sibling.dataset.taskDepth ?? 0) > effectiveDepth) {
+            sibling = sibling.previousElementSibling as HTMLElement | null;
+          }
           if (sibling?.hasAttribute('data-project-group')) return;
-          const siblingUuid = sibling?.dataset.taskUuid;
-          if (siblingUuid) {
-            onReorder(task.uuid, siblingUuid, e.key === 'ArrowDown');
-            requestAnimationFrame(() => row.focus());
+          const siblingKey = row ? sibling?.dataset.rowKey || sibling?.dataset.taskUuid : sibling?.dataset.taskUuid;
+          if (siblingKey) {
+            onReorder(row ? item.rowKey : item.uuid, siblingKey, e.key === 'ArrowDown');
+            requestAnimationFrame(() => rowEl.focus());
           }
           return;
         }
@@ -1345,7 +1910,7 @@ export default function GanttRow({
               key === 'task' ? 'px-[18px]' : 'px-3'
             } ${isSticky ? 'sticky z-[6]' : ''} ${
               isFirstCol
-                ? `border-l-2 ${isHighlighted ? 'border-l-accent' : task.isExternal ? 'border-l-accent/45' : 'border-l-transparent'} group-hover:border-l-accent group-focus-within:border-l-accent`
+                ? `border-l-2 ${isHighlighted ? 'border-l-accent' : item.isExternal ? 'border-l-accent/45' : 'border-l-transparent'} group-hover:border-l-accent group-focus-within:border-l-accent`
                 : ''
             } ${isLastFrozen ? 'border-r-border-secondary shadow-[2px_0_4px_-1px_rgba(0,0,0,0.2)]' : ''}`}
             style={{
@@ -1363,16 +1928,15 @@ export default function GanttRow({
       {/* Chart */}
       <td className="p-0 relative border-b border-border-primary align-middle" style={{ height: ROW_HEIGHT }}>
         <div className="relative h-full flex items-center" style={{ width: totalDays * dayWidth }}>
-          {/* Background grid — also the drag surface for panning the timeline */}
-          <div data-timeline-background className="absolute inset-0 flex cursor-grab">
-            {bgCells.map((d, i) => (
+          {/* Background grid — CSS gradients at day/week scale, plus today cell and days-off spans */}
+          <div data-timeline-background className="absolute inset-0 cursor-grab" style={timelineBackgroundStyle}>
+            {showTodayCell && (
               <div
-                key={i}
-                data-today-cell={d.isToday ? 'true' : undefined}
-                className={`shrink-0 h-full border-r border-border-primary/30 ${d.isToday ? 'bg-accent/[0.08]' : d.isWeekend ? 'bg-bg-hover/30' : ''}`}
-                style={{ width: d.days * dayWidth }}
+                data-today-cell="true"
+                className="absolute top-0 bottom-0 border-r border-border-primary/30 bg-accent/[0.08] pointer-events-none"
+                style={{ left: todayOffset * dayWidth, width: dayWidth }}
               />
-            ))}
+            )}
             {nonWorkSpans.map((span) => {
               const entry = daysOff?.find((e) => e.id === span.id);
               return (
@@ -1384,7 +1948,7 @@ export default function GanttRow({
                   style={{ left: span.offset * dayWidth, width: span.days * dayWidth }}
                   title={
                     span.scope === 'person'
-                      ? `${span.label} · ${task.assignee} out${entry ? ` · ${formatDayOffRange(entry)}` : ''}`
+                      ? `${span.label} · ${item.assignee} out${entry ? ` · ${formatDayOffRange(entry)}` : ''}`
                       : `${span.label}${entry ? ` · ${formatDayOffRange(entry)}` : ''}`
                   }
                 />
@@ -1404,7 +1968,7 @@ export default function GanttRow({
           {/* Ghost bar — baseline (original plan) overlay, rendered above main bar */}
           {baselineBar && (
             <div
-              data-baseline-bar={task.id}
+              data-baseline-bar={barAttr}
               className="baseline-ghost-bar absolute rounded-[4px] top-1/2 -translate-y-1/2 z-[3] pointer-events-none"
               style={{
                 height: BAR_HEIGHT,
@@ -1416,143 +1980,149 @@ export default function GanttRow({
           )}
 
           {/* Bar wrapper — sized to the bar height so the vertical margin pans (no transform, avoiding a z-auto stacking context under DependencyArrows z-[1]) */}
-          <div
-            className="group/bar absolute pointer-events-none"
-            style={{
-              top: (ROW_HEIGHT - BAR_HEIGHT) / 2,
-              left: displayBarLeft,
-              width: Math.max(displayBarWidth, 20) + 20,
-              height: BAR_HEIGHT,
-            }}
-          >
-            {/* Main bar */}
+          {dueDate && (
             <div
-              data-task-bar={task.id}
-              data-external-bar={task.isExternal ? 'true' : undefined}
-              data-highlighted={isHighlighted ? 'true' : undefined}
-              className={`gantt-bar pointer-events-auto absolute rounded-[4px] top-0 flex items-center ${barIsNarrow ? 'justify-center' : 'justify-start pl-2.5'} text-[10.5px] font-semibold text-white/95 z-[2] min-w-[20px] transition-[filter,box-shadow] duration-150 hover:brightness-115 ${isHighlighted ? 'ring-2 ring-accent ring-offset-1 ring-offset-bg-card brightness-110 shadow-lg' : isConnecting ? 'ring-2 ring-accent/40 ring-offset-1 ring-offset-transparent' : ''} ${scheduleStateClass(barState)} ${isAnyDrag ? '!transition-none opacity-80' : ''} ${task.isExternal && isExternalReadOnly ? 'opacity-80 hover:opacity-95' : task.isDueImplicit ? 'opacity-75' : ''} ${canDragDue || canDragStart ? (isMoving ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}`}
+              className="group/bar absolute pointer-events-none"
               style={{
-                left: 0,
-                width: displayBarWidth,
+                top: (ROW_HEIGHT - BAR_HEIGHT) / 2,
+                left: displayBarLeft,
+                width: Math.max(displayBarWidth, 20) + 20,
                 height: BAR_HEIGHT,
-                overflow: 'hidden',
-                outline: task.isExternal
-                  ? '1.5px dashed rgba(255,255,255,0.6)'
-                  : task.isDueImplicit
-                    ? '1.5px dashed rgba(255,255,255,0.45)'
-                    : undefined,
-                outlineOffset: task.isExternal || task.isDueImplicit ? '-3px' : undefined,
               }}
-              onClick={() => {
-                const wasDrag = didDragRef.current;
-                didDragRef.current = false;
-                if (!wasDrag || (!canDragDue && !canDragStart)) openDetailPanel(task);
-              }}
-              onMouseDown={canDragDue || canDragStart ? handleMoveStart : undefined}
             >
-              {/* Left drag handle (start date — works for setting new or editing existing) */}
-              {canDragStart && (
-                <div
-                  className="absolute left-0 top-0 bottom-0 w-[6px] cursor-col-resize z-[3] hover:bg-white/20 rounded-l-[4px]"
-                  onMouseDown={handleStartDragStart}
-                  onClick={(e) => e.stopPropagation()}
-                />
-              )}
-              {progressWidth && (
-                <div
-                  className="absolute left-0 top-0 bottom-0 rounded-[4px] opacity-30 bg-white"
-                  style={{ width: progressWidth }}
-                />
-              )}
-              {/* Label inside bar — task title at rest, drag feedback when dragging */}
-              {!barIsNarrow && (
-                <span
-                  className="relative z-[1] whitespace-nowrap tracking-[0.01em] overflow-hidden text-ellipsis max-w-full pr-2 inline-flex items-center gap-1"
-                  style={{ textShadow: '0 1px 3px rgba(0,0,0,0.3)' }}
-                  title={
-                    isAnyDrag
-                      ? undefined
-                      : task.isExternal
-                        ? `${task.projectName || 'External'}: ${task.title}`
-                        : task.title
+              {/* Main bar */}
+              <div
+                data-task-bar={barAttr}
+                data-non-issue-bar={!isIssueRow ? 'true' : undefined}
+                data-external-bar={item.isExternal ? 'true' : undefined}
+                data-highlighted={isHighlighted ? 'true' : undefined}
+                className={`gantt-bar pointer-events-auto absolute rounded-[4px] top-0 flex items-center ${barIsNarrow ? 'justify-center' : 'justify-start pl-2.5'} text-[10.5px] font-semibold text-white/95 z-[2] min-w-[20px] transition-[filter,box-shadow] duration-150 hover:brightness-115 ${isHighlighted ? 'ring-2 ring-accent ring-offset-1 ring-offset-bg-card brightness-110 shadow-lg' : isConnecting ? 'ring-2 ring-accent/40 ring-offset-1 ring-offset-transparent' : ''} ${scheduleStateClass(barState)} ${isAnyDrag ? '!transition-none opacity-80' : ''} ${item.isExternal && isExternalReadOnly ? 'opacity-80 hover:opacity-95' : item.isDueImplicit ? 'opacity-75' : ''} ${canDragDue || canDragStart ? (isMoving ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}`}
+                style={{
+                  left: 0,
+                  width: displayBarWidth,
+                  height: BAR_HEIGHT,
+                  overflow: 'hidden',
+                  outline: item.isExternal
+                    ? '1.5px dashed rgba(255,255,255,0.6)'
+                    : item.isDueImplicit
+                      ? '1.5px dashed rgba(255,255,255,0.45)'
+                      : undefined,
+                  outlineOffset: item.isExternal || item.isDueImplicit ? '-3px' : undefined,
+                }}
+                onClick={() => {
+                  const wasDrag = didDragRef.current;
+                  didDragRef.current = false;
+                  if (!wasDrag || (!canDragDue && !canDragStart)) {
+                    if (onOpenDetail) onOpenDetail(item);
+                    else if (task) openDetailPanel(task);
                   }
-                >
-                  {task.isExternal && isExternalReadOnly && !isAnyDrag && (
-                    <svg
-                      width="9"
-                      height="9"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="shrink-0 opacity-85"
-                      aria-hidden="true"
-                    >
-                      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                      <path d="M7 11V7a5 5 0 0110 0v4" />
-                    </svg>
-                  )}
-                  <span className="truncate">{isAnyDrag ? barLabel : isDone ? '✓ Done' : task.title}</span>
-                </span>
-              )}
+                }}
+                onMouseDown={canDragDue || canDragStart ? handleMoveStart : undefined}
+              >
+                {/* Left drag handle (start date — works for setting new or editing existing) */}
+                {canDragStart && (
+                  <div
+                    className="absolute left-0 top-0 bottom-0 w-[6px] cursor-col-resize z-[3] hover:bg-white/20 rounded-l-[4px]"
+                    onMouseDown={handleStartDragStart}
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                )}
+                {progressWidth && (
+                  <div
+                    className="absolute left-0 top-0 bottom-0 rounded-[4px] opacity-30 bg-white"
+                    style={{ width: progressWidth }}
+                  />
+                )}
+                {/* Label inside bar — title at rest, drag feedback when dragging */}
+                {!barIsNarrow && (
+                  <span
+                    className="relative z-[1] whitespace-nowrap tracking-[0.01em] overflow-hidden text-ellipsis max-w-full pr-2 inline-flex items-center gap-1"
+                    style={{ textShadow: '0 1px 3px rgba(0,0,0,0.3)' }}
+                    title={
+                      isAnyDrag
+                        ? undefined
+                        : item.isExternal
+                          ? `${item.projectName || 'External'}: ${item.title}`
+                          : item.title
+                    }
+                  >
+                    {item.isExternal && isExternalReadOnly && !isAnyDrag && (
+                      <svg
+                        width="9"
+                        height="9"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="shrink-0 opacity-85"
+                        aria-hidden="true"
+                      >
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                        <path d="M7 11V7a5 5 0 0110 0v4" />
+                      </svg>
+                    )}
+                    <span className="truncate">{isAnyDrag ? barLabel : isDone ? '✓ Done' : item.title}</span>
+                  </span>
+                )}
 
-              {canDragDue && (
-                <div
-                  className="absolute right-0 top-0 bottom-0 w-[6px] cursor-col-resize z-[3] hover:bg-white/20 rounded-r-[4px]"
-                  onMouseDown={handleDragStart}
-                  onClick={(e) => e.stopPropagation()}
-                />
+                {canDragDue && (
+                  <div
+                    className="absolute right-0 top-0 bottom-0 w-[6px] cursor-col-resize z-[3] hover:bg-white/20 rounded-r-[4px]"
+                    onMouseDown={handleDragStart}
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                )}
+              </div>
+
+              {/* Bi-directional connection dots — outside bar div to avoid overflow:hidden clipping (issues only) */}
+              {canConnect && !isDone && !isAnyDrag && (
+                <>
+                  <div
+                    data-connect-dot="blockedBy"
+                    aria-label="Add blocker (drag to another task)"
+                    title="Add blocker (drag to another task)"
+                    className={`absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity ${
+                      item.blockedBy.length > 0 ? 'opacity-55' : 'opacity-0'
+                    } group-hover:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100`}
+                    style={{ left: -16 }}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onConnectStart?.(item.id, 'blockedBy', e);
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
+                  </div>
+                  <div
+                    data-connect-dot="blocks"
+                    aria-label="Add blocked task (drag to another task)"
+                    title="Add blocked task (drag to another task)"
+                    className={`absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity ${
+                      item.blocks.length > 0 ? 'opacity-55' : 'opacity-0'
+                    } group-hover:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100`}
+                    style={{ left: Math.max(displayBarWidth, 20) + 4 }}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onConnectStart?.(item.id, 'blocks', e);
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
+                  </div>
+                </>
               )}
             </div>
-
-            {/* Bi-directional connection dots — outside bar div to avoid overflow:hidden clipping */}
-            {canConnect && !isDone && !isAnyDrag && (
-              <>
-                <div
-                  data-connect-dot="blockedBy"
-                  aria-label="Add blocker (drag to another task)"
-                  title="Add blocker (drag to another task)"
-                  className={`absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity ${
-                    task.blockedBy.length > 0 ? 'opacity-55' : 'opacity-0'
-                  } group-hover:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100`}
-                  style={{ left: -16 }}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onConnectStart?.(task.id, 'blockedBy', e);
-                  }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
-                </div>
-                <div
-                  data-connect-dot="blocks"
-                  aria-label="Add blocked task (drag to another task)"
-                  title="Add blocked task (drag to another task)"
-                  className={`absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity ${
-                    task.blocks.length > 0 ? 'opacity-55' : 'opacity-0'
-                  } group-hover:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100`}
-                  style={{ left: Math.max(displayBarWidth, 20) + 4 }}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onConnectStart?.(task.id, 'blocks', e);
-                  }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
-                </div>
-              </>
-            )}
-          </div>
+          )}
 
           {/* Floating label for narrow bars — positioned to the right of the visual bar (min 20px) */}
-          {barIsNarrow && !isAnyDrag && (
+          {dueDate && barIsNarrow && !isAnyDrag && (
             <span
               className={`absolute top-1/2 -translate-y-1/2 z-[3] text-[10px] font-semibold whitespace-nowrap pointer-events-none${
-                canConnect && !isDone && task.blocks.length === 0
+                canConnect && !isDone && item.blocks.length === 0
                   ? ' transition-transform duration-150 group-hover:translate-x-[14px]'
                   : ''
               }`}
@@ -1560,7 +2130,7 @@ export default function GanttRow({
                 left:
                   displayBarLeft +
                   Math.max(displayBarWidth, 20) +
-                  (canConnect && !isDone && task.blocks.length > 0 ? 20 : 6),
+                  (canConnect && !isDone && item.blocks.length > 0 ? 20 : 6),
                 color: isDone ? 'var(--color-success)' : overdue ? 'var(--color-urgent)' : 'var(--color-text-muted)',
               }}
             >
@@ -1568,9 +2138,107 @@ export default function GanttRow({
             </span>
           )}
 
+          {/* Inline project milestone diamonds (project rows only, when enabled) */}
+          {inlineMilestones.map((m) => {
+            const allowDrag = Boolean(onMilestoneMouseDown) && !isExternalReadOnly;
+            const isDraggingMilestone = activeMilestoneDrag?.id === m.id;
+            const dragDelta = isDraggingMilestone ? activeMilestoneDrag.delta : 0;
+            const lane = inlineMilestoneLanes.get(m.id) ?? 0;
+            const x = m.dayOffset * dayWidth + dayWidth / 2 + dragDelta;
+            const anchorDate = m.effectiveTargetDate ?? m.targetDate;
+            const dragDays = isDraggingMilestone ? Math.round(dragDelta / dayWidth) : 0;
+            const dragDateLabel =
+              isDraggingMilestone && dragDays !== 0 && anchorDate
+                ? (() => {
+                    const nd = addDays(new Date(anchorDate + 'T00:00:00'), dragDays);
+                    return formatCompactDateObj(nd);
+                  })()
+                : null;
+            const labelText = dragDateLabel ?? m.name;
+            const width = estimateMilestoneWidth(labelText);
+            const flipLeft = isMilestoneLabelFlipped(x, totalDays * dayWidth, width);
+            const dateDisplay = m.isTargetImplicit ? `~${m.effectiveTargetDate} (estimated)` : m.effectiveTargetDate;
+            const tooltip = allowDrag
+              ? `${m.name} — ${dateDisplay} · drag to reschedule, click for details`
+              : `${m.name} — ${dateDisplay}`;
+            return (
+              <div
+                key={m.id}
+                className="absolute pointer-events-none select-none"
+                style={{
+                  left: x,
+                  top: inlineMilestoneLanes.size > 1 ? (lane === 0 ? 3 : 23) : '50%',
+                  transform: inlineMilestoneLanes.size > 1 ? undefined : 'translateY(-50%)',
+                  height: 18,
+                  zIndex: isDraggingMilestone ? 10 : 4,
+                }}
+              >
+                <div
+                  data-milestone-diamond={m.id}
+                  data-inline-milestone={m.id}
+                  data-milestone-implicit={m.isTargetImplicit ? 'true' : undefined}
+                  role="button"
+                  tabIndex={0}
+                  className={`pointer-events-auto absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-accent rounded ${
+                    allowDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                  }`}
+                  title={tooltip}
+                  aria-label={`${m.name}, milestone target date ${dateDisplay}`}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    milestoneDragTrackRef.current = { startX: e.clientX, didDrag: false };
+                    onMilestoneMouseDown?.(e, m, allowDrag);
+                  }}
+                  onMouseMove={(e) => {
+                    if (
+                      milestoneDragTrackRef.current &&
+                      Math.abs(e.clientX - milestoneDragTrackRef.current.startX) > 3
+                    ) {
+                      milestoneDragTrackRef.current.didDrag = true;
+                    }
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const wasDrag = milestoneDragTrackRef.current?.didDrag ?? false;
+                    milestoneDragTrackRef.current = null;
+                    if (!wasDrag && !onMilestoneMouseDown) onMilestoneClick?.(m);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onMilestoneClick?.(m);
+                    }
+                  }}
+                >
+                  <span
+                    className={`w-2.5 h-2.5 rotate-45 rounded-[2px] transition-transform ${
+                      isDraggingMilestone
+                        ? 'bg-accent border-2 border-accent scale-125 shadow-md'
+                        : m.isTargetImplicit
+                          ? 'bg-amber-500/40 border border-dashed border-amber-500 opacity-80 hover:scale-125'
+                          : 'bg-amber-500 border border-amber-600 dark:border-amber-400 shadow-sm hover:scale-125'
+                    }`}
+                  />
+                </div>
+                {(dragDateLabel || inlineMilestoneLanes.size > 0) && (
+                  <span
+                    className={`pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-[10px] max-w-[120px] truncate ${
+                      flipLeft ? 'right-[11px] text-right' : 'left-[11px] text-left'
+                    } ${isDraggingMilestone ? 'font-bold text-accent' : 'font-medium text-text-secondary/85'}`}
+                  >
+                    {labelText}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+
           {/* Overdue marker — subtle due date indicator within the unified bar */}
         </div>
       </td>
     </tr>
   );
-}
+}, areGanttRowPropsEqual);
+
+export default GanttRow;

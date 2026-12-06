@@ -27,6 +27,10 @@ interface Props {
   statusColumnHidden?: boolean;
   isNarrow?: boolean;
   showLegendButton?: boolean;
+  unloadedProjectCount?: number;
+  loadingAllProjects?: boolean;
+  onLoadAllProjects?: () => void;
+  searchPlaceholder?: string;
 }
 
 // Icons
@@ -221,6 +225,10 @@ export default function FilterBar({
   statusColumnHidden = false,
   isNarrow: isNarrowProp,
   showLegendButton = false,
+  unloadedProjectCount,
+  loadingAllProjects = false,
+  onLoadAllProjects,
+  searchPlaceholder,
 }: Props) {
   const [internalIsNarrow, setInternalIsNarrow] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < MOBILE_BREAKPOINT : false,
@@ -264,6 +272,10 @@ export default function FilterBar({
   // Search has its own box in the bar, so it isn't counted on the Filter button
   const activeFilterCount = [hasAssignee, hasStatus, hasDateRange, hasHiddenCompleted].filter(Boolean).length;
   const anyActiveChip = hasSearch || activeFilterCount > 0;
+  const showLoadAllProjects =
+    Boolean(filters.search.trim() || filters.assignee || filters.status) &&
+    (unloadedProjectCount ?? 0) > 0 &&
+    Boolean(onLoadAllProjects);
 
   const clearAll = () => {
     onFiltersChange({
@@ -328,10 +340,23 @@ export default function FilterBar({
             type="text"
             value={filters.search}
             onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
-            placeholder="Search tasks…"
+            placeholder={searchPlaceholder ?? 'Search tasks…'}
             className="h-8 pl-8 pr-3 bg-bg-card border border-border-primary rounded-md text-text-primary text-xs outline-none transition-colors w-[155px] xl:w-[200px] hover:border-border-secondary focus:border-accent placeholder:text-text-muted"
           />
         </div>
+
+        {/* Inline prompt to load remaining projects when filtering/searching in Initiative or Workspace view */}
+        {showLoadAllProjects && (
+          <button
+            type="button"
+            data-testid="load-all-projects-btn"
+            disabled={loadingAllProjects}
+            onClick={onLoadAllProjects}
+            className="h-7 px-2.5 rounded-[5px] text-[11px] font-medium border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait inline-flex items-center gap-1.5 shrink-0"
+          >
+            {loadingAllProjects ? 'Loading projects…' : `Load all ${unloadedProjectCount} projects to search issues`}
+          </button>
+        )}
 
         {/* Compact Filter button on narrow screens (< 768px) */}
         {isNarrow && (

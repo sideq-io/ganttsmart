@@ -616,6 +616,7 @@ export function buildWorkspaceTreeRows({
 
   const rows: GanttRowItem[] = [];
   const unscheduledRows: GanttRowItem[] = [];
+  const emittedUnscheduledTaskUuids = new Set<string>();
 
   const emitProjectSubtree = (proj: ProjectNode, parentRowKey: string, depth: number): { matched: boolean } => {
     const rowKey = parentRowKey ? `${parentRowKey}/proj:${proj.id}` : `proj:${proj.id}`;
@@ -626,6 +627,7 @@ export function buildWorkspaceTreeRows({
     // Filter loaded issues if loaded
     const issueRows: GanttRowItem[] = [];
     const issueHiddenInto: Array<[string, string]> = [];
+    const matchingUnscheduledIssues: Task[] = loaded ? filterTasks(loaded.unscheduledTasks, filters) : [];
     if (loaded) {
       const ordered = applyCustomOrder(loaded.tasks, customOrder);
       const filteredIssues = filterTasks(ordered, filters);
@@ -658,7 +660,7 @@ export function buildWorkspaceTreeRows({
     }
 
     const projectMatches = matchesRowFilters(baseRow, filters);
-    const hasMatchingIssues = issueRows.length > 0;
+    const hasMatchingIssues = issueRows.length > 0 || matchingUnscheduledIssues.length > 0;
     if (filtersActive && !projectMatches && !hasMatchingIssues) {
       return { matched: false };
     }
@@ -667,6 +669,13 @@ export function buildWorkspaceTreeRows({
       ? hasMatchingIssues || expandedRowKeys.has(rowKey)
       : expandedRowKeys.has(rowKey);
     const row: GanttRowItem = { ...baseRow, isExpanded: effectiveExpanded };
+
+    for (const ut of matchingUnscheduledIssues) {
+      if (!emittedUnscheduledTaskUuids.has(ut.uuid)) {
+        emittedUnscheduledTaskUuids.add(ut.uuid);
+        unscheduledRows.push(taskToRow(ut, `${rowKey}/${ut.id}`, 0, 0, false, true));
+      }
+    }
 
     if (row.isUnscheduled) {
       unscheduledRows.push(row);

@@ -331,4 +331,104 @@ describe('FilterBar', () => {
     expect(dialog?.textContent).toContain('Dependencies');
     expect(dialog?.textContent).toContain('Milestone');
   });
+
+  it('uses custom searchPlaceholder when provided', async () => {
+    await act(async () => {
+      root?.render(
+        <FilterBar
+          assignees={[]}
+          statuses={[]}
+          filters={baseFilters}
+          onFiltersChange={vi.fn()}
+          searchPlaceholder="Search initiatives, projects & issues…"
+          isNarrow={false}
+        />,
+      );
+    });
+
+    expect(container?.querySelector('input[placeholder="Search initiatives, projects & issues…"]')).not.toBeNull();
+    expect(container?.querySelector('input[placeholder="Search tasks…"]')).toBeNull();
+  });
+
+  it('renders and triggers the Load all projects button when search/filter is active and unloaded projects exist', async () => {
+    const onLoadAllProjects = vi.fn();
+
+    // Not rendered when search/assignee/status are all empty (or whitespace-only)
+    await act(async () => {
+      root?.render(
+        <FilterBar
+          assignees={['Alice']}
+          statuses={['Done']}
+          filters={{ ...baseFilters, search: '   ', showCompleted: false }}
+          onFiltersChange={vi.fn()}
+          unloadedProjectCount={4}
+          onLoadAllProjects={onLoadAllProjects}
+          isNarrow={false}
+        />,
+      );
+    });
+    expect(container?.querySelector('[data-testid="load-all-projects-btn"]')).toBeNull();
+
+    // Rendered when search has text
+    await act(async () => {
+      root?.render(
+        <FilterBar
+          assignees={['Alice']}
+          statuses={['Done']}
+          filters={{ ...baseFilters, search: 'auth' }}
+          onFiltersChange={vi.fn()}
+          unloadedProjectCount={4}
+          onLoadAllProjects={onLoadAllProjects}
+          isNarrow={false}
+        />,
+      );
+    });
+
+    const btn = container?.querySelector('[data-testid="load-all-projects-btn"]') as HTMLButtonElement | null;
+    expect(btn).not.toBeNull();
+    expect(btn?.textContent).toBe('Load all 4 projects to search issues');
+    expect(btn?.disabled).toBe(false);
+
+    await act(async () => {
+      btn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onLoadAllProjects).toHaveBeenCalledTimes(1);
+
+    // Also rendered when assignee filter is active, and disabled while loadingAllProjects
+    await act(async () => {
+      root?.render(
+        <FilterBar
+          assignees={['Alice']}
+          statuses={['Done']}
+          filters={{ ...baseFilters, assignee: 'Alice' }}
+          onFiltersChange={vi.fn()}
+          unloadedProjectCount={4}
+          loadingAllProjects={true}
+          onLoadAllProjects={onLoadAllProjects}
+          isNarrow={false}
+        />,
+      );
+    });
+
+    const loadingBtn = container?.querySelector('[data-testid="load-all-projects-btn"]') as HTMLButtonElement | null;
+    expect(loadingBtn).not.toBeNull();
+    expect(loadingBtn?.textContent).toBe('Loading projects…');
+    expect(loadingBtn?.disabled).toBe(true);
+
+    // Hidden when unloadedProjectCount is 0
+    await act(async () => {
+      root?.render(
+        <FilterBar
+          assignees={['Alice']}
+          statuses={['Done']}
+          filters={{ ...baseFilters, status: 'Done' }}
+          onFiltersChange={vi.fn()}
+          unloadedProjectCount={0}
+          onLoadAllProjects={onLoadAllProjects}
+          isNarrow={false}
+        />,
+      );
+    });
+    expect(container?.querySelector('[data-testid="load-all-projects-btn"]')).toBeNull();
+  });
 });

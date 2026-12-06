@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Task } from '@/types';
+import type { DateResolution, DetailPanelItem, InitiativeHealth, InitiativeNode, ProjectNode, Task } from '@/types';
+import { stripScheduleBlockFromMarkdown } from '@/api/linear';
 import { Avatar } from '@/utils/avatar';
 import { isSafeUrl } from '@/utils/url';
 import { priorityBadgeStyle, priorityColorFor, statusDotColorFor } from '@/utils/colors';
@@ -9,38 +10,146 @@ import { calendarFor } from '@/utils/daysOff';
 import { isTaskDone } from '@/utils/tasks';
 import PriorityIcon from './PriorityIcon';
 import StatusIcon from './StatusIcon';
+import { openMilestonePanel } from './milestonePanelStore';
 import {
   closeDetailPanel,
+  getDetailPanelAllInitiatives,
+  getDetailPanelAllProjects,
+  getDetailPanelAllTasks,
   getDetailPanelBaselines,
-  getDetailPanelExternalEditState,
   getDetailPanelDaysOff,
+  getDetailPanelExternalEditState,
+  getDetailPanelInitiative,
+  getDetailPanelProject,
   getDetailPanelProjectSelectHandler,
+  getDetailPanelScopeSelectHandler,
   getDetailPanelTask,
   getRemoveRelationHandler,
   registerDetailPanelHandlers,
   subscribeDetailPanelContext,
 } from './detailPanelStore';
 
+function formatResolutionLabel(resolution: DateResolution): string {
+  switch (resolution) {
+    case 'halfYear':
+      return 'half year';
+    default:
+      return resolution;
+  }
+}
+
+function initiativeHealthMeta(health: InitiativeHealth): {
+  label: string;
+  dotClass: string;
+  pillClass: string;
+} {
+  switch (health) {
+    case 'onTrack':
+      return {
+        label: 'On track',
+        dotClass: 'bg-emerald-500',
+        pillClass: 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/25',
+      };
+    case 'atRisk':
+      return {
+        label: 'At risk',
+        dotClass: 'bg-amber-500',
+        pillClass: 'bg-amber-500/15 text-amber-500 border border-amber-500/25',
+      };
+    case 'offTrack':
+      return {
+        label: 'Off track',
+        dotClass: 'bg-red-500',
+        pillClass: 'bg-red-500/15 text-red-500 border border-red-500/25',
+      };
+  }
+}
+
+function HeaderActions({ url }: { url: string }) {
+  return (
+    <div className="flex items-center gap-1 shrink-0">
+      {isSafeUrl(url) && (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="p-1.5 rounded-md hover:bg-bg-hover text-text-muted hover:text-accent transition-colors"
+          title="Open in Linear"
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6" />
+            <polyline points="15 3 21 3 21 9" />
+            <line x1="10" y1="14" x2="21" y2="3" />
+          </svg>
+        </a>
+      )}
+      <button
+        type="button"
+        onClick={() => closeDetailPanel()}
+        aria-label="Close"
+        className="p-1.5 rounded-md hover:bg-bg-hover text-text-muted hover:text-text-primary transition-colors cursor-pointer"
+      >
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        >
+          <line x1="18" y1="6" x2="6" y2="18" />
+          <line x1="6" y1="6" x2="18" y2="18" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 export default function DetailPanel() {
-  const [task, setTask] = useState<Task | null>(null);
+  const [item, setItem] = useState<DetailPanelItem | null>(null);
   const [visible, setVisible] = useState(false);
   const [, setContextVersion] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     registerDetailPanelHandlers(
-      (t: Task) => {
-        setTask(t);
+      (nextItem: DetailPanelItem) => {
+        if (closeTimerRef.current) {
+          clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = null;
+        }
+        setItem(nextItem);
         // Trigger animation on next frame
         requestAnimationFrame(() => setVisible(true));
       },
       () => {
         setVisible(false);
-        setTimeout(() => setTask(null), 250); // Wait for slide-out animation
+        if (closeTimerRef.current) {
+          clearTimeout(closeTimerRef.current);
+        }
+        closeTimerRef.current = setTimeout(() => {
+          closeTimerRef.current = null;
+          setItem(null);
+        }, 250); // Wait for slide-out animation
       },
     );
     const unsubscribe = subscribeDetailPanelContext(() => setContextVersion((v) => v + 1));
     return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       unsubscribe();
       registerDetailPanelHandlers(null, null);
     };
@@ -48,17 +157,17 @@ export default function DetailPanel() {
 
   // Close on Escape
   useEffect(() => {
-    if (!task) return;
+    if (!item) return;
     const handler = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeDetailPanel();
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [task]);
+  }, [item]);
 
   // Close on click outside
   useEffect(() => {
-    if (!task) return;
+    if (!item) return;
     const handler = (e: MouseEvent) => {
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
         closeDetailPanel();
@@ -70,40 +179,32 @@ export default function DetailPanel() {
       clearTimeout(timer);
       document.removeEventListener('mousedown', handler);
     };
-  }, [task]);
+  }, [item]);
 
-  if (!task) return null;
+  if (!item) return null;
 
-  const currentTask = getDetailPanelTask(task.id) ?? task;
   const selectProject = getDetailPanelProjectSelectHandler();
-  const { allowExternalEdits, onToggleExternalEdits } = getDetailPanelExternalEditState();
+  const selectScope = getDetailPanelScopeSelectHandler();
+  const jumpToProject = selectScope
+    ? (projectId: string) => selectScope({ kind: 'project', id: projectId })
+    : selectProject;
 
-  const dueDate = new Date(currentTask.due + 'T00:00:00');
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const daysLeft = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
-  const isDone = isTaskDone(currentTask);
-  const overdue = !isDone && !currentTask.isUnscheduledExternal && daysLeft < 0;
-  const desc = currentTask.description ? stripMarkdown(currentTask.description) : '';
-  const statusDotColor = statusDotColorFor(currentTask.statusType);
-  const priorityColor = priorityColorFor(currentTask.priority);
+  const renderIssueContent = (taskData: Task) => {
+    const currentTask = getDetailPanelTask(taskData.id) ?? taskData;
+    const { allowExternalEdits, onToggleExternalEdits } = getDetailPanelExternalEditState();
 
-  return (
-    <>
-      {/* Backdrop */}
-      <div
-        className={`fixed inset-0 z-[150] transition-opacity duration-250 ${visible ? 'bg-black/20 backdrop-blur-[2px]' : 'opacity-0 pointer-events-none'}`}
-        onClick={() => closeDetailPanel()}
-      />
+    const dueDate = new Date(currentTask.due + 'T00:00:00');
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const daysLeft = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
+    const isDone = isTaskDone(currentTask);
+    const overdue = !isDone && !currentTask.isUnscheduledExternal && daysLeft < 0;
+    const desc = currentTask.description ? stripMarkdown(currentTask.description) : '';
+    const statusDotColor = statusDotColorFor(currentTask.statusType);
+    const priorityColor = priorityColorFor(currentTask.priority);
 
-      {/* Panel — bottom sheet on mobile, side panel on desktop */}
-      <div
-        ref={panelRef}
-        className={`fixed z-[151] bg-bg-card shadow-2xl flex flex-col transition-transform duration-250 ease-out print:hidden
-          inset-x-0 bottom-0 max-h-[75vh] rounded-t-lg border-t border-border-secondary
-          md:inset-x-auto md:right-0 md:top-0 md:bottom-0 md:max-h-none md:rounded-none md:border-t-0 md:border-l md:w-[420px] md:max-w-[90vw]
-          ${visible ? 'translate-y-0 md:translate-x-0' : 'translate-y-full md:translate-y-0 md:translate-x-full'}`}
-      >
+    return (
+      <>
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border-primary shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -124,49 +225,7 @@ export default function DetailPanel() {
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1">
-            {isSafeUrl(currentTask.url) && (
-              <a
-                href={currentTask.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-1.5 rounded-md hover:bg-bg-hover text-text-muted hover:text-accent transition-colors"
-                title="Open in Linear"
-              >
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6" />
-                  <polyline points="15 3 21 3 21 9" />
-                  <line x1="10" y1="14" x2="21" y2="3" />
-                </svg>
-              </a>
-            )}
-            <button
-              onClick={() => closeDetailPanel()}
-              className="p-1.5 rounded-md hover:bg-bg-hover text-text-muted hover:text-text-primary transition-colors cursor-pointer"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              >
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            </button>
-          </div>
+          <HeaderActions url={currentTask.url} />
         </div>
 
         {/* Content — scrollable */}
@@ -183,11 +242,11 @@ export default function DetailPanel() {
                 </span>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
-                {currentTask.projectId && selectProject && (
+                {currentTask.projectId && jumpToProject && (
                   <button
                     type="button"
                     onClick={() => {
-                      selectProject(currentTask.projectId!);
+                      jumpToProject(currentTask.projectId!);
                       closeDetailPanel();
                     }}
                     className="px-2.5 py-1 rounded-md bg-accent text-white text-[11px] font-medium hover:bg-accent-light transition-colors cursor-pointer"
@@ -395,11 +454,11 @@ export default function DetailPanel() {
                       Blocked by {blockerId}
                       {dep?.isExternal && (
                         <>
-                          {dep.projectId && selectProject ? (
+                          {dep.projectId && jumpToProject ? (
                             <button
                               type="button"
                               onClick={() => {
-                                selectProject(dep.projectId!);
+                                jumpToProject(dep.projectId!);
                                 closeDetailPanel();
                               }}
                               className="px-1 py-0.2 rounded bg-urgent/15 hover:bg-urgent/25 text-[10px] underline underline-offset-2 cursor-pointer"
@@ -454,11 +513,11 @@ export default function DetailPanel() {
                       Blocks {blockedId}
                       {dep?.isExternal && (
                         <>
-                          {dep.projectId && selectProject ? (
+                          {dep.projectId && jumpToProject ? (
                             <button
                               type="button"
                               onClick={() => {
-                                selectProject(dep.projectId!);
+                                jumpToProject(dep.projectId!);
                                 closeDetailPanel();
                               }}
                               className="px-1 py-0.2 rounded bg-high/15 hover:bg-high/25 text-[10px] underline underline-offset-2 cursor-pointer"
@@ -515,6 +574,389 @@ export default function DetailPanel() {
             )}
           </div>
         </div>
+      </>
+    );
+  };
+
+  const renderProjectContent = (projData: ProjectNode) => {
+    const proj = getDetailPanelProject(projData.id) ?? projData;
+    const statusDotColor = statusDotColorFor(proj.statusType);
+    const desc = proj.description ? stripMarkdown(proj.description) : '';
+    const leadDisplay = proj.leadName || 'Unassigned';
+    const projectIssues = getDetailPanelAllTasks().filter((t) => !t.isExternal && t.projectId === proj.id);
+    const completedProjectIssues = projectIssues.filter((t) => isTaskDone(t)).length;
+    const projectProgressPct =
+      projectIssues.length > 0 ? Math.round((completedProjectIssues / projectIssues.length) * 100) : 0;
+
+    return (
+      <>
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border-primary shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[10px] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded-[4px] bg-accent/15 text-accent border border-accent/25">
+              PROJECT
+            </span>
+            <span className="text-[10px] text-text-muted">·</span>
+            <span
+              className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-[4px]"
+              style={priorityBadgeStyle(proj.priority)}
+            >
+              <PriorityIcon priority={proj.priority} size={11} className="shrink-0" />
+              <span>{proj.priority}</span>
+            </span>
+          </div>
+          <HeaderActions url={proj.url} />
+        </div>
+
+        {/* Content — scrollable */}
+        <div className="flex-1 overflow-y-auto">
+          <div className="px-5 pt-5 pb-4">
+            <h2 className="text-base font-semibold text-text-primary leading-snug mb-3">{proj.name}</h2>
+
+            {jumpToProject && (
+              <div className="mb-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    jumpToProject(proj.id);
+                    closeDetailPanel();
+                  }}
+                  className="px-3 py-1.5 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-light transition-colors cursor-pointer"
+                >
+                  Open Project
+                </button>
+              </div>
+            )}
+
+            {/* Metadata */}
+            <div className="space-y-3">
+              {/* Lead */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-muted">Lead</span>
+                <div className="flex items-center gap-2">
+                  <Avatar name={leadDisplay} size="sm" />
+                  <span className="text-xs font-medium text-text-primary">{leadDisplay}</span>
+                </div>
+              </div>
+
+              {/* Status */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-muted">Status</span>
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-text-primary">
+                  <StatusIcon type={proj.statusType} color={statusDotColor} size={14} />
+                  {proj.status}
+                </span>
+              </div>
+
+              {/* Priority */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-muted">Priority</span>
+                <span
+                  data-priority-badge
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-[4px]"
+                  style={priorityBadgeStyle(proj.priority)}
+                >
+                  <PriorityIcon priority={proj.priority} size={13} className="shrink-0" />
+                  <span>{proj.priority}</span>
+                </span>
+              </div>
+
+              {/* Start Date */}
+              {proj.startDate && (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-text-muted">Start Date</span>
+                  <span className="text-xs font-medium text-text-primary tabular-nums">
+                    {formatDateShort(proj.startDate)}
+                    {proj.startDateResolution && (
+                      <span className="ml-1.5 text-[10px] font-normal text-text-muted">
+                        ({formatResolutionLabel(proj.startDateResolution)})
+                      </span>
+                    )}
+                  </span>
+                </div>
+              )}
+
+              {/* Target Date */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-muted">Target Date</span>
+                {proj.targetDate ? (
+                  <span className="text-xs font-medium text-text-primary tabular-nums">
+                    {formatDateShort(proj.targetDate)}
+                    {proj.targetDateResolution && (
+                      <span className="ml-1.5 text-[10px] font-normal text-text-muted">
+                        ({formatResolutionLabel(proj.targetDateResolution)})
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-xs font-medium text-text-muted italic">No target date</span>
+                )}
+              </div>
+
+              {/* Issue Progress */}
+              {projectIssues.length > 0 && (
+                <div className="pt-1">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs text-text-muted">Issue Progress</span>
+                    <span className="text-xs font-medium text-text-primary tabular-nums">
+                      {completedProjectIssues} of {projectIssues.length} completed ({projectProgressPct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-bg-hover overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-accent transition-all duration-300"
+                      style={{ width: `${projectProgressPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Milestones */}
+          {proj.milestones.length > 0 && (
+            <>
+              <div className="mx-5 border-t border-border-primary" />
+              <div className="px-5 py-4">
+                <div className="text-[11px] font-medium text-text-muted mb-2.5">
+                  Milestones ({proj.milestones.length})
+                </div>
+                <div className="space-y-1.5">
+                  {proj.milestones.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        const milestoneIssues = projectIssues.filter((t) => t.milestoneId === m.id);
+                        openMilestonePanel(
+                          {
+                            ...m,
+                            effectiveTargetDate: m.effectiveTargetDate || m.targetDate || '',
+                          },
+                          milestoneIssues,
+                        );
+                        closeDetailPanel();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 p-2 rounded-md border border-border-primary hover:border-border-secondary hover:bg-bg-hover transition-colors cursor-pointer text-left"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className="w-2.5 h-2.5 rotate-45 rounded-[2px] border-2 border-amber-500 bg-amber-500/30 shrink-0" />
+                        <span className="text-xs font-medium text-text-primary truncate">{m.name}</span>
+                      </span>
+                      <span className="text-[11px] text-text-muted tabular-nums shrink-0">
+                        {m.targetDate
+                          ? formatDateShort(m.targetDate)
+                          : m.effectiveTargetDate
+                            ? `~${formatDateShort(m.effectiveTargetDate)}`
+                            : 'Unscheduled'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Divider */}
+          <div className="mx-5 border-t border-border-primary" />
+
+          {/* Description */}
+          <div className="px-5 py-4">
+            <div className="text-[11px] font-medium text-text-muted mb-2.5">Description</div>
+            {desc ? (
+              <div className="text-sm text-text-secondary leading-relaxed whitespace-pre-wrap break-words">{desc}</div>
+            ) : (
+              <p className="text-xs text-text-muted italic">No description</p>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  };
+
+  const renderInitiativeContent = (initData: InitiativeNode) => {
+    const init = getDetailPanelInitiative(initData.id) ?? initData;
+    const statusDotColor = statusDotColorFor(init.statusType);
+    const healthMeta = init.health ? initiativeHealthMeta(init.health) : null;
+    const ownerDisplay = init.ownerName || 'Unassigned';
+    const cleanedContent = stripScheduleBlockFromMarkdown(init.content);
+    const overview =
+      (cleanedContent ? stripMarkdown(cleanedContent) : '') ||
+      (init.description ? stripMarkdown(init.description) : '');
+    const childInits = getDetailPanelAllInitiatives().filter((c) => c.parentInitiativeId === init.id);
+    const childProjs = getDetailPanelAllProjects().filter((p) => p.initiativeIds.includes(init.id));
+    const totalChildItems = childInits.length + childProjs.length;
+    const completedChildItems =
+      childInits.filter((c) => c.statusType === 'completed').length +
+      childProjs.filter((p) => p.statusType === 'completed').length;
+    const initRollupPct = totalChildItems > 0 ? Math.round((completedChildItems / totalChildItems) * 100) : 0;
+
+    return (
+      <>
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border-primary shrink-0">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+            <span className="text-[10px] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded-[4px] bg-accent/15 text-accent border border-accent/25">
+              {init.slugId?.toUpperCase() || 'INIT'}
+            </span>
+            {healthMeta && (
+              <span
+                className={`inline-flex items-center gap-1.5 text-[10px] font-medium px-1.5 py-0.5 rounded-[4px] ${healthMeta.pillClass}`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${healthMeta.dotClass}`} />
+                <span>{healthMeta.label}</span>
+              </span>
+            )}
+            <span className="text-[10px] text-text-muted">·</span>
+            <span
+              className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-[4px]"
+              style={priorityBadgeStyle(init.priority)}
+            >
+              <PriorityIcon priority={init.priority} size={11} className="shrink-0" />
+              <span>{init.priority}</span>
+            </span>
+          </div>
+          <HeaderActions url={init.url} />
+        </div>
+
+        {/* Content — scrollable */}
+        <div className="flex-1 overflow-y-auto">
+          <div className="px-5 pt-5 pb-4">
+            <h2 className="text-base font-semibold text-text-primary leading-snug mb-3">{init.name}</h2>
+
+            {selectScope && (
+              <div className="mb-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectScope({ kind: 'initiative', id: init.id });
+                    closeDetailPanel();
+                  }}
+                  className="px-3 py-1.5 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-light transition-colors cursor-pointer"
+                >
+                  Open Initiative
+                </button>
+              </div>
+            )}
+
+            {/* Metadata */}
+            <div className="space-y-3">
+              {/* Owner */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-muted">Owner</span>
+                <div className="flex items-center gap-2">
+                  <Avatar name={ownerDisplay} size="sm" />
+                  <span className="text-xs font-medium text-text-primary">{ownerDisplay}</span>
+                </div>
+              </div>
+
+              {/* Status */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-muted">Status</span>
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-text-primary">
+                  <StatusIcon type={init.statusType} color={statusDotColor} size={14} />
+                  {init.status}
+                </span>
+              </div>
+
+              {/* Priority */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-muted">Priority</span>
+                <span
+                  data-priority-badge
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-[4px]"
+                  style={priorityBadgeStyle(init.priority)}
+                >
+                  <PriorityIcon priority={init.priority} size={13} className="shrink-0" />
+                  <span>{init.priority}</span>
+                </span>
+              </div>
+
+              {/* Start Date */}
+              {init.startDate && (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-text-muted">Start Date</span>
+                  <span className="text-xs font-medium text-text-primary tabular-nums">
+                    {formatDateShort(init.startDate)}
+                  </span>
+                </div>
+              )}
+
+              {/* Target Date */}
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-text-muted">Target Date</span>
+                {init.targetDate ? (
+                  <span className="text-xs font-medium text-text-primary tabular-nums">
+                    {formatDateShort(init.targetDate)}
+                    {init.targetDateResolution && (
+                      <span className="ml-1.5 text-[10px] font-normal text-text-muted">
+                        ({formatResolutionLabel(init.targetDateResolution)})
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="text-xs font-medium text-text-muted italic">No target date</span>
+                )}
+              </div>
+
+              {/* Child Rollup */}
+              {totalChildItems > 0 && (
+                <div className="pt-1">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs text-text-muted">Child Rollup</span>
+                    <span className="text-xs font-medium text-text-primary tabular-nums">
+                      {completedChildItems} of {totalChildItems} completed ({initRollupPct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full bg-bg-hover overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-accent transition-all duration-300"
+                      style={{ width: `${initRollupPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Divider */}
+          <div className="mx-5 border-t border-border-primary" />
+
+          {/* Overview */}
+          <div className="px-5 py-4">
+            <div className="text-[11px] font-medium text-text-muted mb-2.5">Overview</div>
+            {overview ? (
+              <div className="text-sm text-text-secondary leading-relaxed whitespace-pre-wrap break-words">
+                {overview}
+              </div>
+            ) : (
+              <p className="text-xs text-text-muted italic">No overview</p>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  };
+
+  return (
+    <>
+      {/* Backdrop */}
+      <div
+        className={`fixed inset-0 z-[150] transition-opacity duration-250 ${visible ? 'bg-black/20 backdrop-blur-[2px]' : 'opacity-0 pointer-events-none'}`}
+        onClick={() => closeDetailPanel()}
+      />
+
+      {/* Panel — bottom sheet on mobile, side panel on desktop */}
+      <div
+        ref={panelRef}
+        className={`fixed z-[151] bg-bg-card shadow-2xl flex flex-col transition-transform duration-250 ease-out print:hidden
+          inset-x-0 bottom-0 max-h-[75vh] rounded-t-lg border-t border-border-secondary
+          md:inset-x-auto md:right-0 md:top-0 md:bottom-0 md:max-h-none md:rounded-none md:border-t-0 md:border-l md:w-[420px] md:max-w-[90vw]
+          ${visible ? 'translate-y-0 md:translate-x-0' : 'translate-y-full md:translate-y-0 md:translate-x-full'}`}
+      >
+        {item.kind === 'issue' && renderIssueContent(item.data)}
+        {item.kind === 'project' && renderProjectContent(item.data)}
+        {item.kind === 'initiative' && renderInitiativeContent(item.data)}
       </div>
     </>
   );

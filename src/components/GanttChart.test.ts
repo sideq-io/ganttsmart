@@ -654,3 +654,127 @@ describe('GanttChart dependency columns and connection dots', () => {
     expect(readOnlyHtml).not.toContain('data-connect-dot="blocks"');
   });
 });
+
+describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187)', () => {
+  it('renders external unscheduled tasks in unified project scope when ungrouped (count matches list)', () => {
+    const extUnsched = makeTask({
+      id: 'EXT-U1',
+      uuid: 'u-ext-u1',
+      title: 'External Undated',
+      due: '',
+      startDate: null,
+      isExternal: true,
+      isUnscheduledExternal: true,
+      projectId: 'proj-ext',
+      projectName: 'Controls',
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [makeTask({ id: 'ENG-1', uuid: 'u-1', projectId: 'proj-1', projectName: 'Alpha' })],
+        unscheduledTasks: [],
+        externalUnscheduledTasks: [extUnsched],
+        externalProjects: [{ id: 'proj-ext', name: 'Controls', startDate: null, targetDate: null, milestones: [] }],
+        milestones: [],
+        loading: false,
+        error: '',
+        dayWidth: 28,
+        activeScope: { kind: 'project', id: 'proj-1' },
+        rows: [
+          {
+            rowKey: 'ENG-1',
+            kind: 'issue',
+            id: 'ENG-1',
+            uuid: 'u-1',
+            title: 'Task 1',
+            description: '',
+            startDate: '2026-05-01',
+            due: '2026-05-10',
+            status: 'Todo',
+            statusType: 'unstarted',
+            priorityVal: 2,
+            priority: 'High',
+            assignee: 'Alice',
+            assigneeId: 'user-1',
+            url: '',
+            depth: 0,
+            childCount: 0,
+            isExpandable: false,
+            isExpanded: false,
+            teamId: 'team-1',
+            projectId: 'proj-1',
+            projectName: 'Alpha',
+            blocks: [],
+            blockedBy: [],
+            progress: 0,
+            totalChildren: 0,
+            completedChildren: 0,
+          },
+        ],
+        unscheduledRows: [],
+      }),
+    );
+
+    expect(html).toMatch(/data-testid="unscheduled-count"[^>]*>1<\/span>/);
+    expect(html).toContain('EXT-U1');
+    expect(html).toContain('External Undated');
+  });
+
+  it('renders initiative scope with quarter headers, shared grid backdrop, and keeps project collapse toggles unlocked while filtering', () => {
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [],
+        unscheduledTasks: [],
+        milestones: [],
+        loading: false,
+        error: '',
+        dayWidth: 1,
+        timeScale: 'quarter',
+        ignoreCollapsed: true,
+        activeScope: { kind: 'initiative', id: 'init-1' },
+        onToggleExpand: vi.fn(),
+        rows: [
+          {
+            rowKey: 'proj:p-1',
+            kind: 'project',
+            id: 'PROJ',
+            uuid: 'p-1',
+            title: 'Reactor Core',
+            description: '',
+            startDate: '2026-01-01',
+            due: '2028-12-31',
+            status: 'Active',
+            statusType: 'started',
+            priorityVal: 1,
+            priority: 'Urgent',
+            assignee: 'Bob',
+            assigneeId: 'u-2',
+            url: '',
+            depth: 0,
+            childCount: 2,
+            isExpandable: true,
+            isExpanded: false,
+            teamId: '',
+            projectId: 'p-1',
+            projectName: 'Reactor Core',
+            blocks: [],
+            blockedBy: [],
+            progress: 0,
+            totalChildren: 2,
+            completedChildren: 0,
+          },
+        ],
+        unscheduledRows: [],
+      }),
+    );
+
+    expect(html).toContain('Q1');
+    expect(html).toContain('data-shared-grid-backdrop');
+    expect(html).toContain('data-non-issue-bar="true"');
+    // Collapsed project toggle must NOT be disabled when ignoreCollapsed is true
+    const toggleMatch = html.match(/<button[^>]*data-collapse-toggle="proj:p-1"[^>]*>/);
+    expect(toggleMatch).not.toBeNull();
+    expect(toggleMatch![0]).not.toContain('disabled=""');
+    expect(toggleMatch![0]).not.toContain('disabled ');
+  });
+});

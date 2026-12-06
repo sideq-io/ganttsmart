@@ -168,14 +168,14 @@ test.describe('GanttSmart GCP app', () => {
     // Open project dropdown — search input receives focus automatically
     await projectTrigger.click();
 
-    const projectSearch = page.getByPlaceholder('Search projects…');
+    const projectSearch = page.getByPlaceholder('Search initiatives & projects…');
     await expect(projectSearch).toBeVisible();
     await expect(projectSearch).toBeFocused();
     await expect(page.getByRole('option')).toHaveCount(5);
 
     // Non-matching query displays empty state
     await projectSearch.fill('zzz-unknown');
-    await expect(page.getByText('No projects found')).toBeVisible();
+    await expect(page.getByText('No matching initiatives or projects')).toBeVisible();
     await expect(page.getByRole('option')).toHaveCount(0);
 
     // Clear button restores all options
@@ -219,8 +219,9 @@ test.describe('GanttSmart GCP app', () => {
     // Navigate filtered results with ArrowDown + Enter
     await page.getByRole('button', { name: 'Beta Mobile' }).click();
     await projectSearch.fill('a');
-    // Matches: Alpha Platform, Beta Mobile, Valve Actuator -> initial highlight is Beta Mobile (selected);
-    // ArrowDown moves to Valve Actuator
+    // Matches: Alpha Platform, Beta Mobile, Valve Actuator -> starts at index 0 (Alpha Platform);
+    // ArrowDown twice moves to Valve Actuator
+    await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
 
@@ -349,7 +350,7 @@ test.describe('GanttSmart GCP app', () => {
     const header = page.locator('header');
     await header.getByRole('button', { name: 'Alpha Project' }).click();
     await expect(page.getByRole('option')).toHaveCount(2);
-    await page.getByPlaceholder('Search projects…').fill('ZPPT');
+    await page.getByPlaceholder('Search initiatives & projects…').fill('ZPPT');
     await page.getByRole('option', { name: 'ZPPT - Neutronics' }).click();
 
     await expect(header.getByRole('button', { name: 'ZPPT - Neutronics' })).toBeVisible();

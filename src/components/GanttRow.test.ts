@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { TaskBaseline } from '@/backend/types';
-import type { InlineEditHandlers, Task } from '@/types';
+import type { GanttRowItem, InlineEditHandlers, RowInlineEditHandlers, Task } from '@/types';
 import { DEFAULT_COLUMN_WIDTHS, DEFAULT_VISIBLE_COLUMNS } from '@/utils/scheduleColumns';
 import GanttRow from './GanttRow';
 
@@ -472,5 +472,230 @@ describe('GanttRow - Bi-directional connection dots and narrow-bar label offset'
     );
     expect(htmlReadOnly).toContain('left:206px');
     expect(htmlReadOnly).not.toContain('group-hover:translate-x-[14px]');
+  });
+});
+
+function makeRow(overrides: Partial<GanttRowItem> = {}): GanttRowItem {
+  return {
+    rowKey: 'row-1',
+    kind: 'initiative',
+    id: 'INIT-1',
+    uuid: 'init-uuid-1',
+    title: 'Platform Roadmap',
+    description: '',
+    startDate: '2026-05-03',
+    due: '2026-05-20',
+    status: 'Active',
+    statusType: 'started',
+    health: 'onTrack',
+    priorityVal: 2,
+    priority: 'High',
+    assignee: 'Alice',
+    assigneeId: 'user-1',
+    url: 'https://linear.app/test/initiative/INIT-1',
+    depth: 0,
+    childCount: 2,
+    isExpandable: true,
+    isExpanded: true,
+    teamId: '',
+    projectId: null,
+    projectName: null,
+    blocks: [],
+    blockedBy: [],
+    progress: 50,
+    totalChildren: 2,
+    completedChildren: 1,
+    ...overrides,
+  };
+}
+
+const noopRowInlineEdit: RowInlineEditHandlers = {
+  loadWorkflowStates: vi.fn(async () => []),
+  loadAssignableUsers: vi.fn(async () => []),
+  loadProjectStatuses: vi.fn(async () => []),
+  setStatus: vi.fn(async () => {}),
+  setAssignee: vi.fn(async () => {}),
+  renameRow: vi.fn(async () => {}),
+};
+
+describe('GanttRow - Unified row kinds (initiative and project)', () => {
+  it('renders an initiative row with data-row-kind, rowKey bar attr, health dot, em-dash deps, and no connection dots', () => {
+    const row = makeRow({
+      rowKey: 'init:init-uuid-1',
+      kind: 'initiative',
+      id: 'INIT',
+      health: 'atRisk',
+      blockedBy: ['ENG-1'],
+      blocks: ['ENG-2'],
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row,
+        visibleColumns: ['id', 'task', 'blockedBy', 'blocks'],
+        rowInlineEdit: noopRowInlineEdit,
+        onConnectStart: vi.fn(),
+        onCreateRelationsByIdentifiers: vi.fn(async () => ({ added: [], failed: [] })),
+        onRemoveRelation: vi.fn(async () => {}),
+      }),
+    );
+
+    expect(html).toContain('data-row-kind="initiative"');
+    expect(html).toContain('data-row-key="init:init-uuid-1"');
+    expect(html).toContain('data-task-bar="init:init-uuid-1"');
+    expect(html).toContain('bg-bg-header/60');
+    expect(html).toContain('data-health-dot="atRisk"');
+    expect(html).toContain('bg-amber-500');
+    expect(html).toContain('data-blocked-by-cell="init:init-uuid-1"');
+    expect(html).toContain('data-blocks-cell="init:init-uuid-1"');
+    expect(html).not.toContain('ENG-1');
+    expect(html).not.toContain('ENG-2');
+    expect(html).not.toContain('data-connect-dot');
+  });
+
+  it('renders a project row with inline milestone diamonds and loading spinner when isLoadingChildren is true', () => {
+    const row = makeRow({
+      rowKey: 'init:1/proj:proj-1',
+      kind: 'project',
+      id: 'PROJ',
+      uuid: 'proj-1',
+      title: 'Billing V2',
+      url: 'https://linear.app/test/project/billing-v2',
+      depth: 1,
+      childCount: 0,
+      isExpandable: true,
+      isExpanded: true,
+      isLoadingChildren: true,
+      health: null,
+      projectId: 'proj-1',
+      projectName: 'Billing V2',
+      milestones: [
+        { id: 'ms-alpha', name: 'Alpha', targetDate: '2026-05-06' },
+        { id: 'ms-beta', name: 'Beta', targetDate: '2026-05-12' },
+      ],
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row,
+        showTreeGutter: true,
+        showInlineMilestones: true,
+        onMilestoneMouseDown: vi.fn(),
+      }),
+    );
+
+    expect(html).toContain('data-row-kind="project"');
+    expect(html).toContain('data-task-bar="init:1/proj:proj-1"');
+    expect(html).toContain('bg-bg-header/35');
+    expect(html).toContain('>PROJ</span>');
+    // Loading spinner in tree gutter instead of chevron
+    expect(html).toContain('data-loading-children="init:1/proj:proj-1"');
+    expect(html).toContain('animate-spin');
+    expect(html).not.toContain('data-collapse-toggle');
+    // Inline milestone diamonds positioned at dayOffset * dayWidth + dayWidth / 2
+    // 2026-05-06 => dayOffset 5 => 5 * 20 + 10 = 110px
+    // 2026-05-12 => dayOffset 11 => 11 * 20 + 10 = 230px
+    expect(html).toContain('data-inline-milestone="ms-alpha"');
+    expect(html).toContain('data-milestone-diamond="ms-alpha"');
+    expect(html).toContain('left:110px');
+    expect(html).toContain('data-inline-milestone="ms-beta"');
+    expect(html).toContain('left:230px');
+  });
+
+  it('formats Start and Due cells with years when multiYear is true', () => {
+    const row = makeRow({
+      startDate: '2026-05-05',
+      due: '2026-05-15',
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row,
+        visibleColumns: ['id', 'task', 'start', 'due'],
+        multiYear: true,
+      }),
+    );
+
+    expect(html).toContain('May 5, 2026');
+    expect(html).toContain('May 15, 2026');
+  });
+});
+
+describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
+  it('renders CSS gradients and only a single data-today-cell overlay at day scale', () => {
+    const task = makeTask();
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        timeScale: 'day',
+        totalDays: 30,
+      }),
+    );
+
+    const bgStart = html.indexOf('data-timeline-background');
+    const bgEnd = html.indexOf('class="group/bar');
+    expect(bgStart).toBeGreaterThan(-1);
+    expect(bgEnd).toBeGreaterThan(bgStart);
+    const bgSlice = html.slice(bgStart, bgEnd);
+
+    // Uses CSS repeating-linear-gradient instead of 30 per-day cell divs
+    expect(bgSlice).toContain('repeating-linear-gradient');
+    expect(bgSlice).toContain('data-today-cell="true"');
+    // Count <div> children inside data-timeline-background: only the 1 today cell div
+    const innerDivCount = (bgSlice.match(/<div\b/g) ?? []).length;
+    expect(innerDivCount).toBe(2); // 1 for [data-timeline-background] itself + 1 for [data-today-cell="true"]
+  });
+
+  it('omits data-today-cell when today is out of range and renders no gridline divs at month scale', () => {
+    const task = makeTask();
+    const outOfRangeHtml = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        timeScale: 'day',
+        today: new Date('2026-06-15T00:00:00'),
+      }),
+    );
+    expect(outOfRangeHtml).not.toContain('data-today-cell');
+
+    const monthHtml = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        task,
+        timeScale: 'month',
+      }),
+    );
+    const bgStart = monthHtml.indexOf('data-timeline-background');
+    const bgEnd = monthHtml.indexOf('data-today-line');
+    const bgSlice = monthHtml.slice(bgStart, bgEnd);
+    expect((bgSlice.match(/<div\b/g) ?? []).length).toBe(1); // Only the [data-timeline-background] wrapper itself
+  });
+
+  it('renders interactive Priority badge and non-issue-bar marker for unified rows when setPriority is provided', () => {
+    const row = makeRow({ kind: 'project', id: 'PROJ', uuid: 'proj-1', priorityVal: 2, priority: 'High' });
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row,
+        visibleColumns: ['id', 'task', 'priority'],
+        rowInlineEdit: {
+          loadWorkflowStates: vi.fn(async () => []),
+          loadAssignableUsers: vi.fn(async () => []),
+          loadProjectStatuses: vi.fn(async () => []),
+          setStatus: vi.fn(async () => {}),
+          setAssignee: vi.fn(async () => {}),
+          setPriority: vi.fn(async () => {}),
+          renameRow: vi.fn(async () => {}),
+        },
+      }),
+    );
+
+    expect(html).toContain('data-priority-cell="row-1"');
+    expect(html).toContain('Change priority, currently High');
+    expect(html).toContain('data-non-issue-bar="true"');
   });
 });

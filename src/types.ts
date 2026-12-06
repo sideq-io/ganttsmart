@@ -207,12 +207,13 @@ export interface AssignableUser {
   displayName: string;
 }
 
-/** Handlers that enable editing status, assignee, and title directly from schedule table cells */
+/** Handlers that enable editing status, assignee, priority, and title directly from schedule table cells */
 export interface InlineEditHandlers {
   loadWorkflowStates: (teamId: string) => Promise<WorkflowState[]>;
   loadAssignableUsers: (teamId: string) => Promise<AssignableUser[]>;
   setStatus: (taskUuid: string, state: WorkflowState) => Promise<void>;
   setAssignee: (taskUuid: string, user: AssignableUser | null) => Promise<void>;
+  setPriority?: (taskUuid: string, priorityVal: number) => Promise<void>;
   renameTask: (taskUuid: string, title: string) => Promise<void>;
 }
 
@@ -223,6 +224,7 @@ export interface RowInlineEditHandlers {
   loadProjectStatuses: () => Promise<ProjectStatus[]>;
   setStatus: (row: GanttRowItem, stateOrStatus: WorkflowState | ProjectStatus | InitiativeStatus) => Promise<void>;
   setAssignee: (row: GanttRowItem, user: AssignableUser | null) => Promise<void>;
+  setPriority?: (row: GanttRowItem, priorityVal: number) => Promise<void>;
   renameRow: (row: GanttRowItem, title: string) => Promise<void>;
 }
 
@@ -234,7 +236,7 @@ export const PRIORITY_MAP: Record<number, string> = {
   4: 'Low',
 };
 
-export type TimeScale = 'day' | 'week' | 'month';
+export type TimeScale = 'day' | 'week' | 'month' | 'quarter';
 
 export interface Filters {
   assignee: string;

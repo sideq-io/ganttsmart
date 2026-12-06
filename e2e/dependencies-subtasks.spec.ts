@@ -527,8 +527,19 @@ test.describe('GanttSmart GCP app', () => {
     await mockSubtaskProject(page);
     await page.goto('/app');
 
-    // The API sorts ENG-201 ahead of its parent; grouping pulls children (and the grandchild) under ENG-200
+    // Selected level - 1: direct issues start visible (3 rows), sub-issues collapsed by default
     const rows = page.locator('tr[data-task-id]');
+    await expect(rows).toHaveCount(3);
+    await expect(page.locator('[data-collapse-toggle="ENG-200"]')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('[data-collapse-toggle="ENG-200"]')).toHaveAccessibleName(
+      'Expand 2 sub-issues of ENG-200',
+    );
+
+    // Expanding ENG-200 and ENG-201 reveals children and grandchild grouped under ENG-200
+    await page.locator('[data-collapse-toggle="ENG-200"]').click();
+    await expect(page.locator('[data-collapse-toggle="ENG-201"]')).toHaveAttribute('aria-expanded', 'false');
+    await page.locator('[data-collapse-toggle="ENG-201"]').click();
+
     await expect(rows).toHaveCount(6);
     const order = () => rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.taskId));
     await expect.poll(order).toEqual(['ENG-220', 'ENG-200', 'ENG-201', 'ENG-203', 'ENG-202', 'ENG-210']);
@@ -556,7 +567,6 @@ test.describe('GanttSmart GCP app', () => {
     expect(x202).toBeCloseTo(x201, 0);
     expect(x210).toBeCloseTo(x200, 0);
 
-    // Only rows that have sub-issues get a chevron, and parents start expanded
     await expect(page.locator('[data-collapse-toggle]')).toHaveCount(2);
     await expect(page.locator('[data-collapse-toggle="ENG-200"]')).toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('[data-collapse-toggle="ENG-201"]')).toHaveAttribute('aria-expanded', 'true');
@@ -567,7 +577,7 @@ test.describe('GanttSmart GCP app', () => {
     expect(errors).toEqual([]);
   });
 
-  test('collapses and expands a parent, keeps the choice across reloads, and never opens the detail panel', async ({
+  test('collapses and expands a parent without opening the detail panel, and defaults collapsed on reload', async ({
     page,
   }) => {
     const errors = trackErrors(page);
@@ -575,50 +585,50 @@ test.describe('GanttSmart GCP app', () => {
     await page.goto('/app');
 
     const toggle = page.locator('[data-collapse-toggle="ENG-200"]');
-    await expect(page.locator('[data-task-bar="ENG-202"]')).toBeVisible();
-
-    await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(toggle).toHaveAccessibleName('Expand 2 sub-issues of ENG-200');
-    await expect(toggle).toHaveAttribute('title', 'Expand 2 sub-issues');
-    // The whole subtree goes, including the grandchild, and its nested chevron with it
+    await expect(page.locator('tr[data-task-id]')).toHaveCount(3);
+    await expect(page.locator('[data-task-bar="ENG-202"]')).toHaveCount(0);
+
+    // Expanding ENG-200 reveals its direct sub-issues (with ENG-201 still collapsed)
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(toggle).toHaveAccessibleName('Collapse 2 sub-issues of ENG-200');
+    await expect(page.locator('[data-task-bar="ENG-202"]')).toBeVisible();
+    await expect(page.locator('[data-collapse-toggle="ENG-201"]')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('tr[data-task-id="ENG-203"]')).toHaveCount(0);
+    // Clicking the chevron neither opens the detail panel nor starts anything else
+    await expect(page.getByText('Valve program details')).toHaveCount(0);
+
+    // Expanding ENG-201 reveals grandchild ENG-203
+    await page.locator('[data-collapse-toggle="ENG-201"]').click();
+    await expect(page.locator('[data-task-bar="ENG-203"]')).toBeVisible();
+    await expect(page.locator('tr[data-task-id]')).toHaveCount(6);
+
+    // Collapsing ENG-200 hides the whole subtree including grandchild
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     for (const id of ['ENG-201', 'ENG-202', 'ENG-203']) {
       await expect(page.locator(`tr[data-task-id="${id}"]`)).toHaveCount(0);
       await expect(page.locator(`[data-task-bar="${id}"]`)).toHaveCount(0);
     }
     await expect(page.locator('tr[data-task-id="ENG-200"]')).toBeVisible();
     await expect(page.locator('tr[data-task-id]')).toHaveCount(3);
-    // Clicking the chevron neither opens the detail panel nor starts anything else
-    await expect(page.getByText('Valve program details')).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem('gantt_collapsed_parents'))).toBe('["ENG-200"]');
 
-    // Persists across a reload
+    // Reload resets to selected-level-1 default collapse
     await page.reload();
     await expect(page.locator('tr[data-task-id="ENG-200"]')).toBeVisible();
     await expect(page.locator('tr[data-task-id]')).toHaveCount(3);
     await expect(page.locator('[data-collapse-toggle="ENG-200"]')).toHaveAttribute('aria-expanded', 'false');
 
-    // Expanding restores the subtree, with the nested parent still expanded
-    await page.locator('[data-collapse-toggle="ENG-200"]').click();
-    await expect(page.locator('tr[data-task-id]')).toHaveCount(6);
-    await expect(page.locator('[data-task-bar="ENG-203"]')).toBeVisible();
-    await expect(page.locator('[data-collapse-toggle="ENG-201"]')).toHaveAttribute('aria-expanded', 'true');
-    expect(await page.evaluate(() => localStorage.getItem('gantt_collapsed_parents'))).toBe('[]');
-
-    // A nested parent collapses on its own and leaves its siblings alone
-    await page.locator('[data-collapse-toggle="ENG-201"]').click();
-    await expect(page.locator('tr[data-task-id="ENG-203"]')).toHaveCount(0);
-    await expect(page.locator('tr[data-task-id="ENG-201"]')).toBeVisible();
-    await expect(page.locator('tr[data-task-id="ENG-202"]')).toBeVisible();
-
-    // Opening a bar still works and the keyboard can operate the chevron
+    // Opening a bar opens detail panel; keyboard Enter on chevron toggles without opening detail panel
     await page.locator('[data-task-bar="ENG-200"]').click();
     await expect(page.getByText('Valve program details')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByText('Valve program details')).toHaveCount(0);
-    await page.locator('[data-collapse-toggle="ENG-201"]').focus();
+    await page.locator('[data-collapse-toggle="ENG-200"]').focus();
     await page.keyboard.press('Enter');
-    await expect(page.locator('tr[data-task-id="ENG-203"]')).toBeVisible();
+    await expect(page.locator('tr[data-task-id="ENG-201"]')).toBeVisible();
     await expect(page.getByText('Valve program details')).toHaveCount(0);
 
     expect(errors).toEqual([]);
@@ -683,15 +693,7 @@ test.describe('GanttSmart GCP app', () => {
       page.locator(`svg path[data-arrow-source="${from}"][data-arrow-target="${to}"]`);
     const allArrows = page.locator('svg path[data-arrow-source]');
 
-    // Expanded: each relation is drawn between the real bars
-    await expect(arrow('ENG-201', 'ENG-210')).toHaveCount(1);
-    await expect(arrow('ENG-202', 'ENG-210')).toHaveCount(1);
-    await expect(arrow('ENG-201', 'ENG-202')).toHaveCount(1);
-    await expect(allArrows).toHaveCount(3);
-
-    // Collapsed: both children's arrows roll up into one ENG-200 -> ENG-210 arrow, and the
-    // sibling-to-sibling relation vanishes because it now sits inside one bar
-    await page.locator('[data-collapse-toggle="ENG-200"]').click();
+    // Default collapsed: both children's arrows roll up into one ENG-200 -> ENG-210 arrow
     await expect(arrow('ENG-200', 'ENG-210')).toHaveCount(1);
     await expect(allArrows).toHaveCount(1);
     await expect(arrow('ENG-201', 'ENG-210')).toHaveCount(0);
@@ -710,16 +712,18 @@ test.describe('GanttSmart GCP app', () => {
     expect(endX).toBeCloseTo(targetBox.x - chartBox.x, 0);
     expect(endY).toBeCloseTo(targetBox.y + targetBox.height / 2 - chartBox.y, 0);
 
-    // Expanding restores the individual arrows
+    // Expanding ENG-200 restores the individual arrows
     await page.locator('[data-collapse-toggle="ENG-200"]').click();
     await expect(arrow('ENG-201', 'ENG-210')).toHaveCount(1);
+    await expect(arrow('ENG-202', 'ENG-210')).toHaveCount(1);
+    await expect(arrow('ENG-201', 'ENG-202')).toHaveCount(1);
     await expect(arrow('ENG-200', 'ENG-210')).toHaveCount(0);
     await expect(allArrows).toHaveCount(3);
 
-    // Collapsing only the nested parent rolls just its own relations up
-    await page.locator('[data-collapse-toggle="ENG-201"]').click();
-    await expect(arrow('ENG-201', 'ENG-210')).toHaveCount(1);
-    await expect(arrow('ENG-201', 'ENG-202')).toHaveCount(1);
+    // Collapsing ENG-200 rolls them back up
+    await page.locator('[data-collapse-toggle="ENG-200"]').click();
+    await expect(arrow('ENG-200', 'ENG-210')).toHaveCount(1);
+    await expect(allArrows).toHaveCount(1);
 
     expect(errors).toEqual([]);
   });
@@ -729,7 +733,7 @@ test.describe('GanttSmart GCP app', () => {
     await mockSubtaskProject(page);
     await page.goto('/app');
 
-    await page.locator('[data-collapse-toggle="ENG-200"]').click();
+    // Parents start collapsed by default (3 top-level rows)
     await expect(page.locator('tr[data-task-id]')).toHaveCount(3);
 
     // A search that matches only sub-issues surfaces them even though their parent is collapsed
@@ -753,7 +757,7 @@ test.describe('GanttSmart GCP app', () => {
     await expect(parentToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(parentToggle).toBeDisabled();
 
-    // The remembered collapse comes back as soon as the search is cleared
+    // The collapsed state comes back as soon as the search is cleared
     await search.fill('');
     await expect(page.locator('tr[data-task-id]')).toHaveCount(3);
     await expect(page.locator('tr[data-task-id="ENG-201"]')).toHaveCount(0);
@@ -775,6 +779,10 @@ test.describe('GanttSmart GCP app', () => {
     const errors = trackErrors(page);
     await mockSubtaskProject(page);
     await page.goto('/app');
+
+    // Expand ENG-200 and ENG-201 so full hierarchy is visible
+    await page.locator('[data-collapse-toggle="ENG-200"]').click();
+    await page.locator('[data-collapse-toggle="ENG-201"]').click();
 
     const rows = page.locator('tr[data-task-id]');
     const order = () => rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.taskId));
@@ -798,6 +806,8 @@ test.describe('GanttSmart GCP app', () => {
 
     // The custom order survives a reload and is still grouped
     await page.reload();
+    await page.locator('[data-collapse-toggle="ENG-200"]').click();
+    await page.locator('[data-collapse-toggle="ENG-201"]').click();
     await expect(rows).toHaveCount(6);
     await expect.poll(order).toEqual(['ENG-220', 'ENG-210', 'ENG-200', 'ENG-202', 'ENG-201', 'ENG-203']);
 

@@ -364,5 +364,31 @@ describe('workspaceTree', () => {
       expect(res.rows.map((r) => r.id)).not.toContain('UND-2');
       expect(res.hiddenInto.get('UND-2')).toBe('proj:proj-undated/UND-1');
     });
+
+    it('emits undated issues of loaded projects into unscheduledRows in initiative scope (deduplicated)', () => {
+      const sched = makeTask({ id: 'OPS-1', uuid: 'u-ops-1', title: 'Scheduled', projectId: 'proj-ops' });
+      const unsched = makeTask({
+        id: 'OPS-2',
+        uuid: 'u-ops-2',
+        title: 'Undated Task',
+        due: '',
+        startDate: null,
+        projectId: 'proj-ops',
+      });
+      const tasksByProjectId = new Map([['proj-ops', makeLoaded([sched], [unsched])]]);
+
+      const res = buildWorkspaceTreeRows({
+        activeScope: { kind: 'initiative', id: 'init-root' },
+        initiativesById,
+        projectsById,
+        tasksByProjectId,
+        expandedRowKeys: new Set(['init:init-ops', 'init:init-ops/proj:proj-ops']),
+        customOrder: [],
+        filters: defaultFilters,
+      });
+
+      expect(res.unscheduledRows.map((r) => r.id)).toContain('OPS-2');
+      expect(res.unscheduledRows.filter((r) => r.uuid === 'u-ops-2')).toHaveLength(1);
+    });
   });
 });

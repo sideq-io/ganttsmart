@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Milestone, Task } from '@/types';
+import type { GanttRowItem, Milestone, Task } from '@/types';
 import { isIgnoredTask } from '@/utils/issues';
 import { classifyMilestones, type ClassifyMilestonesResult } from '@/utils/milestones';
 import { loadSummaryCollapsed, saveSummaryCollapsed } from '@/utils/summaryCollapsed';
-import { computeTaskStats, countUnscheduledTasks } from '@/utils/tasks';
+import { computeTaskStats, countUnscheduledTasks, isTaskDone } from '@/utils/tasks';
 
 interface Props {
-  tasks: Task[];
+  tasks?: Task[];
   unscheduledTasks?: Task[];
+  rows?: GanttRowItem[];
+  unscheduledRows?: GanttRowItem[];
   milestones?: Milestone[];
   milestoneTasks?: Task[];
   projectTargetDate?: string | null;
@@ -140,8 +142,8 @@ function ChevronIcon({ up }: { up: boolean }) {
   );
 }
 
-function buildScheduledCards(tasks: Task[]) {
-  const { active, inProgress, completed, span } = computeTaskStats(tasks);
+function buildCardsFromStats(stats: { active: number; inProgress: number; completed: number; span: number }) {
+  const { active, inProgress, completed, span } = stats;
   return [
     {
       label: 'Active',
@@ -170,9 +172,57 @@ function buildScheduledCards(tasks: Task[]) {
   ];
 }
 
+function computeRowStats(rows: GanttRowItem[]): {
+  active: number;
+  inProgress: number;
+  completed: number;
+  span: number;
+} {
+  let active = 0;
+  let inProgress = 0;
+  let completed = 0;
+  let minMs = Infinity;
+  let maxMs = -Infinity;
+
+  for (const r of rows) {
+    if (r.isExternal) continue;
+    const done = isTaskDone(r);
+    if (done) {
+      completed++;
+    } else if (!isIgnoredTask(r)) {
+      active++;
+    }
+    if (r.statusType === 'started') {
+      inProgress++;
+    }
+    if (!isIgnoredTask(r)) {
+      const startStr = r.startDate || r.due;
+      if (startStr) {
+        const d = new Date(startStr + 'T00:00:00').getTime();
+        if (!Number.isNaN(d)) {
+          if (d < minMs) minMs = d;
+          if (d > maxMs) maxMs = d;
+        }
+      }
+      if (r.due) {
+        const d = new Date(r.due + 'T00:00:00').getTime();
+        if (!Number.isNaN(d)) {
+          if (d < minMs) minMs = d;
+          if (d > maxMs) maxMs = d;
+        }
+      }
+    }
+  }
+
+  const span = minMs === Infinity || maxMs === -Infinity || maxMs <= minMs ? 0 : Math.round((maxMs - minMs) / 86400000);
+  return { active, inProgress, completed, span };
+}
+
 export default function StatsRow({
-  tasks,
+  tasks = [],
   unscheduledTasks = [],
+  rows,
+  unscheduledRows,
   milestones,
   milestoneTasks,
   projectTargetDate,
@@ -189,8 +239,29 @@ export default function StatsRow({
     toggleRef.current?.focus();
   }, [collapsed]);
 
-  const visibleTasks = tasks.filter((t) => !isIgnoredTask(t));
-  const unscheduled = countUnscheduledTasks(unscheduledTasks);
+  const useRows = rows !== undefined;
+  const dedupeRows = (list: GanttRowItem[]): GanttRowItem[] => {
+    const seen = new Set<string>();
+    const out: GanttRowItem[] = [];
+    for (const r of list) {
+      if (r.isExternal || isIgnoredTask(r)) continue;
+      const key = `${r.kind}:${r.uuid}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(r);
+    }
+    return out;
+  };
+  const visibleRows = useRows ? dedupeRows(rows) : [];
+  const visibleTasks = useRows ? [] : tasks.filter((t) => !isIgnoredTask(t));
+  const scheduledCount = useRows ? visibleRows.length : visibleTasks.length;
+
+  const unscheduled = useRows
+    ? unscheduledRows
+      ? dedupeRows(unscheduledRows).length
+      : countUnscheduledTasks(unscheduledTasks)
+    : countUnscheduledTasks(unscheduledTasks);
+
   const unscheduledMilestonesCount = classifiedMilestones
     ? classifiedMilestones.unscheduled.length
     : milestones
@@ -201,9 +272,11 @@ export default function StatsRow({
           projectTargetDate,
         }).unscheduled.length
       : 0;
-  if (!visibleTasks.length && !unscheduled && !unscheduledMilestonesCount) return null;
+  if (!scheduledCount && !unscheduled && !unscheduledMilestonesCount) return null;
 
-  const scheduledCards = visibleTasks.length ? buildScheduledCards(visibleTasks) : [];
+  const scheduledCards = scheduledCount
+    ? buildCardsFromStats(useRows ? computeRowStats(visibleRows) : computeTaskStats(visibleTasks))
+    : [];
 
   const cards = [
     ...scheduledCards,

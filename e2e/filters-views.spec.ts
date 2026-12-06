@@ -2450,6 +2450,10 @@ test.describe('GanttSmart GCP app', () => {
 
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/app');
+    // Selected level - 1: expand deep issue hierarchy from LOC-300 down to LOC-307
+    for (const parentId of ['LOC-300', 'LOC-301', 'LOC-302', 'LOC-303', 'LOC-304', 'LOC-305', 'LOC-307']) {
+      await page.locator(`[data-collapse-toggle="${parentId}"]`).click();
+    }
     await expect(page.locator('tr[data-task-id="LOC-303"]')).toBeVisible();
     await expect(page.locator('tr[data-task-id="LOC-303"]')).toHaveAttribute('data-task-depth', '3');
     await expect(page.locator('tr[data-task-id="CTRL-42"]')).toHaveAttribute('data-external-task', 'true');

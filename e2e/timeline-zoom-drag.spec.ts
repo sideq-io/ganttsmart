@@ -400,8 +400,8 @@ test.describe('GanttSmart GCP app', () => {
     const minZoomLabelBox = (await minZoomLabel.boundingBox())!;
     expect(minZoomLabelBox.x).toBeGreaterThanOrEqual(minZoomBar1.x + minZoomBar1.width);
 
-    // Zoom back in with '+' keyboard shortcut to return to day scale
-    for (let i = 0; i < 12; i++) {
+    // Zoom back in with '+' keyboard shortcut to return from quarter/month scale to day scale
+    for (let i = 0; i < 18; i++) {
       await page.keyboard.press('+');
     }
     await expect(timelineHeader).toContainText(/\d+(Mo|Tu|We|Th|Fr|Sa|Su)/);
@@ -471,7 +471,7 @@ test.describe('GanttSmart GCP app', () => {
     await page.keyboard.up('Control');
 
     // Zoom back in to day scale
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 18; i++) {
       await page.keyboard.press('+');
     }
     await expect(timelineHeader).toContainText(/\d+(Mo|Tu|We|Th|Fr|Sa|Su)/);

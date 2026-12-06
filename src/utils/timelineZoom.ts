@@ -1,7 +1,7 @@
 import type { ScopeKind, TimeScale } from '@/types';
 
-/** Pixels per day at each end of the zoom range: a packed year through a roomy week */
-export const MIN_DAY_WIDTH = 2;
+/** Pixels per day at each end of the zoom range: a multi-year quarter view through a roomy week */
+export const MIN_DAY_WIDTH = 0.5;
 export const MAX_DAY_WIDTH = 72;
 export const DEFAULT_DAY_WIDTH = 28;
 export const DEFAULT_INITIATIVE_DAY_WIDTH = 2.5;
@@ -12,10 +12,12 @@ export const ZOOM_STEP = 1.25;
 /**
  * Zoom levels at which the header granularity changes. Day cells need room for a
  * date and a weekday; a week cell spans seven days and shows "Nov 15"; below that
- * only month names fit.
+ * month names fit down to 2px/day; below 2px/day quarter cells (Q1–Q4) keep
+ * multi-year roadmaps readable.
  */
 export const DAY_SCALE_MIN_WIDTH = 16;
 export const WEEK_SCALE_MIN_WIDTH = 6;
+export const MONTH_SCALE_MIN_WIDTH = 2;
 
 const MS_PER_DAY = 86_400_000;
 
@@ -34,7 +36,8 @@ export function zoomDayWidth(current: number, factor: number): number {
 export function deriveTimeScale(dayWidth: number): TimeScale {
   if (dayWidth >= DAY_SCALE_MIN_WIDTH) return 'day';
   if (dayWidth >= WEEK_SCALE_MIN_WIDTH) return 'week';
-  return 'month';
+  if (dayWidth >= MONTH_SCALE_MIN_WIDTH) return 'month';
+  return 'quarter';
 }
 
 export function dayWidthStorageKey(scopeKind: ScopeKind): string {

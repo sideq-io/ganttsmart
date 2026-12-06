@@ -8,6 +8,10 @@ export function formatDateShort(dateStr: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+export function formatDateCompact(dateStr: string, includeYear: boolean): string {
+  return includeYear ? formatDateShort(dateStr) : formatDate(dateStr);
+}
+
 export function formatIsoDate(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
@@ -276,6 +280,13 @@ export function startOfWeek(date: Date): Date {
   return d;
 }
 
+/** First day of the quarter containing the given date (local midnight preserved). */
+export function startOfQuarter(date: Date): Date {
+  const d = new Date(date.getFullYear(), date.getMonth(), 1);
+  d.setMonth(Math.floor(d.getMonth() / 3) * 3);
+  return d;
+}
+
 export interface TimeCell {
   start: Date;
   days: number;
@@ -284,9 +295,14 @@ export interface TimeCell {
 /**
  * Split the chart range into timeline cells for the given scale.
  * Day: one cell per day. Week: cells break on Mondays. Month: cells break on the 1st.
+ * Quarter: cells break on Jan 1, Apr 1, Jul 1, Oct 1.
  * The first and last cells are clamped to the chart range, so widths always sum to totalDays.
  */
-export function buildTimeCells(chartStart: Date, totalDays: number, scale: 'day' | 'week' | 'month'): TimeCell[] {
+export function buildTimeCells(
+  chartStart: Date,
+  totalDays: number,
+  scale: 'day' | 'week' | 'month' | 'quarter',
+): TimeCell[] {
   const cells: TimeCell[] = [];
   if (scale === 'day') {
     for (let i = 0; i < totalDays; i++) {
@@ -304,6 +320,9 @@ export function buildTimeCells(chartStart: Date, totalDays: number, scale: 'day'
     if (scale === 'week') {
       next = startOfWeek(cursor);
       next.setDate(next.getDate() + 7);
+    } else if (scale === 'quarter') {
+      next = startOfQuarter(cursor);
+      next.setMonth(next.getMonth() + 3);
     } else {
       next = new Date(cursor);
       next.setDate(1);

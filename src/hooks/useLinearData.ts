@@ -17,38 +17,42 @@ import {
   findActiveExternalLink,
   removeIssueRelation,
   updateInitiativeOwner,
+  updateInitiativePriority,
   updateInitiativeSchedule,
   updateInitiativeStatus,
   updateInitiativeTitle,
   updateIssueAssignee,
   updateIssueDueDate,
+  updateIssuePriority,
   updateIssueSchedule,
   updateIssueStartDate,
   updateIssueState,
   updateIssueTitle,
   updateMilestoneTargetDate,
   updateProjectLead,
+  updateProjectPriority,
   updateProjectSchedule,
   updateProjectStatus,
   updateProjectTitle,
 } from '@/api/linear';
 import { toast, toastError, toastSuccess } from '@/components/toastStore';
-import type {
-  ActiveScope,
-  AssignableUser,
-  DayOff,
-  Filters,
-  GanttRowItem,
-  InitiativeNode,
-  InitiativeStatus,
-  Milestone,
-  Project,
-  ProjectNode,
-  ProjectStatus,
-  ProjectSummary,
-  ScopeKind,
-  Task,
-  WorkflowState,
+import {
+  PRIORITY_MAP,
+  type ActiveScope,
+  type AssignableUser,
+  type DayOff,
+  type Filters,
+  type GanttRowItem,
+  type InitiativeNode,
+  type InitiativeStatus,
+  type Milestone,
+  type Project,
+  type ProjectNode,
+  type ProjectStatus,
+  type ProjectSummary,
+  type ScopeKind,
+  type Task,
+  type WorkflowState,
 } from '@/types';
 import { buildEntityDeepLink, resolveActiveScope } from '@/utils/projectDeepLink';
 import {
@@ -1012,8 +1016,8 @@ export function useLinearData(
           return next;
         });
 
-        loadedMilestoneProjectIdsRef.current.add(projectId);
         if (!mutationOccurred) {
+          loadedMilestoneProjectIdsRef.current.add(projectId);
           setProjectsById((prev) => {
             const existing = prev.get(projectId);
             const next = new Map(prev);
@@ -2401,6 +2405,26 @@ export function useLinearData(
     [editTaskField],
   );
 
+  const setTaskPriority = useCallback(
+    async (taskUuid: string, priorityVal: number): Promise<boolean> => {
+      const task = allKnownTasksRef.current.find((t) => t.uuid === taskUuid);
+      if (!task || task.priorityVal === priorityVal) return false;
+      const nextLabel = PRIORITY_MAP[priorityVal] || 'None';
+      const prevVal = task.priorityVal;
+      return editTaskField({
+        taskUuid,
+        apply: (t) => ({ ...t, priorityVal, priority: nextLabel }),
+        fields: (t) => ({ priorityVal: t.priorityVal, priority: t.priority }),
+        persist: () => updateIssuePriority(linearTokenRef.current, taskUuid, priorityVal),
+        undoPersist: () => updateIssuePriority(linearTokenRef.current, taskUuid, prevVal),
+        successMessage: `Priority → ${nextLabel}`,
+        undoLabel: 'priority',
+        failureMessage: 'Failed to update priority',
+      });
+    },
+    [editTaskField],
+  );
+
   const setProjectStatus = useCallback(
     async (projectId: string, nextStatus: ProjectStatus): Promise<boolean> => {
       const proj = projectsByIdRef.current.get(projectId);
@@ -2468,6 +2492,26 @@ export function useLinearData(
     [mutateProjectField],
   );
 
+  const setProjectPriority = useCallback(
+    async (projectId: string, priorityVal: number): Promise<boolean> => {
+      const proj = projectsByIdRef.current.get(projectId);
+      if (!proj || proj.priorityVal === priorityVal) return false;
+      const nextLabel = PRIORITY_MAP[priorityVal] || 'None';
+      return mutateProjectField({
+        projectId,
+        apply: (p) => ({ ...p, priorityVal, priority: nextLabel }),
+        fields: (p) => ({ priorityVal: p.priorityVal, priority: p.priority }),
+        persist: () => updateProjectPriority(linearTokenRef.current, projectId, priorityVal),
+        undoPersist: () => updateProjectPriority(linearTokenRef.current, projectId, proj.priorityVal),
+        successMessage: `Priority → ${nextLabel}`,
+        undoLabel: 'priority',
+        failureMessage: 'Failed to update project priority',
+        onRetry: () => setProjectPriority(projectId, priorityVal),
+      });
+    },
+    [mutateProjectField],
+  );
+
   const setInitiativeStatus = useCallback(
     async (initiativeId: string, nextStatus: InitiativeStatus): Promise<boolean> => {
       const init = initiativesByIdRef.current.get(initiativeId);
@@ -2525,6 +2569,26 @@ export function useLinearData(
         undoLabel: 'title',
         failureMessage: 'Failed to rename initiative',
         onRetry: () => renameInitiative(initiativeId, nextName),
+      });
+    },
+    [mutateInitiativeField],
+  );
+
+  const setInitiativePriority = useCallback(
+    async (initiativeId: string, priorityVal: number): Promise<boolean> => {
+      const init = initiativesByIdRef.current.get(initiativeId);
+      if (!init || init.priorityVal === priorityVal) return false;
+      const nextLabel = PRIORITY_MAP[priorityVal] || 'None';
+      return mutateInitiativeField({
+        initiativeId,
+        apply: (i) => ({ ...i, priorityVal, priority: nextLabel }),
+        fields: (i) => ({ priorityVal: i.priorityVal, priority: i.priority }),
+        persist: () => updateInitiativePriority(linearTokenRef.current, initiativeId, priorityVal),
+        undoPersist: () => updateInitiativePriority(linearTokenRef.current, initiativeId, init.priorityVal),
+        successMessage: `Priority → ${nextLabel}`,
+        undoLabel: 'priority',
+        failureMessage: 'Failed to update initiative priority',
+        onRetry: () => setInitiativePriority(initiativeId, priorityVal),
       });
     },
     [mutateInitiativeField],
@@ -3465,6 +3529,7 @@ export function useLinearData(
     loadProjectStatusList,
     setTaskStatus,
     setTaskAssignee,
+    setTaskPriority,
     renameTask,
     // Unified & Project/Initiative mutations
     rescheduleNode,
@@ -3472,9 +3537,11 @@ export function useLinearData(
     rescheduleNodeRange,
     setProjectStatus,
     setProjectLead,
+    setProjectPriority,
     renameProject,
     setInitiativeStatus,
     setInitiativeOwner,
+    setInitiativePriority,
     renameInitiative,
     createRelation,
     createRelationsByIdentifiers,

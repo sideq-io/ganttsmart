@@ -1823,6 +1823,25 @@ export async function updateIssueTitle(apiKey: string, issueId: string, title: s
   }
 }
 
+export async function updateIssuePriority(apiKey: string, issueId: string, priority: number): Promise<void> {
+  if (!Number.isInteger(priority) || priority < 0 || priority > 4) {
+    throw new Error('Priority must be an integer between 0 and 4.');
+  }
+  const data = await gql(
+    apiKey,
+    `mutation($id: String!, $priority: Int!) {
+      issueUpdate(id: $id, input: { priority: $priority }) {
+        success
+      }
+    }`,
+    { id: issueId, priority },
+  );
+  const res = data.issueUpdate as { success?: boolean } | undefined;
+  if (res && res.success === false) {
+    throw new Error('Linear did not confirm issue priority update.');
+  }
+}
+
 // ---- Project & Initiative Mutations ----
 
 export interface ProjectSchedulePatch {

@@ -21,7 +21,8 @@ import {
 
 describe('clampDayWidth', () => {
   it('keeps the zoom inside the supported range', () => {
-    expect(clampDayWidth(1)).toBe(MIN_DAY_WIDTH);
+    expect(clampDayWidth(0.1)).toBe(MIN_DAY_WIDTH);
+    expect(clampDayWidth(1)).toBe(1);
     expect(clampDayWidth(1000)).toBe(MAX_DAY_WIDTH);
     expect(clampDayWidth(28)).toBe(28);
   });
@@ -67,7 +68,9 @@ describe('deriveTimeScale', () => {
     expect(deriveTimeScale(7)).toBe('week');
     expect(deriveTimeScale(6)).toBe('week');
     expect(deriveTimeScale(5.9)).toBe('month');
-    expect(deriveTimeScale(MIN_DAY_WIDTH)).toBe('month');
+    expect(deriveTimeScale(2)).toBe('month');
+    expect(deriveTimeScale(1.9)).toBe('quarter');
+    expect(deriveTimeScale(MIN_DAY_WIDTH)).toBe('quarter');
   });
 
   it('matches the scales the old day/week/month buttons produced', () => {
@@ -79,7 +82,7 @@ describe('deriveTimeScale', () => {
 
   it('never leaves a gap between zoom and granularity', () => {
     for (let w = MIN_DAY_WIDTH; w <= MAX_DAY_WIDTH; w += 0.5) {
-      expect(['day', 'week', 'month']).toContain(deriveTimeScale(w));
+      expect(['day', 'week', 'month', 'quarter']).toContain(deriveTimeScale(w));
     }
   });
 });
