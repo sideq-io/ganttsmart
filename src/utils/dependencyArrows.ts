@@ -1201,7 +1201,13 @@ export function resolveDependencyEdges(
       if (!edge.members.some((m) => m.sourceId === task.id && m.targetId === blockedId)) {
         edge.members.push({ sourceId: task.id, targetId: blockedId });
       }
-      if (task.isExternal || blocked.isExternal) edge.crossProject = true;
+      if (
+        task.isExternal ||
+        blocked.isExternal ||
+        (task.projectId && blocked.projectId && task.projectId !== blocked.projectId)
+      ) {
+        edge.crossProject = true;
+      }
     }
   }
 

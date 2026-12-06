@@ -46,6 +46,22 @@ export function createScheduleMock(
       return true;
     }
 
+    if (query.includes('InitiativesDirectory')) {
+      await respond(route, { initiatives: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } });
+      return true;
+    }
+    if (query.includes('projectStatuses(')) {
+      await respond(route, {
+        projectStatuses: {
+          nodes: [
+            { id: 'ps-planned', name: 'Planned', type: 'planned', position: 0 },
+            { id: 'ps-started', name: 'In Progress', type: 'started', position: 1 },
+            { id: 'ps-completed', name: 'Completed', type: 'completed', position: 2 },
+          ],
+        },
+      });
+      return true;
+    }
     if (query.includes('ScheduleComments')) {
       await respond(route, { issues: { nodes: [] } });
       return true;

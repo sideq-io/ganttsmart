@@ -1,14 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   anchorDayOffset,
   anchoredScrollLeft,
   clampDayWidth,
+  dayWidthStorageKey,
   DEFAULT_DAY_WIDTH,
+  DEFAULT_INITIATIVE_DAY_WIDTH,
+  defaultDayWidthForScope,
   dayOffsetToMs,
   deriveTimeScale,
+  loadDayWidthForScope,
   MAX_DAY_WIDTH,
   MIN_DAY_WIDTH,
   msToDayOffset,
+  saveDayWidthForScope,
   wheelZoomFactor,
   ZOOM_STEP,
   zoomDayWidth,
@@ -197,5 +202,34 @@ describe('pointer-anchored zoom', () => {
     // The chart start snaps back three days to a week boundary
     const newChartStartMs = Date.UTC(2026, 10, 12);
     expect(msToDayOffset(newChartStartMs, anchorMs)).toBeCloseTo(20.5, 6);
+  });
+});
+
+describe('scope-specific dayWidth persistence', () => {
+  it('uses separate storage keys and defaults for project vs initiative/workspace scopes', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+    });
+
+    try {
+      expect(defaultDayWidthForScope('project')).toBe(DEFAULT_DAY_WIDTH);
+      expect(defaultDayWidthForScope('initiative')).toBe(DEFAULT_INITIATIVE_DAY_WIDTH);
+      expect(defaultDayWidthForScope('workspace')).toBe(DEFAULT_INITIATIVE_DAY_WIDTH);
+      expect(dayWidthStorageKey('project')).toBe('gantt_day_width');
+      expect(dayWidthStorageKey('initiative')).toBe('gantt_day_width_initiative');
+
+      expect(loadDayWidthForScope('project')).toBe(DEFAULT_DAY_WIDTH);
+      expect(loadDayWidthForScope('initiative')).toBe(DEFAULT_INITIATIVE_DAY_WIDTH);
+
+      saveDayWidthForScope('project', 40);
+      saveDayWidthForScope('initiative', 5);
+      expect(loadDayWidthForScope('project')).toBe(40);
+      expect(loadDayWidthForScope('initiative')).toBe(5);
+      expect(loadDayWidthForScope('workspace')).toBe(5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

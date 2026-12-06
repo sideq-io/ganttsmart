@@ -60,6 +60,23 @@ export async function mockLinearIssues(
       }
     };
 
+    if (query.includes('InitiativesDirectory')) {
+      return reply({ initiatives: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } });
+    }
+    if (query.includes('projectStatuses(')) {
+      return reply({
+        projectStatuses: {
+          nodes: [
+            { id: 'ps-planned', name: 'Planned', type: 'planned', position: 0 },
+            { id: 'ps-started', name: 'In Progress', type: 'started', position: 1 },
+            { id: 'ps-completed', name: 'Completed', type: 'completed', position: 2 },
+          ],
+        },
+      });
+    }
+    if (query.includes('ExternalProjectMilestones')) {
+      return reply({ projects: { nodes: [] } });
+    }
     if (query.includes('projects(')) return reply({ projects: { nodes: [{ id: 'proj-1', name: 'Demo Project' }] } });
     if (query.includes('viewer')) {
       if (viewer) return reply({ viewer });
@@ -281,4 +298,371 @@ export async function mockSubtaskProject(page: Page, scheduleMock: ScheduleMock 
     }
     return route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
   });
+}
+
+export interface MockInitiativeWorkspaceOptions {
+  extraProjectCount?: number;
+  initialQuery?: string;
+}
+
+/**
+ * Mocks a multi-level Initiative / Sub-initiative / Project workspace for E2E tests.
+ * Supports flat InitiativesDirectory, ProjectDirectory, ProjectStatuses, ExternalProjectMilestones,
+ * lazy project(id:) issue loading, projectUpdate, initiativeUpdate, and entityExternalLinkCreate.
+ */
+export async function mockInitiativeWorkspace(page: Page, options: MockInitiativeWorkspaceOptions = {}) {
+  const extraCount = options.extraProjectCount ?? 0;
+  await page.route('https://fonts.googleapis.com/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/css', body: '' }),
+  );
+  await page.route('https://fonts.gstatic.com/**', (route) => route.fulfill({ status: 200, body: '' }));
+  await page.addInitScript(() => {
+    localStorage.setItem('gantt_onboarding_done', '1');
+    localStorage.setItem('gantt_theme', 'dark');
+    localStorage.removeItem('linear_selected_project');
+    localStorage.removeItem('linear_selected_scope');
+  });
+  await page.route('**/api/me', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
+    }),
+  );
+
+  const projectIssueFetches: string[] = [];
+  const projectUpdates: Array<{ id: string; input: Record<string, unknown> }> = [];
+  const initiativeUpdates: Array<{ id: string; input: Record<string, unknown> }> = [];
+  const externalLinkCreates: Array<Record<string, unknown>> = [];
+
+  const initiativesState = [
+    {
+      id: 'init-root',
+      slugId: 'I-7',
+      name: 'BC15 Gen 1',
+      description: 'Multi-year nuclear program',
+      content: 'Program charter\n\n**GanttSmart Schedule**\nstart: 2026-01-15',
+      url: 'https://linear.app/bluecoreenergy/initiative/I-7',
+      status: 'Active',
+      health: 'onTrack',
+      priority: 1,
+      targetDate: '2028-12-31',
+      targetDateResolution: 'year',
+      completedAt: null,
+      archivedAt: null,
+      parentInitiative: null,
+      owner: { id: 'usr-1', name: 'Demo User' },
+    },
+    {
+      id: 'init-ops',
+      slugId: 'I-13',
+      name: 'Operations Software',
+      description: 'Control & plant software',
+      content: '',
+      url: 'https://linear.app/bluecoreenergy/initiative/I-13',
+      status: 'Planned',
+      health: 'atRisk',
+      priority: 2,
+      targetDate: null,
+      targetDateResolution: null,
+      completedAt: null,
+      archivedAt: null,
+      parentInitiative: { id: 'init-root' },
+      owner: { id: 'usr-2', name: 'Nate Jones' },
+    },
+  ];
+
+  const projectsState = [
+    {
+      id: 'proj-ops-mvp',
+      name: 'Ops MVP',
+      description: 'First operations release',
+      url: 'https://linear.app/bluecoreenergy/project/ops-mvp',
+      startDate: '2026-03-01',
+      startDateResolution: null,
+      targetDate: '2026-09-30',
+      targetDateResolution: null,
+      priority: 2,
+      completedAt: null,
+      canceledAt: null,
+      archivedAt: null,
+      status: { id: 'ps-started', name: 'In Progress', type: 'started' },
+      lead: { id: 'usr-1', name: 'Demo User' },
+      initiatives: { nodes: [{ id: 'init-ops' }] },
+      milestones: [{ id: 'ms-ops-1', name: 'Ops Beta', targetDate: '2026-07-15' }],
+    },
+    {
+      id: 'proj-core',
+      name: 'Shared Core',
+      description: 'Core platform services',
+      url: 'https://linear.app/bluecoreenergy/project/shared-core',
+      startDate: '2026-02-01',
+      startDateResolution: null,
+      targetDate: '2027-06-30',
+      targetDateResolution: 'quarter',
+      priority: 1,
+      completedAt: null,
+      canceledAt: null,
+      archivedAt: null,
+      status: { id: 'ps-planned', name: 'Planned', type: 'planned' },
+      lead: { id: 'usr-2', name: 'Nate Jones' },
+      initiatives: { nodes: [{ id: 'init-root' }] },
+      milestones: [{ id: 'ms-core-1', name: 'Core GA', targetDate: '2027-03-01' }],
+    },
+    ...Array.from({ length: extraCount }, (_, i) => ({
+      id: `proj-extra-${i + 1}`,
+      name: `Workstream ${String(i + 1).padStart(2, '0')}`,
+      description: '',
+      url: `https://linear.app/bluecoreenergy/project/ws-${i + 1}`,
+      startDate: '2026-04-01',
+      startDateResolution: null,
+      targetDate: '2027-11-30',
+      targetDateResolution: null,
+      priority: 3,
+      completedAt: null,
+      canceledAt: null,
+      archivedAt: null,
+      status: { id: 'ps-planned', name: 'Planned', type: 'planned' },
+      lead: { id: 'usr-1', name: 'Demo User' },
+      initiatives: { nodes: [{ id: 'init-root' }] },
+      milestones: [],
+    })),
+  ];
+
+  const issuesByProject: Record<string, unknown[]> = {
+    'proj-ops-mvp': [
+      {
+        id: 'uuid-ops-1',
+        identifier: 'OPS-1',
+        title: 'Telemetry ingestion',
+        description: 'start: 2026-03-05',
+        dueDate: '2026-05-15',
+        url: 'https://linear.app/bluecoreenergy/issue/OPS-1',
+        priority: 2,
+        state: { name: 'In Progress', type: 'started' },
+        createdAt: '2026-01-01T00:00:00Z',
+        completedAt: null,
+        canceledAt: null,
+        assignee: { id: 'usr-1', name: 'Demo User' },
+        team: { id: 'team-1' },
+        projectMilestone: null,
+        parent: null,
+      },
+      {
+        id: 'uuid-ops-2',
+        identifier: 'OPS-2',
+        title: 'Parser sub-task',
+        description: 'start: 2026-03-10',
+        dueDate: '2026-04-20',
+        url: 'https://linear.app/bluecoreenergy/issue/OPS-2',
+        priority: 3,
+        state: { name: 'Todo', type: 'unstarted' },
+        createdAt: '2026-01-01T00:00:00Z',
+        completedAt: null,
+        canceledAt: null,
+        assignee: { id: 'usr-2', name: 'Nate Jones' },
+        team: { id: 'team-1' },
+        projectMilestone: null,
+        parent: { id: 'uuid-ops-1', identifier: 'OPS-1' },
+      },
+    ],
+    'proj-core': [
+      {
+        id: 'uuid-core-1',
+        identifier: 'CORE-1',
+        title: 'Core gateway',
+        description: 'start: 2026-06-01',
+        dueDate: '2026-09-01',
+        url: 'https://linear.app/bluecoreenergy/issue/CORE-1',
+        priority: 1,
+        state: { name: 'Todo', type: 'unstarted' },
+        createdAt: '2026-01-01T00:00:00Z',
+        completedAt: null,
+        canceledAt: null,
+        assignee: { id: 'usr-2', name: 'Nate Jones' },
+        team: { id: 'team-1' },
+        projectMilestone: null,
+        parent: null,
+      },
+    ],
+  };
+
+  const relationsByIssueId: Record<string, unknown> = {
+    'uuid-ops-1': {
+      id: 'uuid-ops-1',
+      identifier: 'OPS-1',
+      relations: { nodes: [{ type: 'blocks', relatedIssue: { identifier: 'CORE-1' } }] },
+      children: { nodes: [{ id: 'uuid-ops-2', completedAt: null, state: { name: 'Todo', type: 'unstarted' } }] },
+    },
+    'uuid-ops-2': {
+      id: 'uuid-ops-2',
+      identifier: 'OPS-2',
+      relations: { nodes: [] },
+      children: { nodes: [] },
+    },
+    'uuid-core-1': {
+      id: 'uuid-core-1',
+      identifier: 'CORE-1',
+      relations: { nodes: [{ type: 'blocked_by', relatedIssue: { identifier: 'OPS-1' } }] },
+      children: { nodes: [] },
+    },
+  };
+
+  await page.route('**/api/linear/graphql', async (route) => {
+    const payload = route.request().postDataJSON() as {
+      query?: string;
+      variables?: Record<string, unknown>;
+    } | null;
+    const query = payload?.query ?? '';
+    const variables = payload?.variables ?? {};
+    const respond = (data: unknown) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+
+    if (query.includes('viewer')) {
+      return respond({ viewer: { id: 'usr-1', name: 'Demo User' } });
+    }
+    if (query.includes('InitiativesDirectory')) {
+      return respond({
+        initiatives: { nodes: initiativesState, pageInfo: { hasNextPage: false, endCursor: null } },
+      });
+    }
+    if (
+      query.includes('ProjectDirectory') ||
+      (query.includes('projects(') && !query.includes('ExternalProjectMilestones'))
+    ) {
+      return respond({
+        projects: { nodes: projectsState, pageInfo: { hasNextPage: false, endCursor: null } },
+      });
+    }
+    if (query.includes('projectStatuses(')) {
+      return respond({
+        projectStatuses: {
+          nodes: [
+            { id: 'ps-planned', name: 'Planned', type: 'planned', position: 0 },
+            { id: 'ps-started', name: 'In Progress', type: 'started', position: 1 },
+            { id: 'ps-completed', name: 'Completed', type: 'completed', position: 2 },
+          ],
+        },
+      });
+    }
+    if (query.includes('ExternalProjectMilestones')) {
+      const ids = (variables.ids as string[] | undefined) ?? [];
+      return respond({
+        projects: {
+          nodes: projectsState
+            .filter((p) => ids.includes(p.id))
+            .map((p) => ({
+              id: p.id,
+              startDate: p.startDate,
+              targetDate: p.targetDate,
+              projectMilestones: { nodes: p.milestones },
+            })),
+        },
+      });
+    }
+    if (query.includes('InitiativeExternalLinks')) {
+      const init = initiativesState.find((i) => i.id === variables.id);
+      return respond({ initiative: { url: init?.url ?? null, externalLinks: { nodes: [] } } });
+    }
+    if (query.includes('ProjectExternalLinks')) {
+      const proj = projectsState.find((p) => p.id === variables.id);
+      return respond({ project: { url: proj?.url ?? null, externalLinks: { nodes: [] } } });
+    }
+    if (query.includes('entityExternalLinkCreate')) {
+      const input = (variables.input as Record<string, unknown>) ?? {};
+      externalLinkCreates.push(input);
+      return respond({
+        entityExternalLinkCreate: {
+          success: true,
+          entityExternalLink: { id: 'ext-1', label: String(input.label ?? ''), url: String(input.url ?? '') },
+        },
+      });
+    }
+    if (query.includes('project(id:')) {
+      const pid = String(variables.id ?? '');
+      projectIssueFetches.push(pid);
+      const proj = projectsState.find((p) => p.id === pid);
+      return respond({
+        project: {
+          name: proj?.name ?? 'Project',
+          startDate: proj?.startDate ?? null,
+          targetDate: proj?.targetDate ?? null,
+          projectMilestones: { nodes: proj?.milestones ?? [] },
+          issues: { nodes: issuesByProject[pid] ?? [] },
+          doneIssues: { nodes: [] },
+        },
+      });
+    }
+    if (query.includes('relations')) {
+      const ids = (variables.ids as string[] | undefined) ?? [];
+      return respond({
+        issues: {
+          nodes: ids.map((id) => relationsByIssueId[id]).filter(Boolean),
+        },
+      });
+    }
+    if (query.includes('ScheduleComments')) {
+      return respond({ issues: { nodes: [] } });
+    }
+    if (query.includes('workflowStates')) {
+      return respond({
+        workflowStates: {
+          nodes: [
+            { id: 'st-todo', name: 'Todo', type: 'unstarted', position: 0 },
+            { id: 'st-started', name: 'In Progress', type: 'started', position: 1 },
+            { id: 'st-done', name: 'Done', type: 'completed', position: 2 },
+          ],
+        },
+      });
+    }
+    if (query.includes('users(')) {
+      return respond({
+        users: {
+          nodes: [
+            { id: 'usr-1', name: 'Demo User', displayName: 'Demo User', active: true },
+            { id: 'usr-2', name: 'Nate Jones', displayName: 'Nate Jones', active: true },
+          ],
+        },
+      });
+    }
+    if (query.includes('InitiativeSchedule')) {
+      const init = initiativesState.find((i) => i.id === variables.id);
+      return respond({
+        initiative: init ? { content: init.content, description: init.description, targetDate: init.targetDate } : null,
+      });
+    }
+    if (query.includes('initiativeUpdate')) {
+      const id = String(variables.id ?? '');
+      const rawInput = (variables.input as Record<string, unknown> | undefined) ?? {
+        ...(variables.name !== undefined ? { name: variables.name } : {}),
+        ...(variables.status !== undefined ? { status: variables.status } : {}),
+        ...(variables.ownerId !== undefined ? { ownerId: variables.ownerId } : {}),
+        ...(variables.priority !== undefined ? { priority: variables.priority } : {}),
+      };
+      initiativeUpdates.push({ id, input: rawInput });
+      const init = initiativesState.find((i) => i.id === id);
+      if (init) Object.assign(init, rawInput);
+      return respond({ initiativeUpdate: { success: true } });
+    }
+    if (query.includes('projectUpdate')) {
+      const id = String(variables.id ?? '');
+      const rawInput = (variables.input as Record<string, unknown> | undefined) ?? {
+        ...(variables.name !== undefined ? { name: variables.name } : {}),
+        ...(variables.statusId !== undefined ? { statusId: variables.statusId } : {}),
+        ...(variables.leadId !== undefined ? { leadId: variables.leadId } : {}),
+        ...(variables.priority !== undefined ? { priority: variables.priority } : {}),
+      };
+      projectUpdates.push({ id, input: rawInput });
+      const proj = projectsState.find((p) => p.id === id);
+      if (proj) Object.assign(proj, rawInput);
+      return respond({ projectUpdate: { success: true } });
+    }
+
+    return route.fulfill({
+      status: 400,
+      body: JSON.stringify({ errors: [{ message: `Unexpected query: ${query.slice(0, 60)}` }] }),
+    });
+  });
+
+  return { projectIssueFetches, projectUpdates, initiativeUpdates, externalLinkCreates };
 }

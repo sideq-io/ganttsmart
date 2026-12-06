@@ -1,9 +1,10 @@
-import type { TimeScale } from '@/types';
+import type { ScopeKind, TimeScale } from '@/types';
 
 /** Pixels per day at each end of the zoom range: a packed year through a roomy week */
 export const MIN_DAY_WIDTH = 2;
 export const MAX_DAY_WIDTH = 72;
 export const DEFAULT_DAY_WIDTH = 28;
+export const DEFAULT_INITIATIVE_DAY_WIDTH = 2.5;
 
 /** One keyboard zoom press scales by this much */
 export const ZOOM_STEP = 1.25;
@@ -18,8 +19,8 @@ export const WEEK_SCALE_MIN_WIDTH = 6;
 
 const MS_PER_DAY = 86_400_000;
 
-export function clampDayWidth(dayWidth: number): number {
-  if (!Number.isFinite(dayWidth)) return DEFAULT_DAY_WIDTH;
+export function clampDayWidth(dayWidth: number, fallback = DEFAULT_DAY_WIDTH): number {
+  if (!Number.isFinite(dayWidth)) return fallback;
   return Math.min(Math.max(dayWidth, MIN_DAY_WIDTH), MAX_DAY_WIDTH);
 }
 
@@ -34,6 +35,35 @@ export function deriveTimeScale(dayWidth: number): TimeScale {
   if (dayWidth >= DAY_SCALE_MIN_WIDTH) return 'day';
   if (dayWidth >= WEEK_SCALE_MIN_WIDTH) return 'week';
   return 'month';
+}
+
+export function dayWidthStorageKey(scopeKind: ScopeKind): string {
+  return scopeKind === 'project' ? 'gantt_day_width' : 'gantt_day_width_initiative';
+}
+
+export function defaultDayWidthForScope(scopeKind: ScopeKind): number {
+  return scopeKind === 'project' ? DEFAULT_DAY_WIDTH : DEFAULT_INITIATIVE_DAY_WIDTH;
+}
+
+export function loadDayWidthForScope(scopeKind: ScopeKind): number {
+  const fallback = defaultDayWidthForScope(scopeKind);
+  try {
+    const stored = Number(localStorage.getItem(dayWidthStorageKey(scopeKind)));
+    return Number.isFinite(stored) && stored > 0 ? clampDayWidth(stored, fallback) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveDayWidthForScope(scopeKind: ScopeKind, value: number): void {
+  try {
+    localStorage.setItem(
+      dayWidthStorageKey(scopeKind),
+      String(clampDayWidth(value, defaultDayWidthForScope(scopeKind))),
+    );
+  } catch {
+    // localStorage unavailable
+  }
 }
 
 /**

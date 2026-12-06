@@ -684,6 +684,24 @@ test.describe('GanttSmart GCP app', () => {
       if (await defaultScheduleMock.handle(route, payload)) return;
       const query = payload?.query ?? '';
 
+      if (query.includes('InitiativesDirectory')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: { initiatives: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+          }),
+        });
+        return;
+      }
+      if (query.includes('projectStatuses(')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { projectStatuses: { nodes: [] } } }),
+        });
+        return;
+      }
       if (query.includes('projects(')) {
         await route.fulfill({
           status: 200,
@@ -1059,6 +1077,24 @@ test.describe('GanttSmart GCP app', () => {
       const query = payload?.query ?? '';
       const variables = payload?.variables ?? {};
 
+      if (query.includes('InitiativesDirectory')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: { initiatives: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+          }),
+        });
+        return;
+      }
+      if (query.includes('projectStatuses(')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { projectStatuses: { nodes: [] } } }),
+        });
+        return;
+      }
       if (query.includes('projects(')) {
         await route.fulfill({
           status: 200,
@@ -1535,6 +1571,24 @@ test.describe('GanttSmart GCP app', () => {
       const query = payload?.query ?? '';
       const variables = payload?.variables ?? {};
 
+      if (query.includes('InitiativesDirectory')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: { initiatives: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+          }),
+        });
+        return;
+      }
+      if (query.includes('projectStatuses(')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { projectStatuses: { nodes: [] } } }),
+        });
+        return;
+      }
       if (query.includes('projects(')) {
         await route.fulfill({
           status: 200,
@@ -1906,6 +1960,24 @@ test.describe('GanttSmart GCP app', () => {
       const query = payload?.query ?? '';
       const variables = payload?.variables ?? {};
 
+      if (query.includes('InitiativesDirectory')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: { initiatives: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } },
+          }),
+        });
+        return;
+      }
+      if (query.includes('projectStatuses(')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { projectStatuses: { nodes: [] } } }),
+        });
+        return;
+      }
       if (query.includes('projects(')) {
         await route.fulfill({
           status: 200,

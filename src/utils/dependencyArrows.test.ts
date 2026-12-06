@@ -956,6 +956,17 @@ describe('resolveDependencyEdges', () => {
     expect(edges.find((e) => e.sourceId === 'E')?.crossProject).toBe(true);
     expect(edges.find((e) => e.sourceId === 'P')?.crossProject).toBe(false);
   });
+
+  it('flags an arrow as cross-project when two loaded primary tasks belong to distinct projects', () => {
+    const tasks = [
+      task('A1', ['B1'], { projectId: 'proj-a' }),
+      task('A2', ['A1'], { projectId: 'proj-a' }),
+      task('B1', [], { projectId: 'proj-b' }),
+    ];
+    const edges = resolveDependencyEdges(tasks);
+    expect(edges.find((e) => e.sourceId === 'A1' && e.targetId === 'B1')?.crossProject).toBe(true);
+    expect(edges.find((e) => e.sourceId === 'A2' && e.targetId === 'A1')?.crossProject).toBe(false);
+  });
 });
 
 describe('schematic junction dots and hop suppression (IT-162)', () => {
