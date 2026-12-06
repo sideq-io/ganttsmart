@@ -380,4 +380,162 @@ test.describe('GanttSmart GCP app', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('derives undated milestone date from assigned issues and schedules unassigned undated milestones', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+
+    await page.addInitScript(() => {
+      localStorage.setItem('gantt_onboarding_done', '1');
+      localStorage.setItem('gantt_theme', 'dark');
+      localStorage.setItem('linear_selected_project', 'proj-derived-ms');
+    });
+
+    await page.route('**/api/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
+      });
+    });
+
+    let scheduledMilestoneUpdate: { id: string; targetDate: string | null } | null = null;
+    const derivedDate = isoOffsetDays(12);
+    const scheduleTargetDate = isoOffsetDays(20);
+
+    await page.route('**/api/linear/graphql', async (route) => {
+      const payload = route.request().postDataJSON() as {
+        query?: string;
+        variables?: { id?: string; targetDate?: string | null };
+      } | null;
+      if (await defaultScheduleMock.handle(route, payload)) return;
+      const query = payload?.query ?? '';
+      const json = (data: unknown) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
+
+      if (query.includes('projectMilestoneUpdate')) {
+        scheduledMilestoneUpdate = {
+          id: payload?.variables?.id ?? '',
+          targetDate: payload?.variables?.targetDate ?? null,
+        };
+        await json({ projectMilestoneUpdate: { success: true } });
+        return;
+      }
+
+      if (query.includes('projects(')) {
+        await json({ projects: { nodes: [{ id: 'proj-derived-ms', name: 'Derived Milestones Project' }] } });
+        return;
+      }
+
+      if (query.includes('project(id:')) {
+        await json({
+          project: {
+            name: 'Derived Milestones Project',
+            startDate: isoOffsetDays(-5),
+            targetDate: isoOffsetDays(40),
+            projectMilestones: {
+              nodes: [
+                {
+                  id: 'ms-derived',
+                  name: 'Derived Release',
+                  description: null,
+                  targetDate: null,
+                  sortOrder: 1,
+                  createdAt: '2026-01-01T00:00:00Z',
+                  updatedAt: '2026-01-01T00:00:00Z',
+                },
+                {
+                  id: 'ms-unassigned',
+                  name: 'Unassigned Milestone',
+                  description: null,
+                  targetDate: null,
+                  sortOrder: 2,
+                  createdAt: '2026-01-01T00:00:00Z',
+                  updatedAt: '2026-01-01T00:00:00Z',
+                },
+              ],
+            },
+            issues: {
+              nodes: [
+                {
+                  id: 'uuid-1',
+                  identifier: 'ENG-301',
+                  title: 'Build feature',
+                  description: `${startTagOffsetDays(0)}`,
+                  dueDate: derivedDate,
+                  url: 'https://linear.app/bluecoreenergy/issue/ENG-301',
+                  priority: 2,
+                  state: { name: 'In Progress', type: 'started' },
+                  createdAt: '2026-01-01T00:00:00Z',
+                  completedAt: null,
+                  assignee: { name: 'Andrew Phillips' },
+                  team: { id: 'team-1' },
+                  projectMilestone: { id: 'ms-derived' },
+                },
+              ],
+            },
+            doneIssues: { nodes: [] },
+          },
+        });
+        return;
+      }
+
+      if (query.includes('relations')) {
+        await json({ issues: { nodes: [] } });
+        return;
+      }
+
+      if (query.includes('workflowStates')) {
+        await json({
+          workflowStates: {
+            nodes: [{ id: 'st-2', name: 'In Progress', type: 'started', position: 1 }],
+          },
+        });
+        return;
+      }
+
+      await route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/app');
+    await expect(page.locator('[data-task-bar="ENG-301"]')).toBeVisible();
+
+    // Derived milestone sits on the pinned row with implicit attribute
+    const derivedDiamond = page.locator('[data-milestone-diamond="ms-derived"]');
+    await expect(derivedDiamond).toBeVisible();
+    await expect(derivedDiamond).toHaveAttribute('data-milestone-implicit', 'true');
+    await expect(derivedDiamond).toHaveAttribute('title', new RegExp(`~${derivedDate}`));
+
+    // Unassigned milestone sits in Unscheduled section with separate badges
+    const unscheduledSection = page.getByTestId('unscheduled-section');
+    await expect(unscheduledSection).toBeVisible();
+    await expect(unscheduledSection.getByTestId('unscheduled-count')).toHaveText('0');
+    await expect(unscheduledSection.getByTestId('unscheduled-milestones-count')).toHaveText('1');
+    await expect(page.getByTestId('unscheduled-milestones-group')).toBeVisible();
+
+    // StatsRow displays Unscheduled Milestones card (1) and omits Unscheduled issues card
+    await expect(
+      page
+        .locator('div')
+        .filter({ hasText: /^1Unscheduled Milestones$/ })
+        .first(),
+    ).toBeVisible();
+
+    // Inline schedule the unassigned milestone
+    const msRow = page.locator('[data-unscheduled-milestone="ms-unassigned"]');
+    await msRow.locator('input[type="date"]').fill(scheduleTargetDate);
+    await msRow.getByRole('button', { name: 'Schedule' }).click();
+
+    await expect
+      .poll(() => scheduledMilestoneUpdate)
+      .toEqual({
+        id: 'ms-unassigned',
+        targetDate: scheduleTargetDate,
+      });
+    await expect(page.locator('[data-milestone-diamond="ms-unassigned"]')).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
 });

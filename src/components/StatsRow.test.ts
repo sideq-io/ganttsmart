@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Task } from '@/types';
+import type { Milestone, Task } from '@/types';
 import StatsRow from './StatsRow';
 
 function makeTask(overrides: Partial<Task> = {}): Task {
@@ -94,6 +94,40 @@ describe('StatsRow', () => {
   it('renders nothing when all issues are ignored', () => {
     const ignored = [makeTask({ status: 'Rejected', statusType: 'canceled' })];
     expect(renderToStaticMarkup(createElement(StatsRow, { tasks: ignored, unscheduledTasks: ignored }))).toBe('');
+  });
+
+  it('renders Unscheduled Milestones card only when unscheduled milestones > 0', () => {
+    const milestones: Milestone[] = [
+      { id: 'ms-dated', name: 'Dated', targetDate: '2026-05-12' },
+      { id: 'ms-derived', name: 'Derived', targetDate: null },
+      { id: 'ms-unsched', name: 'Unscheduled MS', targetDate: null },
+    ];
+    const tasksWithDerived = [makeTask({ id: 'ENG-5', uuid: 'u-5', milestoneId: 'ms-derived' })];
+    const html = renderToStaticMarkup(
+      createElement(StatsRow, { tasks: tasksWithDerived, unscheduledTasks: [], milestones }),
+    );
+    expect(html).toContain('Unscheduled Milestones');
+    expect(html).not.toContain('>Unscheduled<');
+
+    // Only unscheduled milestones (0 tasks) still renders the Unscheduled Milestones card
+    const msOnlyHtml = renderToStaticMarkup(
+      createElement(StatsRow, {
+        tasks: [],
+        unscheduledTasks: [],
+        milestones: [{ id: 'ms-unsched', name: 'Unscheduled MS', targetDate: null }],
+      }),
+    );
+    expect(msOnlyHtml).toContain('Unscheduled Milestones');
+
+    // Hidden when 0 unscheduled milestones
+    const zeroHtml = renderToStaticMarkup(
+      createElement(StatsRow, {
+        tasks: tasksWithDerived,
+        unscheduledTasks: [],
+        milestones: [milestones[0], milestones[1]],
+      }),
+    );
+    expect(zeroHtml).not.toContain('Unscheduled Milestones');
   });
 });
 

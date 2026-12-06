@@ -1,10 +1,113 @@
 /**
- * Utilities for positioning and laying out milestones on the pinned milestone row.
+ * Utilities for classifying, positioning, and laying out milestones on the timeline.
  */
 
+import type { Milestone, Task } from '@/types';
+import { formatIsoDate } from './date';
 import { MILESTONE_ROW_HEIGHT } from './ganttLayout';
+import { isIgnoredTask } from './issues';
 
 export { MILESTONE_ROW_HEIGHT };
+
+export interface ClassifiedMilestone extends Milestone {
+  effectiveTargetDate: string;
+  isTargetImplicit: boolean;
+  derivedIssueCount: number;
+}
+
+export interface ClassifyMilestonesResult {
+  scheduled: ClassifiedMilestone[];
+  unscheduled: Milestone[];
+}
+
+/**
+ * Splits milestones into scheduled (explicit `targetDate`, or undated with >=1 active assigned
+ * issue using `max(due)` / project fallback) and unscheduled (undated with 0 active assigned issues).
+ */
+export function classifyMilestones({
+  milestones,
+  tasks,
+  unscheduledTasks = [],
+  projectTargetDate,
+  today,
+}: {
+  milestones: Milestone[];
+  tasks: Task[];
+  unscheduledTasks?: Task[];
+  projectTargetDate?: string | null;
+  today?: Date;
+}): ClassifyMilestonesResult {
+  const scheduledDueByMilestone = new Map<string, string[]>();
+  const assignedUuidsByMilestone = new Map<string, Set<string>>();
+
+  for (const t of tasks) {
+    if (isIgnoredTask(t) || !t.milestoneId) continue;
+    let set = assignedUuidsByMilestone.get(t.milestoneId);
+    if (!set) {
+      set = new Set();
+      assignedUuidsByMilestone.set(t.milestoneId, set);
+    }
+    set.add(t.uuid);
+    if (t.due) {
+      let dues = scheduledDueByMilestone.get(t.milestoneId);
+      if (!dues) {
+        dues = [];
+        scheduledDueByMilestone.set(t.milestoneId, dues);
+      }
+      dues.push(t.due);
+    }
+  }
+
+  for (const t of unscheduledTasks) {
+    if (isIgnoredTask(t) || !t.milestoneId) continue;
+    let set = assignedUuidsByMilestone.get(t.milestoneId);
+    if (!set) {
+      set = new Set();
+      assignedUuidsByMilestone.set(t.milestoneId, set);
+    }
+    set.add(t.uuid);
+  }
+
+  const todayIso = formatIsoDate(today ?? new Date());
+  const scheduled: ClassifiedMilestone[] = [];
+  const unscheduled: Milestone[] = [];
+
+  for (const m of milestones) {
+    const assignedCount = assignedUuidsByMilestone.get(m.id)?.size ?? 0;
+    if (m.targetDate) {
+      scheduled.push({
+        ...m,
+        effectiveTargetDate: m.targetDate,
+        isTargetImplicit: false,
+        derivedIssueCount: assignedCount,
+      });
+    } else if (assignedCount > 0) {
+      const dues = scheduledDueByMilestone.get(m.id);
+      const maxDue = dues && dues.length > 0 ? dues.reduce((best, d) => (d > best ? d : best)) : undefined;
+      const effectiveTargetDate = maxDue || projectTargetDate || todayIso;
+      scheduled.push({
+        ...m,
+        effectiveTargetDate,
+        isTargetImplicit: true,
+        derivedIssueCount: assignedCount,
+      });
+    } else {
+      unscheduled.push({
+        ...m,
+        isTargetImplicit: false,
+        derivedIssueCount: 0,
+      });
+    }
+  }
+
+  scheduled.sort((a, b) => {
+    const cmp = a.effectiveTargetDate.localeCompare(b.effectiveTargetDate);
+    if (cmp !== 0) return cmp;
+    return (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name);
+  });
+
+  return { scheduled, unscheduled };
+}
 
 /** Estimated width reserved for a milestone label when calculating overlap */
 export function estimateMilestoneWidth(name: string): number {

@@ -58,7 +58,8 @@ export default function MilestonePanel() {
 
   if (!milestone) return null;
 
-  const targetDate = milestone.targetDate ? new Date(milestone.targetDate + 'T00:00:00') : null;
+  const resolvedDateStr = milestone.targetDate ?? milestone.effectiveTargetDate ?? null;
+  const targetDate = resolvedDateStr ? new Date(resolvedDateStr + 'T00:00:00') : null;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const daysLeft = targetDate ? Math.round((targetDate.getTime() - today.getTime()) / 86400000) : null;
@@ -74,7 +75,9 @@ export default function MilestonePanel() {
     setSaving(true);
     try {
       await updateDate(milestone.id, value);
-      setMilestone((prev) => (prev ? { ...prev, targetDate: value } : prev));
+      setMilestone((prev) =>
+        prev ? { ...prev, targetDate: value, isTargetImplicit: false, effectiveTargetDate: value } : prev,
+      );
     } finally {
       setSaving(false);
     }
@@ -140,10 +143,25 @@ export default function MilestonePanel() {
                   />
                 ) : (
                   <span className="text-xs font-medium text-text-primary tabular-nums">
-                    {milestone.targetDate ? formatDateShort(milestone.targetDate) : 'Not set'}
+                    {milestone.targetDate
+                      ? formatDateShort(milestone.targetDate)
+                      : milestone.isTargetImplicit && milestone.effectiveTargetDate
+                        ? `~${formatDateShort(milestone.effectiveTargetDate)}`
+                        : 'Not set'}
                   </span>
                 )}
               </div>
+
+              {milestone.isTargetImplicit && milestone.effectiveTargetDate && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs text-text-muted shrink-0">Estimated</span>
+                  <span className="text-xs text-text-secondary tabular-nums" data-testid="milestone-estimated-date">
+                    ~{formatDateShort(milestone.effectiveTargetDate)} (from{' '}
+                    {milestone.derivedIssueCount ?? issues.length}{' '}
+                    {(milestone.derivedIssueCount ?? issues.length) === 1 ? 'issue' : 'issues'})
+                  </span>
+                </div>
+              )}
 
               {daysLeft !== null && (
                 <div className="flex items-center justify-between">

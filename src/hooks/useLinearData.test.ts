@@ -257,7 +257,10 @@ describe('useLinearData unified mutations and undo', () => {
       externalTasks: [],
       externalUnscheduledTasks: [],
       projectName: 'Project Alpha',
-      milestones: [{ id: 'm-1', name: 'Alpha Milestone', targetDate: '2026-03-20' }],
+      milestones: [
+        { id: 'm-1', name: 'Alpha Milestone', targetDate: '2026-03-20' },
+        { id: 'm-undated', name: 'Unscheduled Milestone', targetDate: null },
+      ],
     });
   });
 
@@ -598,6 +601,24 @@ describe('useLinearData unified mutations and undo', () => {
 
     expect(result.current.milestones.find((m) => m.id === 'm-1')?.targetDate).toBe('2026-03-20');
     expect(mockLinear.updateMilestoneTargetDate).toHaveBeenCalledWith('token-123', 'm-1', '2026-03-20');
+  });
+
+  it('persists null back to Linear when undoing scheduling of a previously undated milestone', async () => {
+    const { result } = await renderHook(() => useLinearData('token-123'));
+
+    await act(async () => {
+      await result.current.updateMilestoneDate('m-undated', '2026-04-01');
+    });
+
+    expect(result.current.milestones.find((m) => m.id === 'm-undated')?.targetDate).toBe('2026-04-01');
+    expect(mockLinear.updateMilestoneTargetDate).toHaveBeenCalledWith('token-123', 'm-undated', '2026-04-01');
+
+    await act(async () => {
+      await result.current.undo();
+    });
+
+    expect(result.current.milestones.find((m) => m.id === 'm-undated')?.targetDate).toBeNull();
+    expect(mockLinear.updateMilestoneTargetDate).toHaveBeenCalledWith('token-123', 'm-undated', null);
   });
 
   it('supports rescheduleStart and rescheduleRange undo persistence to Linear', async () => {

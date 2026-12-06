@@ -461,6 +461,8 @@ export async function fetchIssues(
   projectId: string,
 ): Promise<{
   projectName: string;
+  projectStartDate?: string | null;
+  projectTargetDate?: string | null;
   tasks: Task[];
   unscheduledTasks: Task[];
   externalTasks: Task[];
@@ -983,6 +985,8 @@ export async function fetchIssues(
 
   return {
     projectName: project.name,
+    projectStartDate: project.startDate ?? null,
+    projectTargetDate: project.targetDate ?? null,
     tasks: sortedTasks,
     unscheduledTasks,
     externalTasks: sortedExternalTasks,
@@ -1154,16 +1158,16 @@ export async function updateIssueSchedule(
   await debouncedApiCall(`schedule-${issueId}`, () => writeIssueSchedule(apiKey, issueId, patch));
 }
 
-/** Move a project milestone's target date. Debounced — driven by dragging on the chart. */
+/** Move a project milestone's target date (or pass null to clear it). Debounced — driven by dragging on the chart. */
 export async function updateMilestoneTargetDate(
   apiKey: string,
   milestoneId: string,
-  targetDate: string,
+  targetDate: string | null,
 ): Promise<void> {
   await debouncedApiCall(`milestone-${milestoneId}`, () =>
     gql(
       apiKey,
-      `mutation($id: String!, $targetDate: TimelessDate!) {
+      `mutation($id: String!, $targetDate: TimelessDate) {
         projectMilestoneUpdate(id: $id, input: { targetDate: $targetDate }) {
           success
         }

@@ -10,6 +10,7 @@ import { useSharedData } from '@/hooks/useSharedData';
 import { useTheme } from '@/hooks/useTheme';
 import { formatDate } from '@/utils/date';
 import { loadVisibleColumns, type ColumnKey } from '@/utils/scheduleColumns';
+import { classifyMilestones } from '@/utils/milestones';
 import { hasActiveRowFilters } from '@/utils/tasks';
 
 function timeAgo(dateStr: string): string {
@@ -52,6 +53,16 @@ export default function SharedView() {
 
   const [password, setPassword] = useState('');
   const [selectedColumns, setSelectedColumns] = useState<ColumnKey[]>(loadVisibleColumns);
+
+  const classifiedMilestones = useMemo(
+    () =>
+      classifyMilestones({
+        milestones,
+        tasks: tasks ?? filteredTasks,
+        unscheduledTasks,
+      }),
+    [milestones, tasks, filteredTasks, unscheduledTasks],
+  );
 
   const statusTypeByStatus = useMemo(() => {
     const map = new Map<string, string>();
@@ -199,13 +210,19 @@ export default function SharedView() {
           statusColumnHidden={!selectedColumns.includes('status')}
         />
 
-        <StatsRow tasks={filteredTasks} unscheduledTasks={unscheduledTasks} />
+        <StatsRow
+          tasks={filteredTasks}
+          unscheduledTasks={unscheduledTasks}
+          classifiedMilestones={classifiedMilestones}
+        />
         <Legend />
 
         <GanttChart
           tasks={filteredTasks}
           unscheduledTasks={unscheduledTasks}
           milestones={milestones}
+          milestoneTasks={tasks ?? filteredTasks}
+          classifiedMilestones={classifiedMilestones}
           loading={false}
           error=""
           dayWidth={dayWidth}

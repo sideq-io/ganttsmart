@@ -82,6 +82,7 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [projectName, setProjectName] = useState('');
+  const [projectTargetDate, setProjectTargetDate] = useState<string | null>(null);
   const [linearProjectUrl, setLinearProjectUrl] = useState<string | null>(null);
   const [projectExternalLinks, setProjectExternalLinks] = useState<ProjectExternalLink[]>([]);
   const [linkingToLinear, setLinkingToLinear] = useState(false);
@@ -306,6 +307,7 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
       setExternalTasks(result.externalTasks);
       setExternalUnscheduledTasks(result.externalUnscheduledTasks);
       setProjectName(result.projectName);
+      setProjectTargetDate(result.projectTargetDate ?? null);
       setMilestones(result.milestones);
       setLastSynced(new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }));
     } catch (e) {
@@ -329,6 +331,7 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
         setExternalTasks(result.externalTasks);
         setExternalUnscheduledTasks(result.externalUnscheduledTasks);
         setProjectName(result.projectName);
+        setProjectTargetDate(result.projectTargetDate ?? null);
         setMilestones(result.milestones);
         setLastSynced(new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }));
         const teamIds = [
@@ -823,9 +826,7 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
           revertLocal: () => {
             setMilestones((prev) => prev.map((m) => (m.id === milestoneId ? { ...m, targetDate: prevTargetDate } : m)));
           },
-          revertPersist: prevTargetDate
-            ? () => updateMilestoneTargetDate(linearTokenRef.current, milestoneId, prevTargetDate)
-            : null,
+          revertPersist: () => updateMilestoneTargetDate(linearTokenRef.current, milestoneId, prevTargetDate ?? null),
           rollbackRevert: () => {
             setMilestones((prev) => prev.map((m) => (m.id === milestoneId ? { ...m, targetDate: newTargetDate } : m)));
           },
@@ -1267,6 +1268,7 @@ export function useLinearData(linearToken: string, onAuthError?: () => void, req
     projects,
     selectedProjectId,
     projectName,
+    projectTargetDate,
     linearProjectUrl,
     isLinkedInLinear,
     linkingToLinear,

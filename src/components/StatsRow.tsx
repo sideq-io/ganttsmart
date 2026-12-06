@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Task } from '@/types';
+import type { Milestone, Task } from '@/types';
 import { isIgnoredTask } from '@/utils/issues';
+import { classifyMilestones, type ClassifyMilestonesResult } from '@/utils/milestones';
 import { loadSummaryCollapsed, saveSummaryCollapsed } from '@/utils/summaryCollapsed';
 import { computeTaskStats, countUnscheduledTasks } from '@/utils/tasks';
 
 interface Props {
   tasks: Task[];
   unscheduledTasks?: Task[];
+  milestones?: Milestone[];
+  milestoneTasks?: Task[];
+  projectTargetDate?: string | null;
+  classifiedMilestones?: ClassifyMilestonesResult;
 }
 
 function FlagIcon() {
@@ -83,6 +88,23 @@ function AlertIcon() {
   );
 }
 
+function DiamondIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M12 3l9 9-9 9-9-9 9-9z" />
+    </svg>
+  );
+}
+
 function CheckIcon() {
   return (
     <svg
@@ -148,7 +170,14 @@ function buildScheduledCards(tasks: Task[]) {
   ];
 }
 
-export default function StatsRow({ tasks, unscheduledTasks = [] }: Props) {
+export default function StatsRow({
+  tasks,
+  unscheduledTasks = [],
+  milestones,
+  milestoneTasks,
+  projectTargetDate,
+  classifiedMilestones,
+}: Props) {
   const [collapsed, setCollapsed] = useState(loadSummaryCollapsed);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const focusToggle = useRef(false);
@@ -162,7 +191,17 @@ export default function StatsRow({ tasks, unscheduledTasks = [] }: Props) {
 
   const visibleTasks = tasks.filter((t) => !isIgnoredTask(t));
   const unscheduled = countUnscheduledTasks(unscheduledTasks);
-  if (!visibleTasks.length && !unscheduled) return null;
+  const unscheduledMilestonesCount = classifiedMilestones
+    ? classifiedMilestones.unscheduled.length
+    : milestones
+      ? classifyMilestones({
+          milestones,
+          tasks: milestoneTasks ?? tasks,
+          unscheduledTasks,
+          projectTargetDate,
+        }).unscheduled.length
+      : 0;
+  if (!visibleTasks.length && !unscheduled && !unscheduledMilestonesCount) return null;
 
   const scheduledCards = visibleTasks.length ? buildScheduledCards(visibleTasks) : [];
 
@@ -175,6 +214,16 @@ export default function StatsRow({ tasks, unscheduledTasks = [] }: Props) {
             value: unscheduled,
             color: 'var(--color-high)',
             Icon: AlertIcon,
+          },
+        ]
+      : []),
+    ...(unscheduledMilestonesCount > 0
+      ? [
+          {
+            label: 'Unscheduled Milestones',
+            value: unscheduledMilestonesCount,
+            color: 'var(--color-high)',
+            Icon: DiamondIcon,
           },
         ]
       : []),

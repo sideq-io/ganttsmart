@@ -643,7 +643,7 @@ test.describe('GanttSmart GCP app', () => {
         .filter({ hasText: /^1Unscheduled$/ })
         .first(),
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: /Unscheduled\s*1\s*—/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Unscheduled\s*1\s*issue\s*0\s*milestones\s*—/ })).toBeVisible();
 
     // Summary cards reflect only the 2 active scheduled tasks
     await expect(

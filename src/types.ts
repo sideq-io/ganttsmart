@@ -63,6 +63,12 @@ export interface Milestone {
   sortOrder?: number;
   createdAt?: string;
   updatedAt?: string;
+  /** True when targetDate is null in Linear and an effective date was derived client-side */
+  isTargetImplicit?: boolean;
+  /** Resolved target date on the timeline (explicit targetDate, or derived date when implicit) */
+  effectiveTargetDate?: string;
+  /** Number of active assigned issues (used when target date is derived) */
+  derivedIssueCount?: number;
 }
 
 export interface WorkflowState {

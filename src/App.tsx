@@ -23,6 +23,7 @@ import {
 import MilestonePanel from '@/components/MilestonePanel';
 import DaysOffDialog from '@/components/DaysOffDialog';
 import { setMilestoneDateHandler } from '@/components/milestonePanelStore';
+import { classifyMilestones } from '@/utils/milestones';
 import { backend } from '@/backend';
 import { fetchViewer } from '@/api/linear';
 import { useAuth } from '@/hooks/useAuth';
@@ -93,6 +94,7 @@ function GanttView({
     projects,
     selectedProjectId,
     projectName,
+    projectTargetDate,
     linearProjectUrl,
     isLinkedInLinear,
     linkingToLinear,
@@ -277,6 +279,17 @@ function GanttView({
     setDetailPanelTaskMap(allKnownTasks);
   }, [allKnownTasks]);
 
+  const classifiedMilestones = useMemo(
+    () =>
+      classifyMilestones({
+        milestones,
+        tasks,
+        unscheduledTasks,
+        projectTargetDate,
+      }),
+    [milestones, tasks, unscheduledTasks, projectTargetDate],
+  );
+
   const statusTypeByStatus = useMemo(() => {
     const map = new Map<string, string>();
     for (const t of allKnownTasks) {
@@ -370,13 +383,16 @@ function GanttView({
         statusColumnHidden={!selectedColumns.includes('status')}
       />
 
-      <StatsRow tasks={filteredTasks} unscheduledTasks={unscheduledTasks} />
+      <StatsRow tasks={filteredTasks} unscheduledTasks={unscheduledTasks} classifiedMilestones={classifiedMilestones} />
 
       <div className="flex-1 min-h-0 overflow-hidden print:overflow-visible">
         <GanttChart
           tasks={displayTasks}
           unscheduledTasks={unscheduledTasks}
           milestones={milestones}
+          milestoneTasks={tasks}
+          projectTargetDate={projectTargetDate}
+          classifiedMilestones={classifiedMilestones}
           loading={loading}
           error={error}
           dayWidth={dayWidth}

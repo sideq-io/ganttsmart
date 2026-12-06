@@ -160,10 +160,91 @@ describe('GanttChart unscheduled section and exports', () => {
     // Shows count and tasks
     expect(html).toContain('data-testid="unscheduled-count"');
     expect(html).toContain('>2<');
+    expect(html).toContain('data-testid="unscheduled-milestones-count"');
+    expect(html).toContain('>0<');
+    expect(html).toContain('data-testid="unscheduled-issues-group"');
+    expect(html).not.toContain('data-testid="unscheduled-milestones-group"');
     expect(html).toContain('ENG-101');
     expect(html).toContain('Draft architectural proposal');
     expect(html).toContain('ENG-102');
     expect(html).toContain('Order pressure test valves');
+  });
+
+  it('renders derived milestones on the pinned row and unscheduled milestones in a dedicated subgroup', () => {
+    const derivedMilestone: Milestone = {
+      id: 'ms-derived',
+      name: 'Derived Beta',
+      targetDate: null,
+      sortOrder: 1,
+    };
+    const emptyMilestone: Milestone = {
+      id: 'ms-empty',
+      name: 'Future Phase',
+      targetDate: null,
+      sortOrder: 2,
+    };
+    const taskLinked = makeTask({ id: 'ENG-10', uuid: 'u-10', due: '2026-05-15', milestoneId: 'ms-derived' });
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        ...baseProps,
+        tasks: [taskLinked],
+        unscheduledTasks: [],
+        milestones: [derivedMilestone, emptyMilestone],
+        onUpdateMilestoneDate: vi.fn().mockResolvedValue(undefined),
+      }),
+    );
+
+    expect(html).toContain('data-milestone-diamond="ms-derived"');
+    expect(html).toContain('data-milestone-implicit="true"');
+    expect(html).toContain('~2026-05-15');
+    expect(html).toContain('data-testid="unscheduled-section"');
+    expect(html).toContain('data-testid="unscheduled-milestones-count"');
+    expect(html).toContain('>1<');
+    expect(html).toContain('data-testid="unscheduled-milestones-group"');
+    expect(html).not.toContain('data-testid="unscheduled-issues-group"');
+    expect(html).toContain('Future Phase');
+    expect(html).toContain('Set target date');
+  });
+
+  it('renders unscheduled milestones read-only without Schedule controls when onUpdateMilestoneDate is omitted', () => {
+    const emptyMilestone: Milestone = {
+      id: 'ms-empty',
+      name: 'Shared Empty MS',
+      targetDate: null,
+    };
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        ...baseProps,
+        tasks: [makeTask()],
+        unscheduledTasks: [],
+        milestones: [emptyMilestone],
+      }),
+    );
+
+    expect(html).toContain('data-unscheduled-milestone="ms-empty"');
+    expect(html).toContain('No target date');
+    expect(html).not.toContain('Set target date');
+  });
+
+  it('renders unscheduled milestones view instead of "No tasks to display" when only unscheduled milestones exist', () => {
+    const emptyMilestone: Milestone = {
+      id: 'ms-only',
+      name: 'Solo Unscheduled MS',
+      targetDate: null,
+    };
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        ...baseProps,
+        tasks: [],
+        unscheduledTasks: [],
+        milestones: [emptyMilestone],
+      }),
+    );
+
+    expect(html).not.toContain('No tasks to display');
+    expect(html).toContain('No issues with dates yet');
+    expect(html).toContain('Solo Unscheduled MS');
+    expect(html).toContain('data-testid="unscheduled-milestones-group"');
   });
 
   it('omits unscheduled section when there are no unscheduled tasks', () => {

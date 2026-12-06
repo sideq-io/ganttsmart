@@ -32,9 +32,12 @@ import {
 import { applyCollapsedParents, buildTaskHierarchy, computeDepViolations } from '@/utils/tasks';
 import {
   assignMilestoneLanes,
+  classifyMilestones,
   estimateMilestoneWidth,
   isMilestoneLabelFlipped,
   MILESTONE_ROW_HEIGHT,
+  type ClassifiedMilestone,
+  type ClassifyMilestonesResult,
 } from '@/utils/milestones';
 import ColumnPicker from './ColumnPicker';
 import ColumnFilterPopover from './ColumnFilterPopover';
@@ -87,6 +90,12 @@ interface Props {
   selectedColumns?: ColumnKey[];
   /** Callback fired when visible column selection changes */
   onVisibleColumnsChange?: (columns: ColumnKey[]) => void;
+  /** Unfiltered scheduled tasks used for milestone classification (falls back to `tasks`) */
+  milestoneTasks?: Task[];
+  /** Active project's target date, used as fallback for milestones whose assigned issues are all unscheduled */
+  projectTargetDate?: string | null;
+  /** Optional precomputed milestone classification shared with StatsRow */
+  classifiedMilestones?: ClassifyMilestonesResult;
 }
 
 // Resize handle component
@@ -154,6 +163,9 @@ export default function GanttChart({
   statusTypeByStatus: propStatusTypeByStatus,
   selectedColumns: propSelectedColumns,
   onVisibleColumnsChange,
+  milestoneTasks,
+  projectTargetDate,
+  classifiedMilestones: classifiedMilestonesProp,
 }: Props) {
   const [unscheduledVisible, setUnscheduledVisible] = useState(true);
   const [internalSelectedColumns, setInternalSelectedColumns] = useState<ColumnKey[]>(loadVisibleColumns);
@@ -619,6 +631,21 @@ export default function GanttChart({
     saveCollapsedParents(collapsedParents);
   }, [collapsedParents]);
 
+  const classified = useMemo(
+    () =>
+      classifiedMilestonesProp ??
+      classifyMilestones({
+        milestones,
+        tasks: milestoneTasks ?? tasks,
+        unscheduledTasks,
+        projectTargetDate,
+        today,
+      }),
+    [classifiedMilestonesProp, milestones, milestoneTasks, tasks, unscheduledTasks, projectTargetDate, today],
+  );
+  const scheduledMilestones = classified.scheduled;
+  const unscheduledMilestones = classified.unscheduled;
+
   const { chartStart, totalDays } = useMemo(() => {
     if (!tasks.length) return { chartStart: today, totalDays: 0 };
 
@@ -637,8 +664,8 @@ export default function GanttChart({
         allDates.push(new Date(t.due + 'T00:00:00').getTime());
         if (t.startDate) allDates.push(new Date(t.startDate + 'T00:00:00').getTime());
       });
-      milestones.forEach((m) => {
-        if (m.targetDate) allDates.push(new Date(m.targetDate + 'T00:00:00').getTime());
+      scheduledMilestones.forEach((m) => {
+        allDates.push(new Date(m.effectiveTargetDate + 'T00:00:00').getTime());
       });
 
       const minDate = new Date(Math.min(...allDates));
@@ -678,7 +705,18 @@ export default function GanttChart({
     }
 
     return { chartStart, totalDays };
-  }, [tasks, milestones, today, visibleColumns, colWidths, dayWidth, dateFrom, dateTo, timeScale, viewportWidth]);
+  }, [
+    tasks,
+    scheduledMilestones,
+    today,
+    visibleColumns,
+    colWidths,
+    dayWidth,
+    dateFrom,
+    dateTo,
+    timeScale,
+    viewportWidth,
+  ]);
 
   // Calendar header (memoized): a top row of coarse groups (months, or years at month
   // scale) and a bottom row of cells matching the current time scale.
@@ -731,15 +769,14 @@ export default function GanttChart({
   // Milestone positions (memoized)
   const milestonesInRange = useMemo(
     () =>
-      milestones
-        .filter((m) => m.targetDate)
+      scheduledMilestones
         .map((m) => {
-          const mDate = new Date(m.targetDate! + 'T00:00:00');
+          const mDate = new Date(m.effectiveTargetDate + 'T00:00:00');
           const dayOffset = daysBetween(chartStart, mDate);
           return { ...m, dayOffset };
         })
         .filter((m) => m.dayOffset >= 0 && m.dayOffset <= totalDays),
-    [milestones, chartStart, totalDays],
+    [scheduledMilestones, chartStart, totalDays],
   );
 
   const todayOffset = daysBetween(chartStart, today);
@@ -754,13 +791,13 @@ export default function GanttChart({
   // Issues per milestone — powers the drawer's progress bar and issue list
   const issuesByMilestone = useMemo(() => {
     const map = new Map<string, Task[]>();
-    for (const t of [...tasks, ...unscheduledTasks]) {
+    for (const t of [...(milestoneTasks ?? tasks), ...unscheduledTasks]) {
       if (!t.milestoneId) continue;
       if (!map.has(t.milestoneId)) map.set(t.milestoneId, []);
       map.get(t.milestoneId)!.push(t);
     }
     return map;
-  }, [tasks, unscheduledTasks]);
+  }, [milestoneTasks, tasks, unscheduledTasks]);
 
   const statusTypeByStatus = useMemo(() => {
     if (propStatusTypeByStatus) return propStatusTypeByStatus;
@@ -775,7 +812,7 @@ export default function GanttChart({
 
   // Drag a milestone horizontally to reschedule it; a click without movement opens the drawer.
   const handleMilestoneMouseDown = useCallback(
-    (e: React.MouseEvent, milestone: Milestone & { dayOffset: number }) => {
+    (e: React.MouseEvent, milestone: ClassifiedMilestone & { dayOffset: number }) => {
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
@@ -817,9 +854,10 @@ export default function GanttChart({
         }
 
         const days = Math.round((ev.clientX - ref.startX) / dayWidth);
-        if (days === 0 || !milestone.targetDate) return;
+        const anchorDate = milestone.effectiveTargetDate ?? milestone.targetDate;
+        if (days === 0 || !anchorDate) return;
 
-        const nd = new Date(milestone.targetDate + 'T00:00:00');
+        const nd = new Date(anchorDate + 'T00:00:00');
         nd.setDate(nd.getDate() + days);
         const iso = `${nd.getFullYear()}-${String(nd.getMonth() + 1).padStart(2, '0')}-${String(nd.getDate()).padStart(2, '0')}`;
         onUpdateMilestoneDate(milestone.id, iso);
@@ -840,11 +878,12 @@ export default function GanttChart({
 
   /** Date label shown while dragging, reflecting the snapped day offset. */
   const draggedDateLabel = useCallback(
-    (m: Milestone & { dayOffset: number }) => {
-      if (milestoneDrag?.id !== m.id || !m.targetDate) return null;
+    (m: ClassifiedMilestone & { dayOffset: number }) => {
+      const anchorDate = m.effectiveTargetDate ?? m.targetDate;
+      if (milestoneDrag?.id !== m.id || !anchorDate) return null;
       const days = Math.round(milestoneDrag.delta / dayWidth);
       if (days === 0) return null;
-      const d = new Date(m.targetDate + 'T00:00:00');
+      const d = new Date(anchorDate + 'T00:00:00');
       d.setDate(d.getDate() + days);
       return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     },
@@ -916,7 +955,7 @@ export default function GanttChart({
     );
   }
 
-  if (!tasks.length && !unscheduledTasks.length) {
+  if (!tasks.length && !unscheduledTasks.length && !unscheduledMilestones.length) {
     return (
       <div className="h-full w-full bg-bg-primary overflow-auto flex items-center justify-center">
         <div className="text-center py-16 px-6">
@@ -970,8 +1009,8 @@ export default function GanttChart({
     );
   }
 
-  // No scheduled tasks but some unscheduled — show a hint banner + the unscheduled list
-  if (!tasks.length && unscheduledTasks.length > 0) {
+  // No scheduled tasks but some unscheduled items — show a hint banner + the unscheduled subgroups
+  if (!tasks.length && (unscheduledTasks.length > 0 || unscheduledMilestones.length > 0)) {
     return (
       <div className="h-full w-full bg-bg-primary overflow-auto">
         <div className="max-w-2xl mx-auto py-12 px-6">
@@ -995,11 +1034,31 @@ export default function GanttChart({
             </div>
             <h3 className="text-base font-semibold text-text-primary mb-2">No issues with dates yet</h3>
             <p className="text-sm text-text-secondary max-w-md mx-auto">
-              {unscheduledTasks.length} {unscheduledTasks.length === 1 ? 'issue' : 'issues'} need a due date — or add a
-              target date to the project in Linear, and they'll all line up against it.
+              {unscheduledTasks.length > 0
+                ? `${unscheduledTasks.length} ${unscheduledTasks.length === 1 ? 'issue' : 'issues'} need a due date — or add a target date to the project in Linear, and they'll all line up against it.`
+                : `${unscheduledMilestones.length} ${unscheduledMilestones.length === 1 ? 'milestone has' : 'milestones have'} no target date yet.`}
             </p>
           </div>
-          <UnscheduledList tasks={unscheduledTasks} onReschedule={onReschedule} expanded />
+          <div className="space-y-6">
+            {unscheduledTasks.length > 0 && (
+              <div data-testid="unscheduled-issues-group">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-2">Issues</div>
+                <UnscheduledList tasks={unscheduledTasks} onReschedule={onReschedule} expanded />
+              </div>
+            )}
+            {unscheduledMilestones.length > 0 && (
+              <div data-testid="unscheduled-milestones-group">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-2">
+                  Milestones
+                </div>
+                <UnscheduledMilestoneList
+                  milestones={unscheduledMilestones}
+                  onUpdateMilestoneDate={onUpdateMilestoneDate}
+                  expanded
+                />
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -1016,7 +1075,7 @@ export default function GanttChart({
       className="h-full w-full bg-bg-primary overflow-auto print:overflow-visible print:border-0"
     >
       {/* Unscheduled section sits above the table, outside innerRef, so chart geometry is unchanged */}
-      {unscheduledTasks.length > 0 && (
+      {(unscheduledTasks.length > 0 || unscheduledMilestones.length > 0) && (
         <div
           data-testid="unscheduled-section"
           data-export-hide
@@ -1058,19 +1117,49 @@ export default function GanttChart({
               </svg>
               <span className="font-medium">Unscheduled</span>
               <span
-                data-testid="unscheduled-count"
-                className="text-xs text-text-muted bg-bg-hover rounded-[4px] px-1.5 py-0.5 font-mono tabular-nums"
+                className="inline-flex items-center gap-1 text-xs text-text-muted bg-bg-hover rounded-[4px] px-1.5 py-0.5"
+                title={`${unscheduledTasks.length} unscheduled ${unscheduledTasks.length === 1 ? 'issue' : 'issues'}`}
               >
-                {unscheduledTasks.length}
+                <span data-testid="unscheduled-count" className="font-mono tabular-nums">
+                  {unscheduledTasks.length}
+                </span>
+                <span>{unscheduledTasks.length === 1 ? 'issue' : 'issues'}</span>
               </span>
-              <span className="text-[11px] text-text-muted ml-1">— no due date set</span>
+              <span
+                className="inline-flex items-center gap-1 text-xs text-text-muted bg-bg-hover rounded-[4px] px-1.5 py-0.5"
+                title={`${unscheduledMilestones.length} unscheduled ${unscheduledMilestones.length === 1 ? 'milestone' : 'milestones'}`}
+              >
+                <span data-testid="unscheduled-milestones-count" className="font-mono tabular-nums">
+                  {unscheduledMilestones.length}
+                </span>
+                <span>{unscheduledMilestones.length === 1 ? 'milestone' : 'milestones'}</span>
+              </span>
+              <span className="text-[11px] text-text-muted ml-1">— no date set</span>
             </div>
             <span className="text-xs text-text-muted">{unscheduledVisible ? 'Hide' : 'Show'}</span>
           </button>
 
           {unscheduledVisible && (
-            <div data-testid="unscheduled-list-container" className="px-4 pb-4 max-h-[240px] overflow-y-auto">
-              <UnscheduledList tasks={unscheduledTasks} onReschedule={onReschedule} />
+            <div data-testid="unscheduled-list-container" className="px-4 pb-4 max-h-[240px] overflow-y-auto space-y-3">
+              {unscheduledTasks.length > 0 && (
+                <div data-testid="unscheduled-issues-group">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
+                    Issues
+                  </div>
+                  <UnscheduledList tasks={unscheduledTasks} onReschedule={onReschedule} />
+                </div>
+              )}
+              {unscheduledMilestones.length > 0 && (
+                <div data-testid="unscheduled-milestones-group">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
+                    Milestones
+                  </div>
+                  <UnscheduledMilestoneList
+                    milestones={unscheduledMilestones}
+                    onUpdateMilestoneDate={onUpdateMilestoneDate}
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1300,6 +1389,15 @@ export default function GanttChart({
                     const labelText = dateLabel ?? m.name;
                     const width = estimateMilestoneWidth(labelText);
                     const flipLeft = isMilestoneLabelFlipped(x, totalDays * dayWidth, width);
+                    const dateDisplay = m.isTargetImplicit
+                      ? `~${m.effectiveTargetDate} (estimated from ${m.derivedIssueCount} ${m.derivedIssueCount === 1 ? 'issue' : 'issues'})`
+                      : m.effectiveTargetDate;
+                    const tooltip = onUpdateMilestoneDate
+                      ? `${m.name} — ${dateDisplay} · drag to reschedule, click for details`
+                      : `${m.name} — ${dateDisplay}`;
+                    const ariaLabel = onUpdateMilestoneDate
+                      ? `${m.name}, milestone target date ${dateDisplay}. Drag to reschedule, click for details.`
+                      : `${m.name}, milestone target date ${dateDisplay}`;
 
                     return (
                       <div
@@ -1315,6 +1413,7 @@ export default function GanttChart({
                         {/* Diamond interactive handle */}
                         <div
                           data-milestone-diamond={m.id}
+                          data-milestone-implicit={m.isTargetImplicit ? 'true' : undefined}
                           role="button"
                           tabIndex={0}
                           className={`absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-accent rounded ${
@@ -1327,22 +1426,16 @@ export default function GanttChart({
                               openMilestonePanel(m, issuesByMilestone.get(m.id) || []);
                             }
                           }}
-                          title={
-                            onUpdateMilestoneDate
-                              ? `${m.name} — ${m.targetDate} · drag to reschedule, click for details`
-                              : `${m.name} — ${m.targetDate}`
-                          }
-                          aria-label={
-                            onUpdateMilestoneDate
-                              ? `${m.name}, milestone target date ${m.targetDate}. Drag to reschedule, click for details.`
-                              : `${m.name}, milestone target date ${m.targetDate}`
-                          }
+                          title={tooltip}
+                          aria-label={ariaLabel}
                         >
                           <span
                             className={`w-2.5 h-2.5 rotate-45 rounded-[2px] transition-transform ${
                               dragging
                                 ? 'bg-accent border-2 border-accent scale-125 shadow-md'
-                                : 'bg-amber-500 border border-amber-600 dark:border-amber-400 shadow-sm hover:scale-125'
+                                : m.isTargetImplicit
+                                  ? 'bg-amber-500/40 border border-dashed border-amber-500 opacity-80 hover:scale-125'
+                                  : 'bg-amber-500 border border-amber-600 dark:border-amber-400 shadow-sm hover:scale-125'
                             }`}
                           />
                         </div>
@@ -1354,14 +1447,12 @@ export default function GanttChart({
                           } ${onUpdateMilestoneDate ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
                             dragging
                               ? 'font-bold text-accent dark:text-accent'
-                              : 'font-medium text-text-primary hover:text-accent transition-colors'
+                              : m.isTargetImplicit
+                                ? 'font-normal italic text-text-secondary hover:text-accent transition-colors'
+                                : 'font-medium text-text-primary hover:text-accent transition-colors'
                           }`}
                           onMouseDown={(e) => handleMilestoneMouseDown(e, m)}
-                          title={
-                            onUpdateMilestoneDate
-                              ? `${m.name} — ${m.targetDate} · drag to reschedule, click for details`
-                              : `${m.name} — ${m.targetDate}`
-                          }
+                          title={tooltip}
                         >
                           {labelText}
                         </span>
@@ -1560,6 +1651,109 @@ function UnscheduledRow({
           {busy ? '…' : 'Schedule'}
         </button>
       </div>
+    </div>
+  );
+}
+
+/* Inline list component for unscheduled milestones (undated with 0 assigned issues). */
+function UnscheduledMilestoneList({
+  milestones,
+  onUpdateMilestoneDate,
+  expanded,
+}: {
+  milestones: Milestone[];
+  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<void>;
+  expanded?: boolean;
+}) {
+  const todayStr = (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
+
+  return (
+    <div className={`grid gap-2 ${expanded ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'}`}>
+      {milestones.map((m) => (
+        <UnscheduledMilestoneRow
+          key={m.id}
+          milestone={m}
+          todayStr={todayStr}
+          onUpdateMilestoneDate={onUpdateMilestoneDate}
+        />
+      ))}
+    </div>
+  );
+}
+
+function UnscheduledMilestoneRow({
+  milestone,
+  todayStr,
+  onUpdateMilestoneDate,
+}: {
+  milestone: Milestone;
+  todayStr: string;
+  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<void>;
+}) {
+  const [date, setDate] = useState(todayStr);
+  const [busy, setBusy] = useState(false);
+
+  const schedule = useCallback(
+    async (newDate: string) => {
+      if (!onUpdateMilestoneDate || busy) return;
+      setBusy(true);
+      try {
+        await onUpdateMilestoneDate(milestone.id, newDate);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, onUpdateMilestoneDate, milestone.id],
+  );
+
+  return (
+    <div
+      data-unscheduled-milestone={milestone.id}
+      className="flex items-center gap-3 bg-bg-card border border-border-primary rounded-lg p-2.5 hover:border-border-secondary transition-colors"
+    >
+      <span
+        className="w-3 h-3 rotate-45 rounded-[2px] bg-amber-500 border border-amber-600 dark:border-amber-400 shrink-0 ml-1"
+        aria-hidden="true"
+      />
+      <button
+        type="button"
+        onClick={() => openMilestonePanel(milestone, [])}
+        className="min-w-0 flex-1 text-left cursor-pointer group"
+        title="Open milestone details"
+      >
+        <div className="flex items-center gap-1.5 mb-0.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-500">Milestone</span>
+          <span className="text-[10px] text-text-muted ml-auto">0 issues</span>
+        </div>
+        <div className="text-[12.5px] font-medium text-text-primary leading-snug truncate group-hover:text-accent transition-colors">
+          {milestone.name}
+        </div>
+      </button>
+      {onUpdateMilestoneDate ? (
+        <div className="flex items-center gap-1.5 shrink-0">
+          <input
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            disabled={busy}
+            className="bg-bg-primary border border-border-primary rounded-md text-text-primary text-xs px-2 py-1 outline-none hover:border-border-secondary focus:border-accent disabled:opacity-50"
+          />
+          <button
+            type="button"
+            onClick={() => schedule(date)}
+            disabled={busy || !date}
+            className="px-2.5 py-1 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-light transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            title="Set target date"
+          >
+            {busy ? '…' : 'Schedule'}
+          </button>
+        </div>
+      ) : (
+        <span className="text-[11px] text-text-muted shrink-0">No target date</span>
+      )}
     </div>
   );
 }
