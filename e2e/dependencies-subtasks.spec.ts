@@ -16,7 +16,7 @@ test.describe('GanttSmart GCP app', () => {
     await blockFonts(page);
   });
 
-  test('hops a dependency arrow over an unrelated arrow it crosses', async ({ page }) => {
+  test('routes crossing dependency arrows cleanly with orthogonal columns and no jump-hops', async ({ page }) => {
     const errors = trackErrors(page);
 
     await page.addInitScript(() => {
@@ -79,7 +79,6 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('relations')) {
-        // HOP-1 -> HOP-4 drops down a column that HOP-2 -> HOP-3's final approach runs straight across
         await respond({
           issues: {
             nodes: [
@@ -126,22 +125,31 @@ test.describe('GanttSmart GCP app', () => {
     // Rows sort by due date, so the earlier-ending HOP-2 sits above HOP-1
     expect(ids).toEqual(['HOP-2', 'HOP-1', 'HOP-3', 'HOP-4']);
 
-    const crossed = exportTarget.locator('svg path[data-arrow-source="HOP-1"][data-arrow-target="HOP-4"]');
-    const crossing = exportTarget.locator('svg path[data-arrow-source="HOP-2"][data-arrow-target="HOP-3"]');
-    await expect(crossed).toHaveCount(1);
-    await expect(crossing).toHaveCount(1);
+    const arrow1 = exportTarget.locator('svg path[data-arrow-source="HOP-1"][data-arrow-target="HOP-4"]');
+    const arrow2 = exportTarget.locator('svg path[data-arrow-source="HOP-2"][data-arrow-target="HOP-3"]');
+    await expect(arrow1).toHaveCount(1);
+    await expect(arrow2).toHaveCount(1);
 
-    // The dropping arrow bulges to the right over the line it crosses; the line itself stays flat
-    await expect(crossed).toHaveAttribute('d', / A 4 4 0 0 1 [-\d.]+ [-\d.]+/);
-    await expect(crossing).not.toHaveAttribute('d', /A /);
+    // Smartsheet v3: orthogonal rounded elbows with no PCB jump-hop arcs or solder junction dots
+    await expect(arrow1).not.toHaveAttribute('d', /A /);
+    await expect(arrow2).not.toHaveAttribute('d', /A /);
+    await expect(arrow1).toHaveAttribute('d', /Q /);
+    await expect(arrow2).toHaveAttribute('d', /Q /);
+    await expect(exportTarget.locator('svg circle[data-arrow-junction]')).toHaveCount(0);
 
-    // The hop is centred on the crossed line's row, and the click target follows the same path
-    const crossedD = (await crossed.getAttribute('d'))!;
-    const crossingD = (await crossing.getAttribute('d'))!;
-    const hopY = Number(crossedD.match(/A 4 4 0 0 1 [-\d.]+ ([-\d.]+)/)![1]) - 4;
-    const crossingY = Number(crossingD.match(/([-\d.]+) H [-\d.]+$/)![1]);
-    expect(hopY).toBeCloseTo(crossingY, 0);
-    await expect(exportTarget.locator('svg path[data-arrow-hit-target="HOP-1->HOP-4"]')).toHaveAttribute('d', crossedD);
+    // Obstacle avoidance: HOP-2 -> HOP-3 picks a vertical column clear of HOP-1's bar
+    const chartBox = (await page.getByTestId('gantt-chart-body').boundingBox())!;
+    const hop1BarBox = (await page.locator('[data-task-bar="HOP-1"]').boundingBox())!;
+    const hop1Right = hop1BarBox.x + hop1BarBox.width - chartBox.x;
+    const arrow2D = (await arrow2.getAttribute('d'))!;
+    const arrow2VMatch = arrow2D.match(/V\s+([-\d.]+)/);
+    expect(arrow2VMatch).not.toBeNull();
+    const arrow2TurnX = Number(arrow2D.match(/Q\s+([-\d.]+)\s/)![1]);
+    expect(arrow2TurnX).toBeGreaterThan(hop1Right);
+
+    // Click hit target follows the same path as the visual stem
+    const arrow1D = (await arrow1.getAttribute('d'))!;
+    await expect(exportTarget.locator('svg path[data-arrow-hit-target="HOP-1->HOP-4"]')).toHaveAttribute('d', arrow1D);
 
     expect(errors).toEqual([]);
   });

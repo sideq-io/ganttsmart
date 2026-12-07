@@ -1,11 +1,15 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from 'react';
 import {
   buildArrowGeometry,
+  buildBarRectIndex,
   formatArrowTooltip,
-  round,
+  isValidBarRect,
+  resolveBarPair,
   routeDependencyArrows,
+  type BarRect,
   type DependencyArrowEdge,
   type DependencyEdge,
+  type ObstacleRect,
   type RoutedDependencyArrow,
 } from '@/utils/dependencyArrows';
 
@@ -16,16 +20,35 @@ function readIsLightTheme(): boolean {
   return typeof document !== 'undefined' && document.documentElement.classList.contains('light');
 }
 
+export interface ActiveBarDrag {
+  rowKey: string;
+  id: string;
+  /** Bar left offset relative to `timelineLeft` (px) */
+  barLeft: number;
+  /** Bar right offset relative to `timelineLeft` (px) */
+  barRight: number;
+}
+
 interface Props {
   /** Arrows to draw, already rolled up to the visible bars */
   edges: DependencyEdge[];
   containerRef: React.RefObject<HTMLDivElement | null>;
   depViolations?: Map<string, string[]>;
+  /** Model-driven bar coordinates (eliminates DOM getBoundingClientRect scans) */
+  bars?: readonly BarRect[];
+  /** Per-row obstacle rects (bars, narrow-bar labels, milestone pills) */
+  obstacles?: readonly ObstacleRect[];
+  /** Left X edge of the timeline area (`fixedColsWidth`); used for `minX` clamping and SVG `clipPath` */
+  timelineLeft?: number;
   /** Explicit layout driver / SVG width matching the table content width */
   contentWidth?: number;
-  /** Layout drivers — ensure arrows recompute on zoom or column changes even if table width stays viewport-padded */
+  /** Explicit SVG height matching model cumulative row heights */
+  contentHeight?: number;
+  /** Layout drivers — ensure DOM-fallback arrows recompute on zoom or column changes */
   dayWidth?: number;
   fixedColsWidth?: number;
+  /** Active bar drag state updated via `rAF` for smooth live arrow tracking */
+  activeBarDrag?: ActiveBarDrag | null;
   selectedArrow?: { sourceId: string; targetId: string } | null;
   onSelectArrow?: (sourceId: string, targetId: string) => void;
   onRemoveArrow?: (sourceId: string, targetId: string) => void;
@@ -110,6 +133,19 @@ function ArrowPathItem({
         }}
         data-arrow-hit-target={`${a.sourceId}->${a.targetId}`}
       />
+      {/* Subtle 3px bg-primary halo on unavoidable bar/obstacle crossings */}
+      {a.hasObstacleCrossing && (
+        <path
+          d={stemPath}
+          fill="none"
+          stroke="var(--color-bg-primary)"
+          strokeWidth={strokeWidth + 3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          data-arrow-halo="true"
+          className="pointer-events-none"
+        />
+      )}
       {/* Visual arrow stem */}
       <path
         d={stemPath}
@@ -135,23 +171,64 @@ function ArrowPathItem({
   );
 }
 
+function buildRawArrows(
+  edges: DependencyEdge[],
+  bars: readonly BarRect[],
+  depViolations?: Map<string, string[]>,
+): Arrow[] {
+  const index = buildBarRectIndex(bars);
+  const rawArrows: Arrow[] = [];
+
+  for (const edge of edges) {
+    const resolved = resolveBarPair(edge.sourceId, edge.targetId, index);
+    if (!resolved) continue;
+
+    const { source, target } = resolved;
+    const conflictCount = edge.members.filter((m) => depViolations?.get(m.targetId)?.includes(m.sourceId)).length;
+
+    rawArrows.push({
+      fromX: source.right,
+      fromY: source.centerY,
+      toX: target.left,
+      toY: target.centerY,
+      sourceId: edge.sourceId,
+      targetId: edge.targetId,
+      violated: conflictCount > 0,
+      conflictCount,
+      crossProject: edge.crossProject,
+      members: edge.members,
+    });
+  }
+
+  return rawArrows;
+}
+
 export default memo(function DependencyArrows({
   edges,
   containerRef,
   depViolations,
+  bars,
+  obstacles,
+  timelineLeft,
   contentWidth,
+  contentHeight,
   dayWidth,
   fixedColsWidth,
+  activeBarDrag,
   selectedArrow,
   onSelectArrow,
   onRemoveArrow,
   hoveredTaskId,
   isConnecting = false,
 }: Props) {
-  const [arrows, setArrows] = useState<(RoutedDependencyArrow & Arrow)[]>([]);
+  const isModelDriven = bars !== undefined;
+  const [domArrows, setDomArrows] = useState<(RoutedDependencyArrow & Arrow)[]>([]);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [isLightTheme, setIsLightTheme] = useState(readIsLightTheme);
-  const [domHoveredTaskId, setDomHoveredTaskId] = useState<string | null>(null);
+  const [domHoveredTask, setDomHoveredTask] = useState<{ id: string; rowKey: string | null } | null>(null);
+
+  const rawClipId = useId();
+  const clipId = `dep-arrows-clip-${rawClipId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
@@ -168,21 +245,33 @@ export default memo(function DependencyArrows({
     const container = containerRef.current;
     if (!container) return;
 
-    const handleMouseOver = (e: MouseEvent) => {
-      const bar = (e.target as Element | null)?.closest?.('[data-task-bar]');
+    const readHovered = (bar: Element | null): { id: string; rowKey: string | null } | null => {
       const id = bar?.getAttribute('data-task-bar') ?? null;
-      if (id !== null) {
-        setDomHoveredTaskId((prev) => (prev === id ? prev : id));
+      if (!id) return null;
+      const rowKey =
+        bar?.getAttribute('data-bar-row-key') ?? bar?.closest('[data-row-key]')?.getAttribute('data-row-key') ?? null;
+      return { id, rowKey };
+    };
+
+    const handleMouseOver = (e: MouseEvent) => {
+      const bar = (e.target as Element | null)?.closest?.('[data-task-bar]') ?? null;
+      const next = readHovered(bar);
+      if (next !== null) {
+        setDomHoveredTask((prev) => (prev && prev.id === next.id && prev.rowKey === next.rowKey ? prev : next));
       }
     };
 
     const handleMouseOut = (e: MouseEvent) => {
       const targetBar = (e.target as Element | null)?.closest?.('[data-task-bar]');
       if (!targetBar) return;
-      const relatedBar = (e.relatedTarget as Element | null)?.closest?.('[data-task-bar]');
+      const relatedBar = (e.relatedTarget as Element | null)?.closest?.('[data-task-bar]') ?? null;
       if (relatedBar === targetBar) return;
-      const nextId = relatedBar?.getAttribute('data-task-bar') ?? null;
-      setDomHoveredTaskId((prev) => (prev === nextId ? prev : nextId));
+      const next = readHovered(relatedBar);
+      setDomHoveredTask((prev) => {
+        if (prev === null && next === null) return prev;
+        if (prev && next && prev.id === next.id && prev.rowKey === next.rowKey) return prev;
+        return next;
+      });
     };
 
     container.addEventListener('mouseover', handleMouseOver);
@@ -195,82 +284,161 @@ export default memo(function DependencyArrows({
 
   const normalColor = isLightTheme ? NORMAL_ARROW_COLOR_LIGHT : NORMAL_ARROW_COLOR_DARK;
 
-  const computeArrows = useCallback(() => {
+  const effectiveTimelineLeft = timelineLeft ?? fixedColsWidth;
+  const minX = effectiveTimelineLeft !== undefined ? effectiveTimelineLeft + 2 : undefined;
+
+  // Synchronous model-driven routing (zero DOM scans, zero 1-frame zoom lag, smooth rAF drag tracking)
+  const modelArrows = useMemo(() => {
+    if (!bars) return null;
+    if (edges.length === 0) return [];
+
+    const xBase = effectiveTimelineLeft ?? 0;
+    const effectiveBars =
+      activeBarDrag !== undefined && activeBarDrag !== null
+        ? bars.map((b) =>
+            b.rowKey === activeBarDrag.rowKey
+              ? {
+                  ...b,
+                  left: xBase + activeBarDrag.barLeft,
+                  right: xBase + activeBarDrag.barRight,
+                }
+              : b,
+          )
+        : bars;
+
+    const rawArrows = buildRawArrows(edges, effectiveBars, depViolations);
+    return routeDependencyArrows(rawArrows, { minX, obstacles });
+  }, [bars, edges, activeBarDrag, effectiveTimelineLeft, depViolations, minX, obstacles]);
+
+  // DOM fallback measurement (only when `bars` is omitted, e.g. standalone component tests)
+  const computeDomArrows = useCallback(() => {
     void dayWidth;
     void fixedColsWidth;
+    if (isModelDriven) return;
     const container = containerRef.current;
     if (!container) return;
 
     const containerRect = container.getBoundingClientRect();
-    const barRects = new Map<string, DOMRect>();
+    const collectedBars: BarRect[] = [];
+    let idx = 0;
     for (const el of container.querySelectorAll('[data-task-bar]')) {
       const id = el.getAttribute('data-task-bar');
-      if (id) barRects.set(id, el.getBoundingClientRect());
-    }
+      if (!id) continue;
+      const rect = el.getBoundingClientRect();
+      const left = rect.left - containerRect.left;
+      const right = rect.right - containerRect.left;
+      const top = rect.top - containerRect.top;
+      const bottom = rect.bottom - containerRect.top;
+      if (!isValidBarRect({ left, right, top, bottom })) continue;
 
-    const rawArrows: Arrow[] = [];
-
-    for (const edge of edges) {
-      const fromRect = barRects.get(edge.sourceId);
-      const toRect = barRects.get(edge.targetId);
-      if (!fromRect || !toRect) continue;
-
-      // Violated when any dependency behind this arrow has the blocked task starting before its blocker is due
-      const conflictCount = edge.members.filter((m) => depViolations?.get(m.targetId)?.includes(m.sourceId)).length;
-      const violated = conflictCount > 0;
-
-      rawArrows.push({
-        fromX: fromRect.right - containerRect.left,
-        fromY: fromRect.top + fromRect.height / 2 - containerRect.top,
-        toX: toRect.left - containerRect.left,
-        toY: toRect.top + toRect.height / 2 - containerRect.top,
-        sourceId: edge.sourceId,
-        targetId: edge.targetId,
-        violated,
-        conflictCount,
-        crossProject: edge.crossProject,
-        members: edge.members,
+      const rowKey =
+        el.getAttribute('data-bar-row-key') ??
+        el.closest('[data-row-key]')?.getAttribute('data-row-key') ??
+        `${id}#${idx++}`;
+      collectedBars.push({
+        rowKey,
+        id,
+        left,
+        right,
+        top,
+        bottom,
+        centerY: (top + bottom) / 2,
       });
     }
 
-    const routed = routeDependencyArrows(rawArrows);
-    setArrows(routed);
+    const rawArrows = buildRawArrows(edges, collectedBars, depViolations);
+    const routed = routeDependencyArrows(rawArrows, { minX, obstacles });
+    setDomArrows(routed);
+
     const table = container.querySelector('table');
     const computedWidth = contentWidth ?? (table ? table.offsetWidth : container.clientWidth);
-    const computedHeight = table ? table.offsetHeight : container.clientHeight;
+    const computedHeight = contentHeight ?? (table ? table.offsetHeight : container.clientHeight);
     setSize({ width: computedWidth, height: computedHeight });
-  }, [edges, containerRef, depViolations, contentWidth, dayWidth, fixedColsWidth]);
+  }, [
+    isModelDriven,
+    edges,
+    containerRef,
+    depViolations,
+    contentWidth,
+    contentHeight,
+    dayWidth,
+    fixedColsWidth,
+    minX,
+    obstacles,
+  ]);
 
-  useEffect(() => {
-    // Initial compute after paint
-    const frame = requestAnimationFrame(computeArrows);
+  useLayoutEffect(() => {
+    if (isModelDriven && contentWidth !== undefined && contentHeight !== undefined) {
+      return;
+    }
+
+    if (!isModelDriven) {
+      computeDomArrows();
+    }
 
     const container = containerRef.current;
-    if (!container) return () => cancelAnimationFrame(frame);
+    if (!container) return;
 
-    const observer = new ResizeObserver(computeArrows);
-    observer.observe(container);
-    // The container is a block element, so its box stays the viewport width while
-    // the chart grows sideways. Observe the table too, otherwise zooming and
-    // switching time scale move the bars without recomputing the arrows.
+    const updateSizeOnly = () => {
+      const table = container.querySelector('table');
+      const computedWidth = contentWidth ?? (table ? table.offsetWidth : container.clientWidth);
+      const computedHeight = contentHeight ?? (table ? table.offsetHeight : container.clientHeight);
+      setSize((prev) =>
+        prev.width === computedWidth && prev.height === computedHeight
+          ? prev
+          : { width: computedWidth, height: computedHeight },
+      );
+    };
+
+    if (isModelDriven) {
+      updateSizeOnly();
+    }
+
+    let rafId: number | null = null;
+    let scheduled = false;
+    const scheduleRecompute = () => {
+      if (scheduled) return;
+      scheduled = true;
+      rafId = requestAnimationFrame(() => {
+        scheduled = false;
+        rafId = null;
+        if (isModelDriven) updateSizeOnly();
+        else computeDomArrows();
+      });
+    };
+
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleRecompute) : null;
+    observer?.observe(container);
     const table = container.querySelector('table');
-    if (table) observer.observe(table);
-    window.addEventListener('resize', computeArrows);
+    if (table) observer?.observe(table);
+    window.addEventListener('resize', scheduleRecompute);
 
     return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      window.removeEventListener('resize', computeArrows);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scheduled = false;
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleRecompute);
     };
-  }, [computeArrows, containerRef]);
+  }, [isModelDriven, computeDomArrows, containerRef, contentWidth, contentHeight]);
 
-  const effectiveHoveredTaskId = hoveredTaskId !== undefined ? hoveredTaskId : domHoveredTaskId;
+  const arrows = modelArrows ?? domArrows;
+
+  const matchesHoveredBar = useCallback(
+    (a: Arrow): boolean => {
+      if (hoveredTaskId !== undefined) {
+        return hoveredTaskId !== null && (a.sourceId === hoveredTaskId || a.targetId === hoveredTaskId);
+      }
+      if (!domHoveredTask) return false;
+      const { id, rowKey } = domHoveredTask;
+      return (
+        a.sourceId === id || a.targetId === id || (rowKey !== null && (a.sourceId === rowKey || a.targetId === rowKey))
+      );
+    },
+    [hoveredTaskId, domHoveredTask],
+  );
+
   const hasSelection = Boolean(selectedArrow);
-  const hasHoveredArrows =
-    !hasSelection &&
-    !isConnecting &&
-    Boolean(effectiveHoveredTaskId) &&
-    arrows.some((a) => a.sourceId === effectiveHoveredTaskId || a.targetId === effectiveHoveredTaskId);
+  const hasHoveredArrows = !hasSelection && !isConnecting && arrows.some(matchesHoveredBar);
   const hasActiveFocus = hasSelection || hasHoveredArrows;
 
   const isArrowFocused = useCallback(
@@ -278,12 +446,12 @@ export default memo(function DependencyArrows({
       if (selectedArrow) {
         return a.sourceId === selectedArrow.sourceId && a.targetId === selectedArrow.targetId;
       }
-      if (hasHoveredArrows && effectiveHoveredTaskId) {
-        return a.sourceId === effectiveHoveredTaskId || a.targetId === effectiveHoveredTaskId;
+      if (hasHoveredArrows) {
+        return matchesHoveredBar(a);
       }
       return false;
     },
-    [selectedArrow, hasHoveredArrows, effectiveHoveredTaskId],
+    [selectedArrow, hasHoveredArrows, matchesHoveredBar],
   );
 
   const { backgroundArrows, foregroundArrows } = useMemo(() => {
@@ -296,108 +464,68 @@ export default memo(function DependencyArrows({
     return { backgroundArrows: bg, foregroundArrows: fg };
   }, [arrows, isArrowFocused]);
 
-  // Deduplicate junctions so stacked translucent circles don't compound alpha
-  const { backgroundJunctions, foregroundJunctions } = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        x: number;
-        y: number;
-        participating: (RoutedDependencyArrow & Arrow)[];
-      }
-    >();
-
-    for (const arrow of arrows) {
-      for (const j of arrow.junctions ?? []) {
-        const key = `${round(j.x)}|${round(j.y)}`;
-        let entry = map.get(key);
-        if (!entry) {
-          entry = { x: j.x, y: j.y, participating: [] };
-          map.set(key, entry);
-        }
-        entry.participating.push(arrow);
-      }
-    }
-
-    const bg: typeof map extends Map<string, infer V> ? V[] : never = [];
-    const fg: typeof map extends Map<string, infer V> ? V[] : never = [];
-    for (const entry of map.values()) {
-      if (entry.participating.some((a) => isArrowFocused(a))) fg.push(entry);
-      else bg.push(entry);
-    }
-    return { backgroundJunctions: bg, foregroundJunctions: fg };
-  }, [arrows, isArrowFocused]);
-
   if (arrows.length === 0) return null;
 
-  const renderJunctionCircle = (
-    junction: { x: number; y: number; participating: (RoutedDependencyArrow & Arrow)[] },
-    focused: boolean,
-  ) => {
-    const relevant = focused ? junction.participating.filter((a) => isArrowFocused(a)) : junction.participating;
-    const hasViolated = relevant.some((a) => a.violated);
-    const hasCross = relevant.some((a) => a.crossProject);
-    const color = hasViolated ? '#f97316' : hasCross ? '#8b5cf6' : normalColor;
-    const r = focused ? 3.5 : 2.75;
-    const cx = round(junction.x);
-    const cy = round(junction.y);
-
-    return (
-      <circle
-        key={`${cx}|${cy}`}
-        data-arrow-junction
-        cx={cx}
-        cy={cy}
-        r={r}
-        fill={color}
-        className="pointer-events-none transition-[r] duration-150"
-      />
-    );
-  };
+  const svgWidth = Math.max(0, contentWidth ?? size.width);
+  const svgHeight = Math.max(0, contentHeight ?? size.height);
+  const shouldClip =
+    effectiveTimelineLeft !== undefined && effectiveTimelineLeft > 0 && svgWidth > effectiveTimelineLeft;
 
   return (
     // z-[1] keeps arrows under the task bars (z-[2]) while still painting over the
     // today line, which shares z-[1] but comes earlier in the DOM
     <svg
       className="absolute top-0 left-0 pointer-events-none z-[1]"
-      width={contentWidth ?? size.width}
-      height={size.height}
+      width={svgWidth}
+      height={svgHeight}
       style={{ overflow: 'visible' }}
     >
-      {/* Non-focused arrows and their junctions share a single group opacity so shared trunks never double-darken */}
-      {backgroundArrows.length > 0 && (
-        <g data-arrow-group="background" opacity={hasActiveFocus ? 0.15 : 0.72}>
-          {backgroundArrows.map((a) => (
+      {shouldClip && (
+        <defs>
+          <clipPath id={clipId}>
+            <rect
+              x={effectiveTimelineLeft}
+              y={0}
+              width={Math.max(0, svgWidth - effectiveTimelineLeft)}
+              height={svgHeight}
+            />
+          </clipPath>
+        </defs>
+      )}
+      <g clipPath={shouldClip ? `url(#${clipId})` : undefined}>
+        {/* Non-focused arrows share a single group opacity so overlapping segments never double-darken */}
+        {backgroundArrows.length > 0 && (
+          <g data-arrow-group="background" opacity={hasActiveFocus ? 0.15 : 0.72}>
+            {backgroundArrows.map((a) => (
+              <ArrowPathItem
+                key={`${a.sourceId}->${a.targetId}`}
+                arrow={a}
+                normalColor={normalColor}
+                isSelected={false}
+                isHighlighted={false}
+                onSelectArrow={onSelectArrow}
+                onRemoveArrow={onRemoveArrow}
+              />
+            ))}
+          </g>
+        )}
+        {foregroundArrows.map((a) => {
+          const isSelected = Boolean(
+            selectedArrow && selectedArrow.sourceId === a.sourceId && selectedArrow.targetId === a.targetId,
+          );
+          return (
             <ArrowPathItem
               key={`${a.sourceId}->${a.targetId}`}
               arrow={a}
               normalColor={normalColor}
-              isSelected={false}
-              isHighlighted={false}
+              isSelected={isSelected}
+              isHighlighted={!isSelected}
               onSelectArrow={onSelectArrow}
               onRemoveArrow={onRemoveArrow}
             />
-          ))}
-          {backgroundJunctions.map((j) => renderJunctionCircle(j, false))}
-        </g>
-      )}
-      {foregroundArrows.map((a) => {
-        const isSelected = Boolean(
-          selectedArrow && selectedArrow.sourceId === a.sourceId && selectedArrow.targetId === a.targetId,
-        );
-        return (
-          <ArrowPathItem
-            key={`${a.sourceId}->${a.targetId}`}
-            arrow={a}
-            normalColor={normalColor}
-            isSelected={isSelected}
-            isHighlighted={!isSelected}
-            onSelectArrow={onSelectArrow}
-            onRemoveArrow={onRemoveArrow}
-          />
-        );
-      })}
-      {foregroundJunctions.map((j) => renderJunctionCircle(j, true))}
+          );
+        })}
+      </g>
     </svg>
   );
 });

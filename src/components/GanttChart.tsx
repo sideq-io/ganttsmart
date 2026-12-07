@@ -15,6 +15,7 @@ import { Avatar } from '@/utils/avatar';
 import { priorityClass, priorityColors } from '@/utils/colors';
 import {
   buildTimeCells,
+  computeBarDayRange,
   daysBetween,
   formatDateCompact,
   formatIsoDate,
@@ -22,7 +23,14 @@ import {
   startOfQuarter,
   startOfWeek,
 } from '@/utils/date';
-import { buildArrowGeometry, buildArrowPath, resolveDependencyEdges } from '@/utils/dependencyArrows';
+import {
+  buildArrowGeometry,
+  buildArrowPath,
+  resolveDependencyEdges,
+  type BarRect,
+  type ObstacleRect,
+} from '@/utils/dependencyArrows';
+import { BAR_HEIGHT, ROW_HEIGHT } from '@/utils/ganttLayout';
 import { wouldCreateDependencyCycle } from '@/utils/dependencies';
 import { buildNonWorkSpans, formatDayOffRange } from '@/utils/daysOff';
 import {
@@ -53,7 +61,7 @@ import {
   type ColumnKey,
   type ColumnWidths,
 } from '@/utils/scheduleColumns';
-import { computeDepViolations, filterTasks } from '@/utils/tasks';
+import { computeDepViolations, filterTasks, isTaskDone } from '@/utils/tasks';
 import {
   assignMilestoneLanes,
   classifyMilestones,
@@ -65,7 +73,7 @@ import {
 } from '@/utils/milestones';
 import ColumnPicker from './ColumnPicker';
 import ColumnFilterPopover from './ColumnFilterPopover';
-import DependencyArrows from './DependencyArrows';
+import DependencyArrows, { type ActiveBarDrag } from './DependencyArrows';
 import GanttRow from './GanttRow';
 import { openMilestonePanel } from './milestonePanelStore';
 
@@ -389,6 +397,11 @@ export default function GanttChart({
   // (the header is sticky and its height varies with the time scale).
   const [headerHeight, setHeaderHeight] = useState(64);
   const headerObserverRef = useRef<ResizeObserver | null>(null);
+  const headerRafCleanupRef = useRef<(() => void) | null>(null);
+  const [activeBarDrag, setActiveBarDrag] = useState<ActiveBarDrag | null>(null);
+  const handleBarDrag = useCallback((drag: ActiveBarDrag | null) => {
+    setActiveBarDrag(drag);
+  }, []);
 
   // Connection drag state (imperative for performance — no re-renders during mousemove)
   const innerRef = useRef<HTMLDivElement>(null);
@@ -402,14 +415,15 @@ export default function GanttChart({
   const [connectTarget, setConnectTarget] = useState<{ id: string; isCycle: boolean } | null>(null);
 
   const handleConnectStart = useCallback(
-    (taskId: string, direction: 'blocks' | 'blockedBy', _e: React.MouseEvent) => {
+    (taskId: string, direction: 'blocks' | 'blockedBy', e: React.MouseEvent) => {
       const container = innerRef.current;
       if (!container) return;
 
       connectCleanupRef.current?.();
 
-      // Find source bar position
-      const bar = container.querySelector(`[data-task-bar="${taskId}"]`) as HTMLElement | null;
+      // Find exact source bar in the clicked row first (disambiguates shared projects under multiple initiatives)
+      const rowBar = (e.currentTarget as Element | null)?.closest?.('.group\\/bar')?.querySelector('[data-task-bar]');
+      const bar = (rowBar ?? container.querySelector(`[data-task-bar="${taskId}"]`)) as HTMLElement | null;
       if (!bar) return;
 
       setIsConnecting(true);
@@ -568,18 +582,40 @@ export default function GanttChart({
   // Measure the header so the pinned milestone row sits directly below it. A callback ref
   // (not an effect) because the table mounts after the loading/error early returns.
   const theadRef = useCallback((el: HTMLTableSectionElement | null) => {
+    headerRafCleanupRef.current?.();
+    headerRafCleanupRef.current = null;
     headerObserverRef.current?.disconnect();
     headerObserverRef.current = null;
     if (!el) return;
     setHeaderHeight(el.getBoundingClientRect().height);
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setHeaderHeight(el.getBoundingClientRect().height));
+    let rafId: number | null = null;
+    let scheduled = false;
+    const ro = new ResizeObserver(() => {
+      if (scheduled) return;
+      scheduled = true;
+      rafId = requestAnimationFrame(() => {
+        scheduled = false;
+        rafId = null;
+        setHeaderHeight(el.getBoundingClientRect().height);
+      });
+    });
     ro.observe(el);
     headerObserverRef.current = ro;
+    headerRafCleanupRef.current = () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scheduled = false;
+    };
   }, []);
 
   // Disconnect the header observer on unmount
-  useEffect(() => () => headerObserverRef.current?.disconnect(), []);
+  useEffect(
+    () => () => {
+      headerRafCleanupRef.current?.();
+      headerObserverRef.current?.disconnect();
+    },
+    [],
+  );
 
   /**
    * Scroll container ref that also binds Ctrl/Cmd + wheel zoom. The listener has to
@@ -1269,6 +1305,187 @@ export default function GanttChart({
   const fixedColsWidth = totalColumnWidth(visibleColumns, colWidths);
   geometryRef.current = { dayWidth, fixedColsWidth, chartStartMs: chartStart.getTime() };
 
+  // Model-driven bar coordinates, cumulative row heights, and per-row obstacle rects for dependency arrows
+  const arrowLayout = useMemo(() => {
+    if (!hasScheduledContent) {
+      return { bars: [] as BarRect[], obstacles: [] as ObstacleRect[], contentHeight: 0 };
+    }
+
+    const bars: BarRect[] = [];
+    const obstacles: ObstacleRect[] = [];
+    const timelineWidth = totalDays * dayWidth;
+    let y = headerHeight;
+
+    const addMilestoneObstacles = (
+      items: Array<ClassifiedMilestone & { dayOffset: number }>,
+      lanes: Map<string, 0 | 1>,
+      rowTop: number,
+      hasMultipleLanes: boolean,
+      ownerId?: string,
+    ) => {
+      for (const m of items) {
+        const x = fixedColsWidth + m.dayOffset * dayWidth + dayWidth / 2;
+        const width = estimateMilestoneWidth(m.name);
+        const flipLeft = isMilestoneLabelFlipped(x - fixedColsWidth, timelineWidth, width);
+        const lane = lanes.get(m.id) ?? 0;
+        const top = hasMultipleLanes ? rowTop + (lane === 0 ? 3 : 23) : rowTop + (ROW_HEIGHT - 18) / 2;
+        const left = flipLeft ? x - width - 8 : x - 8;
+        const right = flipLeft ? x + 8 : x + width + 8;
+        obstacles.push({ left, right, top, bottom: top + 18, ownerId, kind: 'milestone' });
+      }
+    };
+
+    const addRowBarAndObstacles = (row: GanttRowItem, rowTop: number) => {
+      const cy = rowTop + ROW_HEIGHT / 2;
+      const barId = row.kind === 'issue' ? row.id : row.rowKey;
+
+      if (row.due) {
+        const dueDate = new Date(row.due + 'T00:00:00');
+        const startDate = row.startDate ? new Date(row.startDate + 'T00:00:00') : null;
+        const isDone = isTaskDone(row);
+        const { barLeft, barWidth } = computeBarDayRange({
+          chartStart,
+          today,
+          dueDate,
+          startDate,
+          isDone,
+          dayWidth,
+        });
+        const visualWidth = Math.max(barWidth, 20);
+        const left = fixedColsWidth + barLeft;
+        const right = left + visualWidth;
+        const top = cy - BAR_HEIGHT / 2;
+        const bottom = cy + BAR_HEIGHT / 2;
+
+        if (right > left) {
+          bars.push({ rowKey: row.rowKey, id: barId, left, right, top, bottom, centerY: cy });
+          obstacles.push({ left, right, top, bottom, ownerId: barId, kind: 'bar' });
+
+          if (barWidth < Math.max(dayWidth * 1.8, 48)) {
+            const daysLeft = daysBetween(today, dueDate);
+            const labelText = isDone
+              ? '✓ Done'
+              : row.totalChildren > 0
+                ? `${row.completedChildren}/${row.totalChildren}`
+                : daysLeft < 0
+                  ? `${Math.abs(daysLeft)}d late`
+                  : `${daysLeft}d`;
+            const estLabelWidth = Math.max(24, labelText.length * 6.5 + 14);
+            const labelLeft = right + 6;
+            obstacles.push({
+              left: labelLeft,
+              right: labelLeft + estLabelWidth,
+              top: cy - 9,
+              bottom: cy + 9,
+              ownerId: barId,
+              kind: 'label',
+            });
+          }
+        }
+      }
+
+      if (!isProjectScope && row.kind === 'project' && row.milestones && row.milestones.length > 0) {
+        const projectTasks = row.projectId
+          ? knownTasksList.filter((t) => !t.isExternal && t.projectId === row.projectId)
+          : [];
+        const { scheduled } = classifyMilestones({
+          milestones: row.milestones,
+          tasks: projectTasks,
+          projectTargetDate: row.due || null,
+          today,
+        });
+        const inRange = scheduled
+          .map((m) => ({ ...m, dayOffset: daysBetween(chartStart, new Date(m.effectiveTargetDate + 'T00:00:00')) }))
+          .filter((m) => m.dayOffset >= 0 && m.dayOffset <= totalDays);
+        if (inRange.length > 0) {
+          const lanes = assignMilestoneLanes(inRange, dayWidth, timelineWidth);
+          addMilestoneObstacles(inRange, lanes, rowTop, lanes.size > 1, row.rowKey);
+        }
+      }
+    };
+
+    const addGroupSummaryAndMilestones = (group: (typeof projectGroups)[number], rowTop: number) => {
+      const hasSummarySpan = Boolean(group.summaryStart && group.summaryEnd);
+      if (hasSummarySpan) {
+        const summaryStartOffset = daysBetween(chartStart, new Date(group.summaryStart! + 'T00:00:00'));
+        const summaryEndOffset = daysBetween(chartStart, new Date(group.summaryEnd! + 'T00:00:00'));
+        const summaryLeft = summaryStartOffset * dayWidth;
+        const summaryWidth = Math.max((summaryEndOffset - summaryStartOffset + 1) * dayWidth, dayWidth);
+        const barId = projectBarId(group.id);
+        const left = fixedColsWidth + summaryLeft;
+        const right = left + summaryWidth;
+        const cy = rowTop + MILESTONE_ROW_HEIGHT / 2;
+        const top = cy - 11;
+        const bottom = cy + 11;
+        if (right > left) {
+          bars.push({ rowKey: barId, id: barId, left, right, top, bottom, centerY: cy });
+          obstacles.push({ left, right, top, bottom, ownerId: barId, kind: 'bar' });
+        }
+      }
+      const inRange = group.scheduledMilestones
+        .map((m) => ({ ...m, dayOffset: daysBetween(chartStart, new Date(m.effectiveTargetDate + 'T00:00:00')) }))
+        .filter((m) => m.dayOffset >= 0 && m.dayOffset <= totalDays);
+      if (inRange.length > 0) {
+        const lanes = assignMilestoneLanes(inRange, dayWidth, timelineWidth);
+        addMilestoneObstacles(inRange, lanes, rowTop, true, projectBarId(group.id));
+      }
+    };
+
+    if (!isProjectScope) {
+      for (const row of unifiedRows) {
+        addRowBarAndObstacles(row, y);
+        y += ROW_HEIGHT;
+      }
+      for (const group of projectGroups) {
+        if (group.isPrimary || !group.tasks.some((t) => t.isExternal)) continue;
+        addGroupSummaryAndMilestones(group, y);
+        y += MILESTONE_ROW_HEIGHT;
+        if (!collapsedProjects.has(group.id)) {
+          for (const t of group.tasks) {
+            if (!t.isExternal) continue;
+            addRowBarAndObstacles(taskToRow(t, t.id, 0, 0, false, false), y);
+            y += ROW_HEIGHT;
+          }
+        }
+      }
+    } else if (!isGroupedByProject) {
+      y += MILESTONE_ROW_HEIGHT;
+      for (const row of unifiedRows) {
+        addRowBarAndObstacles(row, y);
+        y += ROW_HEIGHT;
+      }
+    } else {
+      for (const group of projectGroups) {
+        addGroupSummaryAndMilestones(group, y);
+        y += MILESTONE_ROW_HEIGHT;
+        if (!collapsedProjects.has(group.id)) {
+          const groupTaskUuids = new Set(group.tasks.map((t) => t.uuid));
+          for (const row of unifiedRows) {
+            if (!groupTaskUuids.has(row.uuid)) continue;
+            addRowBarAndObstacles(row, y);
+            y += ROW_HEIGHT;
+          }
+        }
+      }
+    }
+
+    return { bars, obstacles, contentHeight: y };
+  }, [
+    hasScheduledContent,
+    headerHeight,
+    fixedColsWidth,
+    totalDays,
+    dayWidth,
+    chartStart,
+    today,
+    isProjectScope,
+    isGroupedByProject,
+    unifiedRows,
+    projectGroups,
+    collapsedProjects,
+    knownTasksList,
+  ]);
+
   // Put the anchored date back under the pointer once the new zoom has been laid out
   useLayoutEffect(() => {
     const anchor = zoomAnchorRef.current;
@@ -1641,10 +1858,11 @@ export default function GanttChart({
         depViolation={row.kind === 'issue' ? depViolations.get(row.id) : undefined}
         onReorder={onReorder}
         isExternalReadOnly={Boolean(row.isExternal && !allowExternalEdits)}
-        isHighlighted={highlightedTaskIds?.has(barKey)}
+        isHighlighted={highlightedTaskIds?.has(barKey) || highlightedTaskIds?.has(row.rowKey)}
         connectHighlight={connectTarget?.id === barKey ? (connectTarget.isCycle ? 'cycle' : 'valid') : undefined}
         daysOff={daysOff}
         multiYear={isMultiYear}
+        onBarDrag={handleBarDrag}
       />
     );
   };
@@ -2464,9 +2682,14 @@ export default function GanttChart({
           edges={dependencyEdges}
           containerRef={innerRef}
           depViolations={depViolations}
+          bars={arrowLayout.bars}
+          obstacles={arrowLayout.obstacles}
+          timelineLeft={fixedColsWidth}
           contentWidth={fixedColsWidth + totalDays * dayWidth}
+          contentHeight={arrowLayout.contentHeight}
           dayWidth={dayWidth}
           fixedColsWidth={fixedColsWidth}
+          activeBarDrag={activeBarDrag}
           selectedArrow={activeSelectedArrow}
           onSelectArrow={handleSelectArrow}
           onRemoveArrow={onRemoveRelation ? handleRemoveArrow : undefined}

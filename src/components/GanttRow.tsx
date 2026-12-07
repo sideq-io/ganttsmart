@@ -44,6 +44,7 @@ import {
 } from '@/utils/scheduleState';
 import { isTaskDone } from '@/utils/tasks';
 import { findWorkflowStateForTask, sortWorkflowStatesForMenu } from '@/utils/workflowStates';
+import type { ActiveBarDrag } from './DependencyArrows';
 import CellMenu, { type CellMenuOption } from './CellMenu';
 import DependencyCellPopover from './DependencyCellPopover';
 import { openDetailPanel } from './detailPanelStore';
@@ -113,6 +114,8 @@ interface Props {
   onToggleCollapse?: (rowKey: string) => void;
   /** Days off: shaded on the row and skipped by workday math for this task's assignee */
   daysOff?: DayOff[];
+  /** Reports rAF-coalesced live bar coordinates during edge/move drags for dependency arrow tracking */
+  onBarDrag?: (drag: ActiveBarDrag | null) => void;
 }
 
 const REORDER_MIME = 'application/x-gantt-task';
@@ -229,7 +232,8 @@ function areGanttRowPropsEqual(prev: Props, next: Props): boolean {
     prev.collapsed !== next.collapsed ||
     prev.toggleLocked !== next.toggleLocked ||
     prev.onToggleCollapse !== next.onToggleCollapse ||
-    prev.daysOff !== next.daysOff
+    prev.daysOff !== next.daysOff ||
+    prev.onBarDrag !== next.onBarDrag
   ) {
     return false;
   }
@@ -288,6 +292,7 @@ const GanttRow = memo(function GanttRow({
   toggleLocked = false,
   onToggleCollapse,
   daysOff,
+  onBarDrag,
 }: Props) {
   const item = row;
 
@@ -400,6 +405,16 @@ const GanttRow = memo(function GanttRow({
   const moveRef = useRef<{ startX: number } | null>(null);
   const didDragRef = useRef(false);
   const milestoneDragTrackRef = useRef<{ startX: number; didDrag: boolean } | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+    };
+  }, []);
 
   const isAnyDrag = isDragging || isDraggingStart || isMoving;
 
@@ -731,6 +746,55 @@ const GanttRow = memo(function GanttRow({
   // outside compressed bars at week/month scale, where dayWidth is only a few px.
   const barIsNarrow = displayBarWidth < Math.max(dayWidth * 1.8, 48);
 
+  const computeDraggedRange = useCallback(
+    (dDelta: number, sDelta: number, mDelta: number, moving: boolean): { barLeft: number; barRight: number } => {
+      const mDays = Math.round(mDelta / dayWidth);
+      const preview =
+        dueDate && moving && mDays !== 0
+          ? isIssueRow
+            ? moveTaskDatesPreservingWorkdays(barStartBaseDate, dueDate, mDays, calendar)
+            : { start: addDays(barStartBaseDate, mDays), due: addDays(dueDate, mDays) }
+          : null;
+
+      let width = Math.max(barWidth + dDelta - sDelta, dayWidth);
+      let left = barLeft + sDelta + mDelta;
+      if (preview) {
+        const rawLeft = daysBetween(chartStart, preview.start) * dayWidth;
+        const rawWidth = Math.max((daysBetween(preview.start, preview.due) + 1) * dayWidth, dayWidth);
+        if (rawLeft < 0) {
+          left = 0;
+          width = Math.max(rawWidth + rawLeft, dayWidth);
+        } else {
+          left = rawLeft;
+          width = rawWidth;
+        }
+      }
+      return { barLeft: left, barRight: left + Math.max(width, 20) };
+    },
+    [barLeft, barWidth, barStartBaseDate, calendar, chartStart, dayWidth, dueDate, isIssueRow],
+  );
+
+  const scheduleBarDragReport = useCallback(
+    (dDelta: number, sDelta: number, mDelta: number, moving: boolean) => {
+      if (!onBarDrag) return;
+      if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = requestAnimationFrame(() => {
+        dragRafRef.current = null;
+        const range = computeDraggedRange(dDelta, sDelta, mDelta, moving);
+        onBarDrag({ rowKey: item.rowKey, id: item.id, ...range });
+      });
+    },
+    [onBarDrag, computeDraggedRange, item.rowKey, item.id],
+  );
+
+  const clearBarDragReport = useCallback(() => {
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    onBarDrag?.(null);
+  }, [onBarDrag]);
+
   // Due date drag (right edge)
   const handleDragStart = useCallback(
     (e: React.MouseEvent) => {
@@ -742,7 +806,9 @@ const GanttRow = memo(function GanttRow({
 
       const onMove = (ev: MouseEvent) => {
         if (!dragRef.current) return;
-        setDragDelta(ev.clientX - dragRef.current.startX);
+        const delta = ev.clientX - dragRef.current.startX;
+        setDragDelta(delta);
+        scheduleBarDragReport(delta, 0, 0, false);
       };
 
       const onUp = (ev: MouseEvent) => {
@@ -756,6 +822,7 @@ const GanttRow = memo(function GanttRow({
         setIsDragging(false);
         dragRef.current = null;
         setDragDelta(0);
+        clearBarDragReport();
 
         if (hasReschedule && days !== 0) {
           const nd = new Date(dueDate);
@@ -769,7 +836,7 @@ const GanttRow = memo(function GanttRow({
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
     },
-    [dayWidth, dueDate, hasReschedule, triggerReschedule, item.startDate],
+    [dayWidth, dueDate, hasReschedule, triggerReschedule, item.startDate, scheduleBarDragReport, clearBarDragReport],
   );
 
   // Start date drag (left edge)
@@ -782,7 +849,9 @@ const GanttRow = memo(function GanttRow({
 
       const onMove = (ev: MouseEvent) => {
         if (!startDragRef.current) return;
-        setStartDragDelta(ev.clientX - startDragRef.current.startX);
+        const delta = ev.clientX - startDragRef.current.startX;
+        setStartDragDelta(delta);
+        scheduleBarDragReport(0, delta, 0, false);
       };
 
       const onUp = (ev: MouseEvent) => {
@@ -796,6 +865,7 @@ const GanttRow = memo(function GanttRow({
         setIsDraggingStart(false);
         startDragRef.current = null;
         setStartDragDelta(0);
+        clearBarDragReport();
 
         if (hasRescheduleStart && days !== 0) {
           const nd = new Date(barStartBaseDate);
@@ -809,7 +879,15 @@ const GanttRow = memo(function GanttRow({
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
     },
-    [dayWidth, barStartBaseDate, hasRescheduleStart, triggerRescheduleStart, item.due],
+    [
+      dayWidth,
+      barStartBaseDate,
+      hasRescheduleStart,
+      triggerRescheduleStart,
+      item.due,
+      scheduleBarDragReport,
+      clearBarDragReport,
+    ],
   );
 
   // Whole bar move (shift both start and due dates while preserving workday duration)
@@ -827,6 +905,7 @@ const GanttRow = memo(function GanttRow({
         const delta = ev.clientX - moveRef.current.startX;
         if (Math.abs(delta) > 3) didDragRef.current = true;
         setMoveDelta(delta);
+        scheduleBarDragReport(0, 0, delta, true);
       };
 
       const onUp = (ev: MouseEvent) => {
@@ -840,6 +919,7 @@ const GanttRow = memo(function GanttRow({
         setIsMoving(false);
         moveRef.current = null;
         setMoveDelta(0);
+        clearBarDragReport();
 
         if (days !== 0) {
           const moved = isIssueRow
@@ -880,6 +960,8 @@ const GanttRow = memo(function GanttRow({
       item.due,
       item.startDate,
       item.isDueImplicit,
+      scheduleBarDragReport,
+      clearBarDragReport,
     ],
   );
 
@@ -1920,6 +2002,7 @@ const GanttRow = memo(function GanttRow({
               {/* Main bar */}
               <div
                 data-task-bar={barAttr}
+                data-bar-row-key={item.rowKey}
                 data-non-issue-bar={!isIssueRow ? 'true' : undefined}
                 data-external-bar={item.isExternal ? 'true' : undefined}
                 data-highlighted={isHighlighted ? 'true' : undefined}

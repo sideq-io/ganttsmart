@@ -2,26 +2,36 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ARROWHEAD_TIP_GAP, type DependencyEdge } from '@/utils/dependencyArrows';
+import { ARROWHEAD_TIP_GAP, type BarRect, type DependencyEdge, type ObstacleRect } from '@/utils/dependencyArrows';
 import DependencyArrows, { NORMAL_ARROW_COLOR_DARK, NORMAL_ARROW_COLOR_LIGHT } from './DependencyArrows';
 
 describe('DependencyArrows component', () => {
   let container: HTMLDivElement | null = null;
   let chartContainer: HTMLDivElement | null = null;
   let root: Root | null = null;
+  let resizeObservers: MockResizeObserver[] = [];
 
   class MockResizeObserver {
+    callback: ResizeObserverCallback;
     observe = vi.fn();
     unobserve = vi.fn();
     disconnect = vi.fn();
+    constructor(cb: ResizeObserverCallback) {
+      this.callback = cb;
+      resizeObservers.push(this);
+    }
+    trigger() {
+      this.callback([], this as unknown as ResizeObserver);
+    }
   }
 
   beforeEach(() => {
+    resizeObservers = [];
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('ResizeObserver', MockResizeObserver);
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
       cb(0);
-      return 0;
+      return 1;
     });
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
 
@@ -57,9 +67,14 @@ describe('DependencyArrows component', () => {
     vi.unstubAllGlobals();
   });
 
-  function setupTaskBar(id: string, rect: { left: number; right: number; top: number; bottom: number }) {
+  function setupTaskBar(
+    id: string,
+    rect: { left: number; right: number; top: number; bottom: number },
+    rowKey?: string,
+  ) {
     const bar = document.createElement('div');
     bar.setAttribute('data-task-bar', id);
+    if (rowKey) bar.setAttribute('data-bar-row-key', rowKey);
     bar.getBoundingClientRect = () => ({
       ...rect,
       width: rect.right - rect.left,
@@ -72,7 +87,7 @@ describe('DependencyArrows component', () => {
     return bar;
   }
 
-  it('renders non-selected arrows and deduplicated junctions inside one <g opacity="0.72"> with opaque strokes', async () => {
+  it('renders non-selected arrows inside one <g opacity="0.72"> with opaque strokes and no junction dots', async () => {
     setupTaskBar('A', { left: 0, right: 100, top: 40, bottom: 60 });
     setupTaskBar('B', { left: 100, right: 200, top: 90, bottom: 110 });
     setupTaskBar('T', { left: 400, right: 500, top: 190, bottom: 210 });
@@ -97,23 +112,8 @@ describe('DependencyArrows component', () => {
       expect(p.getAttribute('opacity')).toBeNull();
     }
 
-    const junctions = bgGroup.querySelectorAll('circle[data-arrow-junction]');
-    // Exactly 1 junction where B->T merges into A->T's vertical trunk at (388, 100)
-    expect(junctions).toHaveLength(1);
-
-    const circle = junctions[0];
-    expect(circle.getAttribute('cx')).toBe('388');
-    expect(circle.getAttribute('cy')).toBe('100');
-    expect(circle.getAttribute('r')).toBe('2.75');
-    expect(circle.getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_DARK);
-    expect(circle.getAttribute('opacity')).toBeNull();
-    expect(circle.getAttribute('class')).toContain('pointer-events-none');
-
-    // Paint order inside the group: circle elements are appended after arrow <g> elements
-    const groupChildren = Array.from(bgGroup.children);
-    const lastArrowIdx = groupChildren.findLastIndex((el) => el.tagName.toLowerCase() === 'g');
-    const firstCircleIdx = groupChildren.findIndex((el) => el.tagName.toLowerCase() === 'circle');
-    expect(firstCircleIdx).toBeGreaterThan(lastArrowIdx);
+    // Smartsheet cleanup: no PCB solder junction dots
+    expect(container!.querySelectorAll('circle[data-arrow-junction]')).toHaveLength(0);
   });
 
   it('draws explicit <path> triangle arrowheads 3px short of toX with no <marker> elements', async () => {
@@ -171,7 +171,7 @@ describe('DependencyArrows component', () => {
     expect(hitTarget.getAttribute('class')).toContain('dep-arrow-hit');
   });
 
-  it('highlights participating junction dot in foreground when an arrow is selected', async () => {
+  it('dims unrelated arrows to 0.15 group opacity when an arrow is selected', async () => {
     setupTaskBar('A', { left: 0, right: 100, top: 40, bottom: 60 });
     setupTaskBar('B', { left: 100, right: 200, top: 90, bottom: 110 });
     setupTaskBar('T', { left: 400, right: 500, top: 190, bottom: 210 });
@@ -194,46 +194,13 @@ describe('DependencyArrows component', () => {
 
     const bgGroup = container!.querySelector('g[data-arrow-group="background"]')!;
     expect(bgGroup.getAttribute('opacity')).toBe('0.15');
-    expect(bgGroup.querySelectorAll('circle[data-arrow-junction]')).toHaveLength(0);
-
-    const junctions = container!.querySelectorAll('svg > circle[data-arrow-junction]');
-    expect(junctions).toHaveLength(1);
-    expect(junctions[0].getAttribute('r')).toBe('3.5');
-    expect(junctions[0].getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_DARK);
+    expect(bgGroup.querySelector('path[data-arrow-source="A"][data-arrow-target="T"]')).not.toBeNull();
+    expect(
+      container!.querySelector('path[data-arrow-source="B"][data-arrow-target="T"]')?.getAttribute('data-selected'),
+    ).toBe('true');
   });
 
-  it('dims unrelated arrows and junction dot to 0.15 group opacity when an unrelated arrow is selected', async () => {
-    setupTaskBar('A', { left: 0, right: 100, top: 40, bottom: 60 });
-    setupTaskBar('B', { left: 100, right: 200, top: 90, bottom: 110 });
-    setupTaskBar('T', { left: 400, right: 500, top: 190, bottom: 210 });
-    setupTaskBar('X', { left: 600, right: 700, top: 40, bottom: 60 });
-    setupTaskBar('Y', { left: 800, right: 900, top: 100, bottom: 120 });
-
-    const edges: DependencyEdge[] = [
-      { sourceId: 'A', targetId: 'T', members: [{ sourceId: 'A', targetId: 'T' }], crossProject: false },
-      { sourceId: 'B', targetId: 'T', members: [{ sourceId: 'B', targetId: 'T' }], crossProject: false },
-      { sourceId: 'X', targetId: 'Y', members: [{ sourceId: 'X', targetId: 'Y' }], crossProject: false },
-    ];
-
-    await act(async () => {
-      root!.render(
-        <DependencyArrows
-          edges={edges}
-          containerRef={{ current: chartContainer }}
-          contentWidth={1000}
-          selectedArrow={{ sourceId: 'X', targetId: 'Y' }}
-        />,
-      );
-    });
-
-    const bgGroup = container!.querySelector('g[data-arrow-group="background"]')!;
-    expect(bgGroup.getAttribute('opacity')).toBe('0.15');
-    const bgJunctions = bgGroup.querySelectorAll('circle[data-arrow-junction]');
-    expect(bgJunctions).toHaveLength(1);
-    expect(bgJunctions[0].getAttribute('r')).toBe('2.75');
-  });
-
-  it('applies highest severity color (violated > crossProject > normal)', async () => {
+  it('applies severity colors and dasharrays (violated > crossProject > normal)', async () => {
     setupTaskBar('A', { left: 0, right: 100, top: 40, bottom: 60 });
     setupTaskBar('B', { left: 100, right: 200, top: 90, bottom: 110 });
     setupTaskBar('T', { left: 400, right: 500, top: 190, bottom: 210 });
@@ -249,12 +216,11 @@ describe('DependencyArrows component', () => {
       );
     });
 
-    let junctions = container!.querySelectorAll('circle[data-arrow-junction]');
-    expect(junctions).toHaveLength(1);
-    expect(junctions[0].getAttribute('fill')).toBe('#8b5cf6');
+    const aPath = container!.querySelector('path[data-arrow-source="A"]')!;
+    expect(aPath.getAttribute('stroke')).toBe('#8b5cf6');
+    expect(aPath.getAttribute('stroke-dasharray')).toBe('4 3');
 
     const depViolations = new Map<string, string[]>([['T', ['A']]]);
-
     await act(async () => {
       root!.render(
         <DependencyArrows
@@ -266,50 +232,18 @@ describe('DependencyArrows component', () => {
       );
     });
 
-    junctions = container!.querySelectorAll('circle[data-arrow-junction]');
-    expect(junctions).toHaveLength(1);
-    expect(junctions[0].getAttribute('fill')).toBe('#f97316');
-  });
-
-  it('highlights all participating junctions when an arrow participating in 2+ junctions is selected', async () => {
-    setupTaskBar('Top', { left: 0, right: 100, top: 40, bottom: 60 });
-    setupTaskBar('S', { left: 0, right: 100, top: 90, bottom: 110 });
-    setupTaskBar('T', { left: 400, right: 500, top: 240, bottom: 260 });
-    setupTaskBar('D', { left: 600, right: 700, top: 140, bottom: 160 });
-
-    const edges: DependencyEdge[] = [
-      { sourceId: 'Top', targetId: 'T', members: [{ sourceId: 'Top', targetId: 'T' }], crossProject: false },
-      { sourceId: 'S', targetId: 'T', members: [{ sourceId: 'S', targetId: 'T' }], crossProject: false },
-      { sourceId: 'S', targetId: 'D', members: [{ sourceId: 'S', targetId: 'D' }], crossProject: false },
-    ];
-
-    await act(async () => {
-      root!.render(
-        <DependencyArrows
-          edges={edges}
-          containerRef={{ current: chartContainer }}
-          contentWidth={1000}
-          selectedArrow={{ sourceId: 'S', targetId: 'T' }}
-        />,
-      );
-    });
-
-    const junctions = container!.querySelectorAll('svg > circle[data-arrow-junction]');
-    expect(junctions).toHaveLength(2);
-    for (const circle of junctions) {
-      expect(circle.getAttribute('r')).toBe('3.5');
-    }
+    expect(aPath.getAttribute('stroke')).toBe('#f97316');
+    expect(aPath.getAttribute('stroke-dasharray')).toBe('8 4');
+    expect(container!.querySelector('path[data-arrow-head="A->T"]')?.getAttribute('fill')).toBe('#f97316');
   });
 
   it('uses theme-adaptive neutral colors for normal arrows and updates on html.light toggle', async () => {
     document.documentElement.classList.remove('light');
     setupTaskBar('A', { left: 0, right: 100, top: 40, bottom: 60 });
-    setupTaskBar('B', { left: 100, right: 200, top: 90, bottom: 110 });
     setupTaskBar('T', { left: 400, right: 500, top: 190, bottom: 210 });
 
     const edges: DependencyEdge[] = [
       { sourceId: 'A', targetId: 'T', members: [{ sourceId: 'A', targetId: 'T' }], crossProject: false },
-      { sourceId: 'B', targetId: 'T', members: [{ sourceId: 'B', targetId: 'T' }], crossProject: false },
     ];
 
     await act(async () => {
@@ -318,10 +252,8 @@ describe('DependencyArrows component', () => {
 
     const normalHead = container!.querySelector('path[data-arrow-head="A->T"]')!;
     const normalPath = container!.querySelector('path[data-arrow-source="A"]')!;
-    const normalJunction = container!.querySelector('circle[data-arrow-junction]')!;
     expect(normalHead.getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_DARK);
     expect(normalPath.getAttribute('stroke')).toBe(NORMAL_ARROW_COLOR_DARK);
-    expect(normalJunction.getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_DARK);
 
     await act(async () => {
       document.documentElement.classList.add('light');
@@ -330,7 +262,6 @@ describe('DependencyArrows component', () => {
 
     expect(normalHead.getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_LIGHT);
     expect(normalPath.getAttribute('stroke')).toBe(NORMAL_ARROW_COLOR_LIGHT);
-    expect(normalJunction.getAttribute('fill')).toBe(NORMAL_ARROW_COLOR_LIGHT);
 
     document.documentElement.classList.remove('light');
   });
@@ -352,11 +283,9 @@ describe('DependencyArrows component', () => {
       root!.render(<DependencyArrows edges={edges} containerRef={{ current: chartContainer }} contentWidth={1000} />);
     });
 
-    // At rest all 3 arrows are in the 0.72 background group
     expect(container!.querySelector('g[data-arrow-group="background"]')?.getAttribute('opacity')).toBe('0.72');
     expect(container!.querySelectorAll('path[data-highlighted="true"]')).toHaveLength(0);
 
-    // Hover bar B -> A->B (predecessor) and B->C (successor) highlight; X->Y dims to 0.15
     await act(async () => {
       barB.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     });
@@ -371,7 +300,6 @@ describe('DependencyArrows component', () => {
       container!.querySelector('path[data-arrow-source="B"][data-arrow-target="C"]')?.getAttribute('data-highlighted'),
     ).toBe('true');
 
-    // Moving off B onto bar A highlights only A->B
     await act(async () => {
       barB.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: barA }));
       barA.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: barB }));
@@ -381,7 +309,6 @@ describe('DependencyArrows component', () => {
     ).toBe('true');
     expect(bgGroup.querySelector('path[data-arrow-source="B"][data-arrow-target="C"]')).not.toBeNull();
 
-    // Mouse leaving bar A restores rest state (0.72)
     await act(async () => {
       barA.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: chartContainer }));
     });
@@ -455,10 +382,8 @@ describe('DependencyArrows component', () => {
       hitTarget.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
     });
     expect(onSelectArrow).toHaveBeenCalledTimes(2);
-    // Delete on an unselected arrow does not remove
     expect(onRemoveArrow).not.toHaveBeenCalled();
 
-    // Now render as selected and press Delete / Backspace
     await act(async () => {
       root!.render(
         <DependencyArrows
@@ -481,5 +406,168 @@ describe('DependencyArrows component', () => {
     });
     expect(onRemoveArrow).toHaveBeenCalledTimes(2);
     expect(onRemoveArrow).toHaveBeenCalledWith('A', 'T');
+  });
+
+  it('uses model-driven bars with SVG clipPath, minX clamping, and live activeBarDrag without DOM scans', async () => {
+    const spyQuery = vi.spyOn(chartContainer!, 'querySelectorAll');
+    const bars: BarRect[] = [
+      { rowKey: 'A', id: 'A', left: 620, right: 700, top: 88, bottom: 112, centerY: 100 },
+      // Target starts right at timelineLeft = 520 -> entryX clamped to minX = 522 + SVG clipPath at x = 520
+      { rowKey: 'T', id: 'T', left: 520, right: 600, top: 168, bottom: 192, centerY: 180 },
+    ];
+    const edges: DependencyEdge[] = [
+      { sourceId: 'A', targetId: 'T', members: [{ sourceId: 'A', targetId: 'T' }], crossProject: false },
+    ];
+
+    await act(async () => {
+      root!.render(
+        <DependencyArrows
+          edges={edges}
+          containerRef={{ current: chartContainer }}
+          bars={bars}
+          timelineLeft={520}
+          contentWidth={1200}
+          contentHeight={400}
+        />,
+      );
+    });
+
+    // Zero DOM bar scans
+    expect(spyQuery).not.toHaveBeenCalled();
+
+    const svg = container!.querySelector('svg')!;
+    const clipRect = svg.querySelector('clipPath rect')!;
+    expect(clipRect).not.toBeNull();
+    expect(clipRect.getAttribute('x')).toBe('520');
+    expect(clipRect.getAttribute('width')).toBe('680');
+
+    const stem = svg.querySelector('path[data-arrow-source="A"][data-arrow-target="T"]')!;
+    const initialD = stem.getAttribute('d')!;
+    // Vertical column vertex is clamped to >= minX (522), and stem stays >= timelineLeft (520)
+    const vertexXs: number[] = [];
+    const allXs: number[] = [];
+    for (const cmd of initialD.trim().split(/\s(?=[MHVLQA])/)) {
+      const [op, ...args] = cmd.split(/\s+/);
+      if (op === 'M' || op === 'L' || op === 'H') {
+        allXs.push(Number(args[0]));
+      } else if (op === 'Q') {
+        const qNums = args.join(' ').replace(/,/g, ' ').trim().split(/\s+/).map(Number);
+        vertexXs.push(qNums[0]);
+        allXs.push(qNums[0], qNums[2]);
+      }
+    }
+    expect(Math.min(...vertexXs)).toBeGreaterThanOrEqual(522);
+    expect(Math.min(...allXs)).toBeGreaterThanOrEqual(520);
+
+    // Apply live activeBarDrag for bar A (moved right by +100px relative to timelineLeft)
+    await act(async () => {
+      root!.render(
+        <DependencyArrows
+          edges={edges}
+          containerRef={{ current: chartContainer }}
+          bars={bars}
+          timelineLeft={520}
+          contentWidth={1200}
+          contentHeight={400}
+          activeBarDrag={{ rowKey: 'A', id: 'A', barLeft: 200, barRight: 280 }}
+        />,
+      );
+    });
+
+    const draggedD = stem.getAttribute('d')!;
+    expect(draggedD).not.toBe(initialD);
+    // Starts at timelineLeft (520) + barRight (280) = 800
+    expect(draggedD.startsWith('M 800 100')).toBe(true);
+  });
+
+  it('guards zero-size rects and disambiguates duplicate data-task-bar IDs in DOM fallback mode', async () => {
+    setupTaskBar('ZERO', { left: 0, right: 0, top: 0, bottom: 0 });
+    setupTaskBar('A', { left: 100, right: 200, top: 40, bottom: 60 }, 'init:1/proj:shared/A');
+    setupTaskBar('A', { left: 100, right: 200, top: 240, bottom: 260 }, 'init:2/proj:shared/A');
+    setupTaskBar('B', { left: 300, right: 400, top: 280, bottom: 300 }, 'init:2/proj:only2/B');
+
+    const edges: DependencyEdge[] = [
+      { sourceId: 'ZERO', targetId: 'B', members: [{ sourceId: 'ZERO', targetId: 'B' }], crossProject: false },
+      { sourceId: 'A', targetId: 'B', members: [{ sourceId: 'A', targetId: 'B' }], crossProject: false },
+    ];
+
+    await act(async () => {
+      root!.render(<DependencyArrows edges={edges} containerRef={{ current: chartContainer }} contentWidth={1000} />);
+    });
+
+    // ZERO rect skipped
+    expect(container!.querySelector('path[data-arrow-source="ZERO"]')).toBeNull();
+    // A->B connects from init:2's A (y=250), not init:1's A (y=50)
+    const abStem = container!.querySelector('path[data-arrow-source="A"][data-arrow-target="B"]')!;
+    expect(abStem.getAttribute('d')!.startsWith('M 200 250')).toBe(true);
+  });
+
+  it('renders a 3px bg-primary halo on unavoidable obstacle crossings', async () => {
+    const bars: BarRect[] = [
+      { rowKey: 'A', id: 'A', left: 100, right: 200, top: 38, bottom: 62, centerY: 50 },
+      { rowKey: 'T', id: 'T', left: 300, right: 400, top: 118, bottom: 142, centerY: 130 },
+    ];
+    const obstacles: ObstacleRect[] = [{ left: 150, right: 350, top: 78, bottom: 102, ownerId: 'WALL', kind: 'bar' }];
+    const edges: DependencyEdge[] = [
+      { sourceId: 'A', targetId: 'T', members: [{ sourceId: 'A', targetId: 'T' }], crossProject: false },
+    ];
+
+    await act(async () => {
+      root!.render(
+        <DependencyArrows
+          edges={edges}
+          containerRef={{ current: chartContainer }}
+          bars={bars}
+          obstacles={obstacles}
+          contentWidth={1000}
+          contentHeight={300}
+        />,
+      );
+    });
+
+    const halo = container!.querySelector('path[data-arrow-halo="true"]');
+    expect(halo).not.toBeNull();
+    expect(halo?.getAttribute('stroke')).toBe('var(--color-bg-primary)');
+    expect(halo?.getAttribute('stroke-width')).toBe('4.5');
+  });
+
+  it('coalesces multiple ResizeObserver notifications to 1 recompute per animation frame', async () => {
+    const queued: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      queued.push(cb);
+      return queued.length;
+    });
+
+    setupTaskBar('A', { left: 0, right: 100, top: 40, bottom: 60 });
+    setupTaskBar('T', { left: 300, right: 400, top: 100, bottom: 120 });
+
+    const edges: DependencyEdge[] = [
+      { sourceId: 'A', targetId: 'T', members: [{ sourceId: 'A', targetId: 'T' }], crossProject: false },
+    ];
+
+    await act(async () => {
+      root!.render(<DependencyArrows edges={edges} containerRef={{ current: chartContainer }} contentWidth={1000} />);
+    });
+
+    expect(queued).toHaveLength(0);
+    expect(resizeObservers.length).toBeGreaterThanOrEqual(1);
+
+    // Fire ResizeObserver 5 times in the same frame -> coalesced to 1 rAF callback
+    act(() => {
+      for (let i = 0; i < 5; i++) {
+        resizeObservers[0].trigger();
+      }
+    });
+    expect(queued).toHaveLength(1);
+
+    await act(async () => {
+      queued[0](16);
+    });
+
+    // Next frame can schedule again
+    act(() => {
+      resizeObservers[0].trigger();
+    });
+    expect(queued).toHaveLength(2);
   });
 });
