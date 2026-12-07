@@ -4,7 +4,7 @@
 **Milestone:** `Linear alignment & initiatives`
 **Owner:** Andrew (Bluecore Energy)
 **Anchor Issue:** `IT-164` (*Add Linear initiative/project directory queries, types, and schedule mutations*)
-**Issues:** `IT-164`, `IT-185`, `IT-186`, `IT-187`, `IT-188` (Follow-ups: `IT-189`, `IT-190`)
+**Issues:** `IT-164`, `IT-185`, `IT-186`, `IT-187`, `IT-188` (Follow-ups: `IT-189`, `IT-190`, `IT-201`)
 **Related Specs:**
 - `docs/superpowers/specs/2026-11-12-cross-project-dependencies-design.md`
 - `docs/superpowers/specs/2026-12-06-inline-editing-subtasks-holidays-design.md`
@@ -45,8 +45,9 @@ This milestone unifies **Initiatives**, **Sub-initiatives**, **Projects**, **Mil
 | **IT-186** | Support unified initiative/project tree, selected-level-minus-1 collapse, and lazy issue loading | `src/utils/workspaceTree.ts`, `src/hooks/useLinearData.ts`, `src/utils/tasks.ts`, `src/utils/projectGroups.ts`, `src/utils/dependencyArrows.ts` |
 | **IT-187** | Make initiatives, sub-initiatives, and projects draggable and inline-editable like issues | `src/types.ts`, `src/api/linear.ts` (`updateIssuePriority`), `src/hooks/useLinearData.ts`, `src/App.tsx`, `src/utils/timelineZoom.ts`, `src/utils/date.ts` (`quarter` scale), `src/components/GanttChart.tsx`, `src/components/GanttRow.tsx`, `src/components/DetailPanel.tsx`, `src/components/detailPanelStore.ts`, `src/components/StatsRow.tsx`, `src/components/FilterBar.tsx`, `src/hooks/usePlanningHistory.ts` |
 | **IT-188** | Optimize multi-year initiative rendering, add quarter zoom, and add initiative E2E tests | `src/utils/export.ts`, `src/components/GanttRow.tsx`, `src/components/GanttChart.tsx`, `e2e/initiatives-navigation.spec.ts`, `README.md` |
-| **IT-189** | Lazy-load secondary panels and dialogs to keep main bundle under 500 kB *(Follow-up)* | `src/AppRouter.tsx`, `src/App.tsx`, `src/pages/SharedView.tsx`, `src/components/Header.tsx`, `src/components/ErrorBoundary.tsx`, `src/components/detailPanelStore.ts`, `src/components/milestonePanelStore.ts` |
-| **IT-190** | Polish initiative filtering, multi-year date widths, initial-load token recovery, and test coverage *(Follow-up)* | `src/types.ts`, `src/components/GanttChart.tsx`, `src/components/GanttRow.tsx`, `src/utils/workspaceTree.ts`, `src/hooks/useLinearData.ts`, `src/utils/scheduleColumns.ts`, `src/utils/export.ts`, Vitest & Playwright specs |
+| **IT-189** | Lazy-load secondary panels and dialogs to keep main bundle under 500 kB | `src/AppRouter.tsx`, `src/App.tsx`, `src/pages/SharedView.tsx`, `src/components/Header.tsx`, `src/components/ErrorBoundary.tsx`, `src/components/detailPanelStore.ts`, `src/components/milestonePanelStore.ts` |
+| **IT-190** | Polish initiative filtering, multi-year date widths, initial-load token recovery, and test coverage | `src/types.ts`, `src/components/GanttChart.tsx`, `src/components/GanttRow.tsx`, `src/utils/workspaceTree.ts`, `src/hooks/useLinearData.ts`, `src/utils/scheduleColumns.ts`, `src/utils/export.ts`, Vitest & Playwright specs |
+| **IT-201** | Fix external milestone drawer edge cases, sync shipped spec wording, and close remaining test gaps | `src/components/GanttChart.tsx`, `src/hooks/useLinearData.ts`, `src/components/GanttChart.test.ts`, `src/hooks/useLinearData.test.ts`, `src/utils/workspaceTree.test.ts`, `docs/superpowers/specs/2026-12-06-initiatives-subinitiatives-design.md` |
 
 ---
 
@@ -195,7 +196,7 @@ export interface GanttRowItem {
   childCount: number;
   isExpandable: boolean;
   isExpanded: boolean;
-  /** Planned (IT-190): true when active row filters forced this row open due to matching scheduled descendants */
+  /** True when active row filters forced this row open due to matching scheduled descendants (IT-190) */
   isAutoExpanded?: boolean;
   isLoadingChildren?: boolean;
   /** Non-null on issue rows; empty on initiative/project rows */
@@ -262,10 +263,10 @@ Given `(activeScope, initiativesById, projectsById, tasksByProjectId, expandedRo
    - Any expandable node (`Sub-initiative` with child initiatives/projects, `Project` as an expandable container, or `Issue` with `totalChildren > 0` / sub-issues) starts **collapsed** (`isExpanded = false`).
    - Clicking a node's chevron toggles its `rowKey` in `expandedRowKeys`.
    - When `hasActiveRowFilters(filters)` is true (search, assignee, or status filter active), all loaded descendants auto-reveal so filters never hide matching rows:
-     - **Filter chevron locking (Option A, planned in `IT-190`):**
-       - `workspaceTree.ts` will set `isAutoExpanded: true` only when active filters force a row open due to matching **scheduled** descendants (`issueRows.length > 0` on `project`, `childScheduled.length > 0` on `initiative`, `childCount > 0` on `issue`).
+     - **Filter chevron locking (Option A, `IT-190`):**
+       - `workspaceTree.ts` sets `isAutoExpanded: true` only when active filters force a row open due to matching **scheduled** descendants (`issueRows.length > 0` on `project`, `childScheduled.length > 0` on `initiative`, `childCount > 0` on `issue`).
        - Unscheduled-only matches keep the same `|| expanded` user-override rule on both kinds: `project` rows keep `hasMatchingIssues` for `matched` visibility, with `effectiveExpanded = issueRows.length > 0 || expandedRowKeys.has(rowKey)` and `isAutoExpanded = issueRows.length > 0`; `initiative` rows still branch on `anyChildMatched || userExpanded` so matched unscheduled descendants are never dropped from `UnscheduledList`, while reporting `isExpanded = childScheduled.length > 0 || userExpanded` and `isAutoExpanded = childScheduled.length > 0`. Thus an unexpanded container matching only via unscheduled items stays collapsed (`isExpanded: false`, `isAutoExpanded: false`), while a user-expanded container stays open and unlocked (`isExpanded: true`, `isAutoExpanded: false`).
-       - `GanttChart.tsx` will pass `toggleLocked={ignoreCollapsed && (row.isAutoExpanded ?? row.kind === 'issue')}` to `GanttRow` (`sameRowContent` compares `a.isAutoExpanded === b.isAutoExpanded`), disabling chevrons on auto-expanded containers (`"Matching items stay expanded while filtering"` on Projects/Initiatives; `"Sub-issues stay expanded while filtering"` on Issues) while keeping collapsed/unloaded Projects and Sub-initiatives clickable so users can still expand and lazy-load them while filtering.
+       - `GanttChart.tsx` passes `toggleLocked={ignoreCollapsed && (row.isAutoExpanded ?? row.kind === 'issue')}` to `GanttRow` (`sameRowContent` compares `a.isAutoExpanded === b.isAutoExpanded`), disabling chevrons on auto-expanded containers (`"Matching items stay expanded while filtering"` on Projects/Initiatives; `"Sub-issues stay expanded while filtering"` on Issues) while keeping collapsed/unloaded Projects and Sub-initiatives clickable so users can still expand and lazy-load them while filtering.
 3. **Implicit Span Rollup for Dateless Initiatives/Sub-initiatives:**
    - When an `InitiativeNode` lacks `startDate` or `targetDate`, walk its descendant `Sub-initiatives` and `Projects` in memory (`computeDescendantDateSpan`):
      - `effectiveStart = initiative.startDate ?? minDescendantStart` (`isStartImplicit = !initiative.startDate`)
@@ -293,8 +294,8 @@ Given `(activeScope, initiativesById, projectsById, tasksByProjectId, expandedRo
   - Refreshes directory metadata + milestones for the active scope + issues only for `expandedProjectIds` (or `activeScope.id` if Project scope).
 - **Search / Filter Banner for Unloaded Projects:**
   - When `hasActiveRowFilters(filters)` is active in an Initiative/Workspace view with unloaded descendant projects, display a compact inline action in `FilterBar` / empty state: `"Load all N projects to search issues"` (batch-fetching with `MAX_CONCURRENT = 4` on click).
-- **Initial-Load Token Recovery (planned in `IT-190`):**
-  - Replace one-shot `initialLoadDone` gating with `initialLoadAttemptedTokenRef` + the existing `isUnresolvedInitial` predicate from `refresh()`, auto-retrying via `refresh()` (capped at ~3 token-driven retries) if `linearToken` rotates in place after a failed initial load, with a first-wins guard in `applyInitialScopeFromDirectory` so a resolved scope is never overwritten.
+- **Initial-Load Token Recovery (`IT-190`):**
+  - Replace one-shot `initialLoadDone` gating with `initialLoadAttemptedTokenRef` + shared `isUnresolvedInitialScope(...)` helper (matching `refresh()`), auto-retrying via `refresh()` (capped at 3 token-driven retries) if `linearToken` rotates in place after a failed initial load, with a `hasResolvedInitialScopeRef` first-wins guard in `applyInitialScopeFromDirectory` so a resolved scope is never overwritten.
 
 ### 5.3 Multi-Level Rolled-Up Dependency Arrows & Project Grouping Coexistence (`src/utils/dependencyArrows.ts`, `src/components/GanttChart.tsx`)
 
@@ -327,7 +328,7 @@ Given `(activeScope, initiativesById, projectsById, tasksByProjectId, expandedRo
   - When `row.kind === 'project'` (and not viewing a single Project where the pinned `Milestones` row is used), render `classifyMilestones(...)` diamond markers right on the Project row’s timeline track using the existing `renderMilestoneDiamonds` + `assignMilestoneLanes` helpers!
 - **Unscheduled drawer (`UnscheduledList` in `GanttChart.tsx`):**
   - Generalize `UnscheduledList` / `UnscheduledRow` to render unscheduled Initiatives and Projects (those with no explicit dates and no dated descendants) alongside unscheduled Issues (including undated issues of loaded projects in Initiative/Workspace scopes), wiring `Schedule` to `updateInitiativeSchedule` / `updateProjectSchedule`.
-  - Drawer filtering does not mutate `issuesByMilestone` (milestone progress always reflects all assigned issues). Fixing external milestone classification under active filters—by feeding unfiltered `allUnscheduledTasks` into `buildUnscheduledProjectGroups`, filtering each group's `unscheduledTasks`, and pruning empty groups (`unscheduledTasks.length === 0 && unscheduledMilestones.length === 0`)—is tracked in `IT-190`.
+  - Drawer filtering does not mutate `issuesByMilestone` (milestone progress always reflects all assigned issues). Under active filters (`IT-190`, `IT-201`), unfiltered `allUnscheduledTasks` and the UUID-deduped unfiltered union `(milestoneTasks ?? tasks) ∪ externalTasksForViolations` feed `buildUnscheduledProjectGroups` before filtering each group's `unscheduledTasks` and pruning empty groups (`unscheduledTasks.length === 0 && unscheduledMilestones.length === 0`), and when a single external group remains ungrouped (`unscheduledProjectGroups.length === 1`), the ungrouped drawer renders its `unscheduledMilestones` (keeping both milestones and tasks read-only unless `allowExternalEdits` is enabled).
 - **Drag & drop + inline cell editing:**
   - **Bar drags (left / right / whole bar):**
     - `'issue'`: `updateIssueStartDate` / `updateIssueDueDate` / `updateIssueSchedule` (whole-bar moves preserve workdays and skip company/assignee `Days Off`).
@@ -397,12 +398,12 @@ Because real initiatives like `BC15 Gen 1` span **2026–2029 (~1,200+ days)** a
 
 ### 8.2 Unit & Component Tests (Vitest)
 - `src/api/linear.test.ts`: Complexity-safe pagination for `fetchInitiatives` / `fetchProjectDirectory`, `projectMilestones` batching, `initiative.content` schedule parsing/writing/clearing (including the non-empty-string Linear quirk), `projectUpdate` / `initiativeUpdate` mutations (resolution clearing), and `entityExternalLinkCreate({ initiativeId })`.
-- `src/utils/workspaceTree.test.ts`: Multi-level hierarchy assembly, `selected level - 1` default collapse, `hasActiveRowFilters` auto-reveal, Option A `isAutoExpanded` (including unscheduled-only matches staying collapsed/unlocked, `IT-190`), many-to-many shared project `rowKey` uniqueness, implicit descendant date rollup for `targetDate: null` initiatives, and multi-level `hiddenInto` arrow roll-ups.
+- `src/utils/workspaceTree.test.ts`: Multi-level hierarchy assembly, `selected level - 1` default collapse, `hasActiveRowFilters` auto-reveal, Option A `isAutoExpanded` (including unscheduled-only matches staying collapsed/unlocked, `IT-190`), `mapDescendantsToAnchor` on collapsed unscheduled-only initiatives (`IT-201`), many-to-many shared project `rowKey` uniqueness, implicit descendant date rollup for `targetDate: null` initiatives, and multi-level `hiddenInto` arrow roll-ups.
 - `src/utils/projectDeepLink.test.ts` & `server/test/app.linear.test.ts`: `?initiative=`, `?project=`, `?scope=workspace` parsing, resolution, and OAuth redirect round-trip preservation across both Supabase (`LinearConnectSupabase.ts`, `Callback.tsx`, `useSupabaseAuth.ts`) and GCP (`server/src/routes/linear.ts`).
 - `src/utils/timelineZoom.test.ts`, `src/utils/date.test.ts`, `src/utils/export.test.ts`, & `src/utils/exportCanvas.test.ts`: `'quarter'` time scale derivation, `MIN_DAY_WIDTH = 0.5` clamp, `buildTimeCells(..., 'quarter')`, and `pixelRatio` / `MAX_CANVAS_AREA` / `MAX_PDF_PX` safety in `export.ts`.
-- `src/hooks/useLinearData.test.ts`: Lazy project issue loading on expand, session `tasksByProjectId` cache, `Undo` for Project and Initiative edits (restoring date resolutions), multi-project `usePlanningHistory` baseline keying, and `initialLoadAttemptedTokenRef` + `isUnresolvedInitial` token-refresh recovery (`IT-190`).
+- `src/hooks/useLinearData.test.ts`: Lazy project issue loading on expand, session `tasksByProjectId` cache, `Undo` for Project and Initiative edits (restoring date resolutions), multi-project `usePlanningHistory` baseline keying, and `initialLoadAttemptedTokenRef` + `isUnresolvedInitialScope` token-refresh recovery + concurrent first-wins guard (`IT-190`, `IT-201`).
 - `src/components/FolderBreadcrumb.test.tsx`: Breadcrumb path display, `Up` / drill-in navigation, workspace search across nested paths, and keyboard navigation.
-- `src/components/GanttChart.test.ts`, `src/components/GanttRow.test.ts`, `src/components/DetailPanel.test.tsx`, `ErrorBoundary`, & store tests: Project/Initiative inline editing, Project row milestone diamonds, CSS grid background rendering (no per-day `bgCells` DOM bloat), Initiative/Project detail drawers, Option A chevron locking + unscheduled group filtering (`IT-190`), `ErrorBoundary` `fallback={null}`, and host-gated pending-open buffering in `detailPanelStore` / `milestonePanelStore` (`IT-189`).
+- `src/components/GanttChart.test.ts`, `src/components/GanttRow.test.ts`, `src/components/DetailPanel.test.tsx`, `ErrorBoundary`, & store tests: Project/Initiative inline editing, Project row milestone diamonds, CSS grid background rendering (no per-day `bgCells` DOM bloat), Initiative/Project detail drawers, Option A chevron locking + unscheduled group filtering + App-shaped external milestone classification & single ungrouped external milestone rendering (`IT-190`, `IT-201`), `ErrorBoundary` `fallback={null}`, and host-gated pending-open buffering in `detailPanelStore` / `milestonePanelStore` (`IT-189`).
 
 ### 8.3 End-to-End Tests (Playwright)
 - `e2e/helpers/mockLinear.ts`: Add handlers for `initiatives`, `projectStatuses`, `projectUpdate`, `initiativeUpdate`, and `entityExternalLinkCreate` (`initiativeId`), plus a multi-initiative/50-project fixture helper.

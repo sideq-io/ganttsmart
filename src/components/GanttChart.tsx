@@ -794,6 +794,20 @@ export default function GanttChart({
     return filteredExt.filter((t) => !seen.has(t.uuid));
   }, [isUnifiedTree, externalUnscheduledTasks, filters, unifiedUnscheduledRows]);
 
+  const unfilteredTasksForMilestones = useMemo(() => {
+    const base = milestoneTasks ?? tasks;
+    if (!externalTasksForViolations || externalTasksForViolations.length === 0) return base;
+    const seen = new Set(base.map((t) => t.uuid));
+    const combined = [...base];
+    for (const ext of externalTasksForViolations) {
+      if (!seen.has(ext.uuid)) {
+        seen.add(ext.uuid);
+        combined.push(ext);
+      }
+    }
+    return combined;
+  }, [milestoneTasks, tasks, externalTasksForViolations]);
+
   const unscheduledProjectGroups = useMemo(() => {
     const groups = buildUnscheduledProjectGroups({
       primaryProject: {
@@ -805,7 +819,7 @@ export default function GanttChart({
       unscheduledTasks: allUnscheduledTasks,
       unscheduledMilestones,
       externalProjects,
-      tasks,
+      tasks: unfilteredTasksForMilestones,
       today,
     });
     if (!isUnifiedTree || !filters) return groups;
@@ -823,12 +837,24 @@ export default function GanttChart({
     allUnscheduledTasks,
     unscheduledMilestones,
     externalProjects,
-    tasks,
+    unfilteredTasksForMilestones,
     today,
     isUnifiedTree,
     filters,
   ]);
   const isUnscheduledGrouped = isProjectScope && unscheduledProjectGroups.length >= 2;
+  const ungroupedUnscheduledMilestones = !isProjectScope
+    ? []
+    : unscheduledProjectGroups.length === 1
+      ? unscheduledProjectGroups[0].unscheduledMilestones
+      : unscheduledMilestones;
+  const canEditSingleUngroupedExternal =
+    !isProjectScope ||
+    unscheduledProjectGroups.length !== 1 ||
+    unscheduledProjectGroups[0].isPrimary ||
+    allowExternalEdits;
+  const ungroupedMilestoneDateHandler = canEditSingleUngroupedExternal ? onUpdateMilestoneDate : undefined;
+  const ungroupedTaskRescheduleHandler = canEditSingleUngroupedExternal ? onReschedule : undefined;
   const totalUnscheduledTasks = isUnscheduledGrouped
     ? unscheduledProjectGroups.reduce((sum, g) => sum + g.unscheduledTasks.length, 0)
     : isUnifiedTree
@@ -1432,20 +1458,20 @@ export default function GanttChart({
                   <UnscheduledList
                     tasks={isUnifiedTree ? extraExternalUnscheduledTasks : allUnscheduledTasks}
                     rows={isUnifiedTree ? unifiedUnscheduledRows : undefined}
-                    onReschedule={onReschedule}
+                    onReschedule={ungroupedTaskRescheduleHandler}
                     onRescheduleRow={onRescheduleRow}
                     expanded
                   />
                 </div>
               )}
-              {unscheduledMilestones.length > 0 && (
+              {ungroupedUnscheduledMilestones.length > 0 && (
                 <div data-testid="unscheduled-milestones-group">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-2">
                     Milestones
                   </div>
                   <UnscheduledMilestoneList
-                    milestones={unscheduledMilestones}
-                    onUpdateMilestoneDate={onUpdateMilestoneDate}
+                    milestones={ungroupedUnscheduledMilestones}
+                    onUpdateMilestoneDate={ungroupedMilestoneDateHandler}
                     expanded
                   />
                 </div>
@@ -1762,19 +1788,19 @@ export default function GanttChart({
                       <UnscheduledList
                         tasks={isUnifiedTree ? extraExternalUnscheduledTasks : allUnscheduledTasks}
                         rows={isUnifiedTree ? unifiedUnscheduledRows : undefined}
-                        onReschedule={onReschedule}
+                        onReschedule={ungroupedTaskRescheduleHandler}
                         onRescheduleRow={onRescheduleRow}
                       />
                     </div>
                   )}
-                  {unscheduledMilestones.length > 0 && (
+                  {ungroupedUnscheduledMilestones.length > 0 && (
                     <div data-testid="unscheduled-milestones-group">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-text-muted mb-1.5">
                         Milestones
                       </div>
                       <UnscheduledMilestoneList
-                        milestones={unscheduledMilestones}
-                        onUpdateMilestoneDate={onUpdateMilestoneDate}
+                        milestones={ungroupedUnscheduledMilestones}
+                        onUpdateMilestoneDate={ungroupedMilestoneDateHandler}
                       />
                     </div>
                   )}

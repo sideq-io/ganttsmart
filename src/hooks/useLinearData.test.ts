@@ -3172,6 +3172,117 @@ describe('useLinearData initiatives, lazy loading, and project/initiative mutati
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(raceResult.current.activeScope).toEqual({ kind: 'workspace', id: '' });
+
+    // Concurrent directory applies (initial load vs Refresh) also honor first-wins guard
+    mockLinear.fetchInitiatives.mockReset();
+    mockLinear.fetchProjectDirectory.mockReset();
+    mockLinear.fetchIssues.mockReset();
+    mockLinear.fetchProjectMilestonesBatch.mockResolvedValue(new Map());
+    mockLinear.fetchIssues.mockResolvedValue({
+      tasks: [],
+      unscheduledTasks: [],
+      externalTasks: [],
+      externalUnscheduledTasks: [],
+      projectName: 'Project A',
+      milestones: [],
+    });
+
+    let resolveFirstApply!: (v: unknown) => void;
+    let resolveSecondApply!: (v: unknown) => void;
+    mockLinear.fetchInitiatives
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstApply = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecondApply = resolve;
+          }),
+      );
+    mockLinear.fetchProjectDirectory.mockResolvedValue([
+      {
+        id: 'proj-a',
+        name: 'Project A',
+        description: '',
+        url: '',
+        startDate: '2026-03-01',
+        startDateResolution: null,
+        targetDate: '2026-06-30',
+        targetDateResolution: null,
+        status: 'Planned',
+        statusId: 'ps-1',
+        statusType: 'unstarted',
+        priorityVal: 0,
+        priority: 'None',
+        leadName: 'Bob',
+        leadId: 'u-2',
+        initiativeIds: ['init-first'],
+        milestones: [],
+      },
+    ]);
+
+    const { result: concurrentResult } = await renderHook(() =>
+      useLinearData('tok-concurrent', undefined, { kind: 'initiative', value: 'init-first' }),
+    );
+    act(() => {
+      concurrentResult.current.refresh();
+    });
+    // Resolve the second (Refresh) load first with init-first; when the slower initial load resolves later
+    // with a directory that lacks init-first (so resolveActiveScope would pick proj-a), first-wins keeps init-first.
+    await act(async () => {
+      resolveSecondApply([
+        {
+          id: 'init-first',
+          slugId: 'I-1',
+          name: 'First Init',
+          description: '',
+          content: '',
+          url: '',
+          status: 'Active',
+          statusType: 'started',
+          health: null,
+          priorityVal: 1,
+          priority: 'Urgent',
+          ownerName: 'Alice',
+          ownerId: 'u-1',
+          startDate: null,
+          targetDate: '2027-01-01',
+          targetDateResolution: null,
+          parentInitiativeId: null,
+        },
+      ]);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(concurrentResult.current.activeScope).toEqual({ kind: 'initiative', id: 'init-first' });
+
+    await act(async () => {
+      resolveFirstApply([
+        {
+          id: 'init-other',
+          slugId: 'I-99',
+          name: 'Other Init',
+          description: '',
+          content: '',
+          url: '',
+          status: 'Active',
+          statusType: 'started',
+          health: null,
+          priorityVal: 1,
+          priority: 'Urgent',
+          ownerName: 'Alice',
+          ownerId: 'u-1',
+          startDate: null,
+          targetDate: '2027-01-01',
+          targetDateResolution: null,
+          parentInitiativeId: null,
+        },
+      ]);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(concurrentResult.current.activeScope).toEqual({ kind: 'initiative', id: 'init-first' });
   });
 
   it('keeps loading=true across overlapping spinnerCountRef requests, guards loadDirectory with mutationEpoch, preserves hidden siblings in customOrder, and switches dayWidth per scope kind', async () => {

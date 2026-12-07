@@ -90,6 +90,14 @@ function scopeKeyString(scope: ActiveScope): string {
   return `${scope.kind}:${scope.id}`;
 }
 
+function isUnresolvedInitialScope(
+  scope: ActiveScope,
+  initiativesById: Map<string, InitiativeNode>,
+  projectsById: Map<string, ProjectNode>,
+): boolean {
+  return scope.kind === 'project' && !scope.id && initiativesById.size === 0 && projectsById.size === 0;
+}
+
 function loadSavedScope(): ActiveScope | null {
   try {
     const raw = localStorage.getItem(SELECTED_SCOPE_STORAGE_KEY);
@@ -1331,11 +1339,7 @@ export function useLinearData(
 
   const refresh = useCallback(() => {
     const scope = activeScopeRef.current;
-    const isUnresolvedInitial =
-      scope.kind === 'project' &&
-      !scope.id &&
-      initiativesByIdRef.current.size === 0 &&
-      projectsByIdRef.current.size === 0;
+    const isUnresolvedInitial = isUnresolvedInitialScope(scope, initiativesByIdRef.current, projectsByIdRef.current);
     void loadScopeLinks(scope);
     if (scope.kind === 'project' && scope.id) {
       void loadProjectIssuesIntoCache(scope.id, { showSpinner: true, force: true });
@@ -3385,11 +3389,11 @@ export function useLinearData(
       return;
     }
 
-    const isUnresolvedInitial =
-      activeScopeRef.current.kind === 'project' &&
-      !activeScopeRef.current.id &&
-      initiativesByIdRef.current.size === 0 &&
-      projectsByIdRef.current.size === 0;
+    const isUnresolvedInitial = isUnresolvedInitialScope(
+      activeScopeRef.current,
+      initiativesByIdRef.current,
+      projectsByIdRef.current,
+    );
 
     if (
       linearToken !== initialLoadAttemptedTokenRef.current &&

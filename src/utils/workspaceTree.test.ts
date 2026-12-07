@@ -548,6 +548,63 @@ describe('workspaceTree', () => {
       });
       expect(singleProjRes.rows.find((r) => r.id === 'OPS-10')?.isAutoExpanded).toBe(true);
       expect(singleProjRes.rows.find((r) => r.id === 'OPS-11')?.isAutoExpanded).toBe(false);
+
+      // Collapsed scheduled initiative matching only via an unscheduled child project maps loaded sibling tasks in hiddenInto
+      const mixedInit = makeInit({ id: 'init-mixed', name: 'Mixed', targetDate: '2027-06-01' });
+      const mixedInits = new Map(extInits);
+      mixedInits.set('init-mixed', mixedInit);
+      const mixedSchedProj = makeProject({
+        id: 'proj-mixed-sched',
+        name: 'Mixed Scheduled',
+        startDate: '2026-03-01',
+        targetDate: '2026-05-01',
+        initiativeIds: ['init-mixed'],
+      });
+      const mixedUnschedProj = makeProject({
+        id: 'proj-mixed-unsched',
+        name: 'Mixed Unscheduled',
+        initiativeIds: ['init-mixed'],
+      });
+      const mixedProjs = new Map(extProjs);
+      mixedProjs.set('proj-mixed-sched', mixedSchedProj);
+      mixedProjs.set('proj-mixed-unsched', mixedUnschedProj);
+      const mixedTasks = new Map(tasksByProjectId);
+      mixedTasks.set('proj-mixed-sched', {
+        tasks: [makeTask({ id: 'MIX-1', uuid: 'u-mix-1', title: 'Hidden sibling', projectId: 'proj-mixed-sched' })],
+        unscheduledTasks: [],
+        externalTasks: [],
+        externalUnscheduledTasks: [],
+        externalProjects: [],
+        fetchedAt: 1,
+      });
+      mixedTasks.set('proj-mixed-unsched', {
+        tasks: [],
+        unscheduledTasks: [
+          makeTask({
+            id: 'MIX-U1',
+            uuid: 'u-mix-u1',
+            title: 'Valve unscheduled',
+            due: '',
+            startDate: null,
+            projectId: 'proj-mixed-unsched',
+          }),
+        ],
+        externalTasks: [],
+        externalUnscheduledTasks: [],
+        externalProjects: [],
+        fetchedAt: 1,
+      });
+      const mixedRes = buildWorkspaceTreeRows({
+        activeScope: { kind: 'workspace', id: '' },
+        initiativesById: mixedInits,
+        projectsById: mixedProjs,
+        tasksByProjectId: mixedTasks,
+        expandedRowKeys: new Set(),
+        customOrder: [],
+        filters: { ...defaultFilters, search: 'valve' },
+      });
+      expect(mixedRes.rows.find((r) => r.rowKey === 'init:init-mixed')?.isExpanded).toBe(false);
+      expect(mixedRes.hiddenInto.get('MIX-1')).toBe('init:init-mixed');
     });
   });
 });
