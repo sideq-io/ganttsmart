@@ -733,10 +733,6 @@ export default function GanttChart({
     () => (externalUnscheduledTasks.length > 0 ? [...unscheduledTasks, ...externalUnscheduledTasks] : unscheduledTasks),
     [unscheduledTasks, externalUnscheduledTasks],
   );
-  const filteredUnscheduledTasksForDrawer = useMemo(
-    () => (isUnifiedTree && filters ? filterTasks(allUnscheduledTasks, filters) : allUnscheduledTasks),
-    [allUnscheduledTasks, isUnifiedTree, filters],
-  );
 
   const classified = useMemo(
     () =>
@@ -798,33 +794,40 @@ export default function GanttChart({
     return filteredExt.filter((t) => !seen.has(t.uuid));
   }, [isUnifiedTree, externalUnscheduledTasks, filters, unifiedUnscheduledRows]);
 
-  const unscheduledProjectGroups = useMemo(
-    () =>
-      buildUnscheduledProjectGroups({
-        primaryProject: {
-          id: primaryProjectId,
-          name: primaryProjectName,
-          startDate: projectStartDate,
-          targetDate: projectTargetDate,
-        },
-        unscheduledTasks: filteredUnscheduledTasksForDrawer,
-        unscheduledMilestones,
-        externalProjects,
-        tasks,
-        today,
-      }),
-    [
-      primaryProjectId,
-      primaryProjectName,
-      projectStartDate,
-      projectTargetDate,
-      filteredUnscheduledTasksForDrawer,
+  const unscheduledProjectGroups = useMemo(() => {
+    const groups = buildUnscheduledProjectGroups({
+      primaryProject: {
+        id: primaryProjectId,
+        name: primaryProjectName,
+        startDate: projectStartDate,
+        targetDate: projectTargetDate,
+      },
+      unscheduledTasks: allUnscheduledTasks,
       unscheduledMilestones,
       externalProjects,
       tasks,
       today,
-    ],
-  );
+    });
+    if (!isUnifiedTree || !filters) return groups;
+    return groups
+      .map((group) => ({
+        ...group,
+        unscheduledTasks: filterTasks(group.unscheduledTasks, filters),
+      }))
+      .filter((group) => group.unscheduledTasks.length > 0 || group.unscheduledMilestones.length > 0);
+  }, [
+    primaryProjectId,
+    primaryProjectName,
+    projectStartDate,
+    projectTargetDate,
+    allUnscheduledTasks,
+    unscheduledMilestones,
+    externalProjects,
+    tasks,
+    today,
+    isUnifiedTree,
+    filters,
+  ]);
   const isUnscheduledGrouped = isProjectScope && unscheduledProjectGroups.length >= 2;
   const totalUnscheduledTasks = isUnscheduledGrouped
     ? unscheduledProjectGroups.reduce((sum, g) => sum + g.unscheduledTasks.length, 0)
@@ -1592,7 +1595,7 @@ export default function GanttChart({
         childCount={row.childCount}
         showTreeGutter={hasAnyExpandableRow}
         collapsed={!row.isExpanded}
-        toggleLocked={ignoreCollapsed && row.kind === 'issue'}
+        toggleLocked={ignoreCollapsed && (row.isAutoExpanded ?? row.kind === 'issue')}
         onToggleCollapse={onToggleExpand}
         chartStart={chartStart}
         totalDays={totalDays}

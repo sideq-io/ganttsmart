@@ -245,6 +245,47 @@ async function renderHook<T>(hook: () => T): Promise<{ result: { current: T }; u
   };
 }
 
+async function renderHookWithProp<P, T>(
+  hook: (prop: P) => T,
+  initialProp: P,
+): Promise<{
+  result: { current: T };
+  rerender: (nextProp: P) => Promise<void>;
+  unmount: () => Promise<void>;
+}> {
+  const result = { current: undefined as unknown as T };
+  const container = document.createElement('div');
+  const root = createRoot(container as unknown as HTMLElement);
+
+  function Component({ prop }: { prop: P }) {
+    result.current = hook(prop);
+    return null;
+  }
+
+  await act(async () => {
+    root.render(createElement(Component, { prop: initialProp }));
+  });
+
+  const rerender = async (nextProp: P) => {
+    await act(async () => {
+      root.render(createElement(Component, { prop: nextProp }));
+    });
+  };
+
+  const unmount = async () => {
+    await act(async () => {
+      root.unmount();
+    });
+  };
+  activeUnmounts.push(unmount);
+
+  return {
+    result,
+    rerender,
+    unmount,
+  };
+}
+
 describe('useLinearData unified mutations and undo', () => {
   beforeEach(() => {
     setupDom();
@@ -308,7 +349,7 @@ describe('useLinearData unified mutations and undo', () => {
   });
 
   afterEach(async () => {
-    await Promise.all(activeUnmounts.map((u) => u()));
+    for (const u of activeUnmounts) await u();
     activeUnmounts.length = 0;
     vi.unstubAllGlobals();
   });
@@ -1666,7 +1707,7 @@ describe('useLinearData initiatives, lazy loading, and project/initiative mutati
   });
 
   afterEach(async () => {
-    await Promise.all(activeUnmounts.map((u) => u()));
+    for (const u of activeUnmounts) await u();
     activeUnmounts.length = 0;
     vi.unstubAllGlobals();
   });
@@ -2885,6 +2926,7 @@ describe('useLinearData initiatives, lazy loading, and project/initiative mutati
       blockedBy: ['A-1'],
       isExternal: true,
     });
+    let projUnrelatedCalls = 0;
     mockLinear.fetchIssues.mockImplementation(async (_t, pid: string) => {
       if (pid === 'proj-a') {
         return {
@@ -2896,14 +2938,19 @@ describe('useLinearData initiatives, lazy loading, and project/initiative mutati
           milestones: [],
         };
       }
-      return {
-        tasks: [makeTask({ id: 'U-1', uuid: 'u-u-1', due: '2026-03-05', projectId: 'proj-unrelated' })],
-        unscheduledTasks: [],
-        externalTasks: [],
-        externalUnscheduledTasks: [],
-        projectName: 'Unrelated',
-        milestones: [],
-      };
+      projUnrelatedCalls++;
+      if (projUnrelatedCalls === 1) {
+        return {
+          tasks: [makeTask({ id: 'U-1', uuid: 'u-u-1', due: '2026-03-05', projectId: 'proj-unrelated' })],
+          unscheduledTasks: [],
+          externalTasks: [],
+          externalUnscheduledTasks: [],
+          projectName: 'Unrelated',
+          milestones: [],
+        };
+      }
+      // Freeze subsequent background re-fetches for proj-unrelated so cache isolation is verified directly
+      return new Promise(() => {});
     });
 
     const { result } = await renderHook(() => useLinearData('token-123', undefined, 'proj-unrelated'));
@@ -2968,5 +3015,372 @@ describe('useLinearData initiatives, lazy loading, and project/initiative mutati
     });
     expect(recoveryResult.current.error).toBe('');
     expect(recoveryResult.current.activeScope).toEqual({ kind: 'initiative', id: 'init-root' });
+  });
+
+  it('recovers unresolved initial load when linearToken rotates (capped at 3 retries) and guards resolved scope', async () => {
+    mockLinear.fetchInitiatives.mockRejectedValue(new Error('401 authentication expired'));
+    mockLinear.fetchProjectDirectory.mockRejectedValue(new Error('401 authentication expired'));
+
+    const { result, rerender } = await renderHookWithProp<string, ReturnType<typeof useLinearData>>(
+      (token: string) => useLinearData(token, undefined, { kind: 'initiative', value: 'init-root' }),
+      'tok-0',
+    );
+    expect(result.current.activeScope).toEqual({ kind: 'project', id: '' });
+    expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(1);
+
+    // Retry 1 fails; retry 2 succeeds (leaving retry budget unused to verify isUnresolvedInitial guard)
+    await rerender('tok-1');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(2);
+
+    mockLinear.fetchInitiatives.mockResolvedValue([
+      {
+        id: 'init-root',
+        slugId: 'I-7',
+        name: 'Root Init',
+        description: '',
+        content: '',
+        url: '',
+        status: 'Active',
+        statusType: 'started',
+        health: null,
+        priorityVal: 1,
+        priority: 'Urgent',
+        ownerName: 'Alice',
+        ownerId: 'u-1',
+        startDate: null,
+        targetDate: '2027-01-01',
+        targetDateResolution: null,
+        parentInitiativeId: null,
+      },
+    ]);
+    mockLinear.fetchProjectDirectory.mockResolvedValue([
+      {
+        id: 'proj-a',
+        name: 'Project A',
+        description: '',
+        url: '',
+        startDate: '2026-03-01',
+        startDateResolution: null,
+        targetDate: '2026-06-30',
+        targetDateResolution: null,
+        status: 'Planned',
+        statusId: 'ps-1',
+        statusType: 'unstarted',
+        priorityVal: 0,
+        priority: 'None',
+        leadName: 'Bob',
+        leadId: 'u-2',
+        initiativeIds: ['init-root'],
+        milestones: [],
+      },
+    ]);
+
+    await rerender('tok-2');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(3);
+    expect(result.current.activeScope).toEqual({ kind: 'initiative', id: 'init-root' });
+    expect(result.current.error).toBe('');
+
+    // Once resolved, subsequent token rotations do not re-trigger initial load even with retry budget left
+    await rerender('tok-3');
+    await rerender('tok-4');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(3);
+
+    // Retry cap: when directory keeps failing, stop after 3 token-driven retries (1 initial + 3 retries = 4 calls)
+    mockLinear.fetchInitiatives.mockRejectedValue(new Error('503 Down'));
+    mockLinear.fetchProjectDirectory.mockRejectedValue(new Error('503 Down'));
+    mockLinear.fetchProjects.mockRejectedValue(new Error('503 Down'));
+    const { rerender: rerenderCapped } = await renderHookWithProp<string, ReturnType<typeof useLinearData>>(
+      (token: string) => useLinearData(token),
+      'cap-0',
+    );
+    expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(4);
+    await rerenderCapped('cap-1');
+    await rerenderCapped('cap-2');
+    await rerenderCapped('cap-3');
+    await rerenderCapped('cap-4');
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(7); // 4 + 3 retries max
+
+    // First-wins guard: user selectScope before slow initial loadDirectory resolves is NOT overwritten
+    let resolveSlowInits!: (v: unknown) => void;
+    mockLinear.fetchInitiatives.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSlowInits = resolve;
+        }),
+    );
+    mockLinear.fetchProjectDirectory.mockResolvedValueOnce([
+      {
+        id: 'proj-a',
+        name: 'Project A',
+        description: '',
+        url: '',
+        startDate: '2026-03-01',
+        startDateResolution: null,
+        targetDate: '2026-06-30',
+        targetDateResolution: null,
+        status: 'Planned',
+        statusId: 'ps-1',
+        statusType: 'unstarted',
+        priorityVal: 0,
+        priority: 'None',
+        leadName: 'Bob',
+        leadId: 'u-2',
+        initiativeIds: [],
+        milestones: [],
+      },
+    ]);
+    const { result: raceResult } = await renderHook(() =>
+      useLinearData('tok-race', undefined, { kind: 'project', value: 'proj-a' }),
+    );
+    act(() => {
+      raceResult.current.selectScope({ kind: 'workspace', id: '' });
+    });
+    await act(async () => {
+      resolveSlowInits([
+        {
+          id: 'init-root',
+          slugId: 'I-7',
+          name: 'Root Init',
+          description: '',
+          content: '',
+          url: '',
+          status: 'Active',
+          statusType: 'started',
+          health: null,
+          priorityVal: 1,
+          priority: 'Urgent',
+          ownerName: 'Alice',
+          ownerId: 'u-1',
+          startDate: null,
+          targetDate: '2027-01-01',
+          targetDateResolution: null,
+          parentInitiativeId: null,
+        },
+      ]);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(raceResult.current.activeScope).toEqual({ kind: 'workspace', id: '' });
+  });
+
+  it('keeps loading=true across overlapping spinnerCountRef requests, guards loadDirectory with mutationEpoch, preserves hidden siblings in customOrder, and switches dayWidth per scope kind', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: vi.fn((k: string) => store.get(k) ?? null),
+      setItem: vi.fn((k: string, v: string) => void store.set(k, v)),
+      removeItem: vi.fn((k: string) => void store.delete(k)),
+    });
+
+    mockLinear.fetchInitiatives.mockResolvedValue([
+      {
+        id: 'init-root',
+        slugId: 'I-7',
+        name: 'Root Init',
+        description: '',
+        content: '',
+        url: '',
+        status: 'Active',
+        statusType: 'started',
+        health: null,
+        priorityVal: 1,
+        priority: 'Urgent',
+        ownerName: 'Alice',
+        ownerId: 'u-1',
+        startDate: null,
+        targetDate: '2027-01-01',
+        targetDateResolution: null,
+        parentInitiativeId: null,
+      },
+    ]);
+    mockLinear.fetchProjectDirectory.mockResolvedValue([
+      {
+        id: 'proj-1',
+        name: 'Project Alpha',
+        description: '',
+        url: '',
+        startDate: '2026-03-01',
+        startDateResolution: null,
+        targetDate: '2026-06-30',
+        targetDateResolution: null,
+        status: 'Planned',
+        statusId: 'ps-1',
+        statusType: 'unstarted',
+        priorityVal: 0,
+        priority: 'None',
+        leadName: 'Bob',
+        leadId: 'u-2',
+        initiativeIds: ['init-root'],
+        milestones: [],
+      },
+    ]);
+    mockLinear.fetchIssues.mockResolvedValue({
+      tasks: [
+        makeTask({ id: 'ENG-1', uuid: 'u-1', title: 'Visible First', projectId: 'proj-1' }),
+        makeTask({ id: 'ENG-2', uuid: 'u-2', title: 'Hidden Middle', projectId: 'proj-1' }),
+        makeTask({ id: 'ENG-3', uuid: 'u-3', title: 'Visible Third', projectId: 'proj-1' }),
+      ],
+      unscheduledTasks: [],
+      externalTasks: [],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      milestones: [],
+    });
+
+    const { result } = await renderHook(() => useLinearData('tok-main', undefined, 'proj-1'));
+
+    // 1. dayWidth per scope kind
+    act(() => {
+      result.current.setDayWidth(42);
+    });
+    expect(result.current.dayWidth).toBe(42);
+    await act(async () => {
+      result.current.selectScope({ kind: 'initiative', id: 'init-root' });
+    });
+    expect(result.current.dayWidth).toBe(2.5);
+    act(() => {
+      result.current.setDayWidth(1.5);
+    });
+    expect(result.current.dayWidth).toBe(1.5);
+    await act(async () => {
+      result.current.selectScope({ kind: 'project', id: 'proj-1' });
+    });
+    expect(result.current.dayWidth).toBe(42);
+    await act(async () => {
+      result.current.selectScope({ kind: 'initiative', id: 'init-root' });
+    });
+    expect(result.current.dayWidth).toBe(1.5);
+
+    // 2. Hidden-sibling applyCustomOrder preservation
+    await act(async () => {
+      result.current.selectScope({ kind: 'project', id: 'proj-1' });
+    });
+    act(() => {
+      result.current.setFilters({
+        assignee: '',
+        status: '',
+        search: 'Visible',
+        dateFrom: '',
+        dateTo: '',
+        showCompleted: true,
+      });
+    });
+    act(() => {
+      result.current.reorderTask('u-3', 'u-1', false);
+    });
+    act(() => {
+      result.current.setFilters({
+        assignee: '',
+        status: '',
+        search: '',
+        dateFrom: '',
+        dateTo: '',
+        showCompleted: true,
+      });
+    });
+    expect(result.current.rows.map((r) => r.id)).toEqual(['ENG-3', 'ENG-1', 'ENG-2']);
+    expect(result.current.displayTasks.map((t) => t.id)).toEqual(['ENG-3', 'ENG-1', 'ENG-2']);
+
+    // 3. loadDirectory mutation-epoch guard (silent refresh resolved after renameProject must not revert name)
+    await act(async () => {
+      result.current.selectScope({ kind: 'initiative', id: 'init-root' });
+    });
+    let resolveSilentDir!: (v: unknown) => void;
+    mockLinear.fetchProjectDirectory.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSilentDir = resolve;
+        }),
+    );
+    await act(async () => {
+      visibilityListener?.();
+    });
+    mockLinear.updateProjectTitle.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      await result.current.renameProject('proj-1', 'Renamed Alpha');
+    });
+    await act(async () => {
+      resolveSilentDir([
+        {
+          id: 'proj-1',
+          name: 'Stale Server Alpha',
+          description: '',
+          url: '',
+          startDate: '2026-03-01',
+          startDateResolution: null,
+          targetDate: '2026-06-30',
+          targetDateResolution: null,
+          status: 'Planned',
+          statusId: 'ps-1',
+          statusType: 'unstarted',
+          priorityVal: 0,
+          priority: 'None',
+          leadName: 'Bob',
+          leadId: 'u-2',
+          initiativeIds: ['init-root'],
+          milestones: [],
+        },
+      ]);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(result.current.projectsById.get('proj-1')?.name).toBe('Renamed Alpha');
+
+    // 4. spinnerCountRef concurrent overlap: loading stays true until both overlapping spinner calls settle
+    let resolveRefreshDir!: (v: unknown) => void;
+    mockLinear.fetchProjectDirectory.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefreshDir = resolve;
+        }),
+    );
+    let resolveIssuesFetch!: (v: unknown) => void;
+    mockLinear.fetchIssues.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveIssuesFetch = resolve;
+        }),
+    );
+
+    act(() => {
+      result.current.refresh();
+    });
+    expect(result.current.loading).toBe(true);
+
+    // Trigger a second spinner-tracked project load via selectScope on a project scope with uncached proj-2
+    await act(async () => {
+      result.current.selectScope({ kind: 'project', id: 'proj-2' });
+    });
+    expect(result.current.loading).toBe(true);
+
+    // Resolve first spinner-tracked refresh; loading must stay true while proj-2 fetchIssues is still pending
+    await act(async () => {
+      resolveRefreshDir([]);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(result.current.loading).toBe(true);
+
+    // Now resolve proj-2 fetchIssues; loading transitions to false
+    await act(async () => {
+      resolveIssuesFetch({
+        tasks: [],
+        unscheduledTasks: [],
+        externalTasks: [],
+        externalUnscheduledTasks: [],
+        projectName: 'Project 2',
+        milestones: [],
+      });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(result.current.loading).toBe(false);
   });
 });

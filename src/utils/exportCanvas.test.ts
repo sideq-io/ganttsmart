@@ -31,6 +31,14 @@ describe('computeExportPixelRatio', () => {
   it('throws combined guidance when both width and height exceed 32,768px', () => {
     expect(() => computeExportPixelRatio(40_000, 40_000)).toThrow(/Chart is too large \(40000×40000px\)/);
   });
+
+  it('throws area-only guidance when width and height are within 32,768px but area exceeds MAX_CANVAS_AREA at 0.5x', () => {
+    // 20,000 x 15,000 -> byWidth = 0.819 >= 0.5, byHeight = 1.092 >= 0.5, area = 300M > 4 * 67.1M
+    expect(() => computeExportPixelRatio(20_000, 15_000)).toThrow(
+      /Chart is too wide \(20000px\).*Zoom out to Month or Quarter/,
+    );
+    expect(() => computeExportPixelRatio(15_000, 20_000)).toThrow(/Chart is too tall \(20000px\).*Collapse some rows/);
+  });
 });
 
 describe('computePdfPageSize', () => {

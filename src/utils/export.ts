@@ -1,6 +1,6 @@
 const MAX_CANVAS_DIM = 16_384;
 const MAX_CANVAS_AREA = 16_384 * 4_096;
-/** jsPDF caps page dimensions at 14,400pt; with unit: 'px' (0.75pt/px), 10,800px is 14,400pt. */
+/** jsPDF caps page dimensions at 14,400pt; with unit: 'px' (96/72 ≈ 1.333pt/px), 10,800px is 14,400pt. */
 export const MAX_PDF_PX = 10_800;
 
 export function computeExportPixelRatio(width: number, height: number): number {

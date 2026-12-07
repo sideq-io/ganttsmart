@@ -148,6 +148,8 @@ export interface GanttRowItem {
   childCount: number;
   isExpandable: boolean;
   isExpanded: boolean;
+  /** True when active row filters forced this row open due to matching scheduled descendants */
+  isAutoExpanded?: boolean;
   isLoadingChildren?: boolean;
   /** Non-empty on issue rows; empty on initiative/project rows */
   teamId: string;

@@ -72,6 +72,20 @@ describe('column definitions', () => {
       'blocks',
     ]);
 
+    expect(COLUMN_DEFS.find((c) => c.key === 'start')).toEqual({
+      key: 'start',
+      label: 'Start',
+      pickerLabel: 'Start date',
+      defaultWidth: 104,
+      minWidth: 70,
+    });
+    expect(COLUMN_DEFS.find((c) => c.key === 'due')).toEqual({
+      key: 'due',
+      label: 'Due',
+      pickerLabel: 'Due date',
+      defaultWidth: 104,
+      minWidth: 70,
+    });
     expect(COLUMN_DEFS.find((c) => c.key === 'duration')).toEqual({
       key: 'duration',
       label: 'Duration',
@@ -238,6 +252,46 @@ describe('persistence', () => {
       localStorage.setItem('gantt_columns_id_added', '1');
       localStorage.setItem('gantt_columns', JSON.stringify(['task', 'priority']));
       expect(loadVisibleColumns()).toEqual(['task', 'priority']);
+    });
+  });
+
+  describe('widening Start and Due columns from 86px to 104px', () => {
+    it('leaves localStorage untouched when gantt_column_widths is null', () => {
+      expect(loadColumnWidths()).toEqual(DEFAULT_COLUMN_WIDTHS);
+      expect(localStorage.getItem('gantt_column_widths')).toBeNull();
+      expect(localStorage.getItem('gantt_column_widths_start_due_104')).toBeNull();
+    });
+
+    it('marks migration done when saving column widths on a fresh install so an intentional 86px sticks', () => {
+      saveColumnWidths({ ...DEFAULT_COLUMN_WIDTHS, start: 86, due: 86 });
+      expect(localStorage.getItem('gantt_column_widths_start_due_104')).toBe('1');
+      expect(loadColumnWidths().start).toBe(86);
+      expect(loadColumnWidths().due).toBe(86);
+    });
+
+    it('bumps stored 86px start/due widths to 104px once while preserving custom widths', () => {
+      localStorage.setItem(
+        'gantt_column_widths',
+        JSON.stringify({ ...DEFAULT_COLUMN_WIDTHS, start: 86, due: 86, task: 340 }),
+      );
+      expect(loadColumnWidths()).toEqual({ ...DEFAULT_COLUMN_WIDTHS, start: 104, due: 104, task: 340 });
+      expect(JSON.parse(localStorage.getItem('gantt_column_widths')!)).toMatchObject({
+        start: 104,
+        due: 104,
+        task: 340,
+      });
+      expect(localStorage.getItem('gantt_column_widths_start_due_104')).toBe('1');
+
+      // Subsequent intentional resize back to 86px sticks because migration is one-shot
+      saveColumnWidths({ ...DEFAULT_COLUMN_WIDTHS, start: 86, due: 86 });
+      expect(loadColumnWidths().start).toBe(86);
+      expect(loadColumnWidths().due).toBe(86);
+    });
+
+    it('preserves non-86 custom start/due widths during migration', () => {
+      localStorage.setItem('gantt_column_widths', JSON.stringify({ start: 75, due: 130 }));
+      expect(loadColumnWidths()).toMatchObject({ start: 75, due: 130 });
+      expect(localStorage.getItem('gantt_column_widths_start_due_104')).toBe('1');
     });
   });
 

@@ -281,7 +281,9 @@ export function useLinearData(
     showCompleted: true,
   });
 
-  const initialLoadDone = useRef(false);
+  const initialLoadAttemptedTokenRef = useRef<string | null>(null);
+  const initialLoadTokenRetriesRef = useRef(0);
+  const hasResolvedInitialScopeRef = useRef(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingMutations = useRef(0);
   const mutationEpochRef = useRef(0);
@@ -1175,6 +1177,7 @@ export function useLinearData(
       const normalized: ActiveScope =
         scope.kind === 'workspace' ? { kind: 'workspace', id: '' } : { kind: scope.kind, id: scope.id };
 
+      hasResolvedInitialScopeRef.current = true;
       activeScopeRef.current = normalized;
       setActiveScope(normalized);
       setPreferredInitiativePath(initiativePath ?? []);
@@ -1294,6 +1297,7 @@ export function useLinearData(
 
   const applyInitialScopeFromDirectory = useCallback(
     async (loadedInits: InitiativeNode[], loadedProjs: ProjectNode[], showSpinner: boolean): Promise<void> => {
+      if (hasResolvedInitialScopeRef.current) return;
       if (!loadedInits.length && !loadedProjs.length) return;
       const searchStr = buildInitialSearchString(requestedScopeRef.current);
       const savedScope = loadSavedScope();
@@ -1305,6 +1309,7 @@ export function useLinearData(
       }
 
       const resolved = resolveActiveScope(loadedInits, loadedProjs, searchStr, savedScope, savedProjectId);
+      hasResolvedInitialScopeRef.current = true;
       activeScopeRef.current = resolved;
       setActiveScope(resolved);
       const initialDayWidth = loadDayWidthForScope(resolved.kind);
@@ -3364,20 +3369,38 @@ export function useLinearData(
     [updateAllCachedTasks, updateProjectTasksInCache, pushUndoCommand, executeUndo],
   );
 
-  // Initial load when token is available
+  // Initial load when token is available; auto-recover if token rotates while initial scope is unresolved
   useEffect(() => {
-    if (!linearToken || initialLoadDone.current) return;
-    initialLoadDone.current = true;
+    if (!linearToken) return;
+    if (!initialLoadAttemptedTokenRef.current) {
+      initialLoadAttemptedTokenRef.current = linearToken;
+      (async () => {
+        try {
+          const { initiatives: loadedInits, projects: loadedProjs } = await loadDirectory();
+          await applyInitialScopeFromDirectory(loadedInits, loadedProjs, true);
+        } catch (e) {
+          setError((e as Error).message);
+        }
+      })();
+      return;
+    }
 
-    (async () => {
-      try {
-        const { initiatives: loadedInits, projects: loadedProjs } = await loadDirectory();
-        await applyInitialScopeFromDirectory(loadedInits, loadedProjs, true);
-      } catch (e) {
-        setError((e as Error).message);
-      }
-    })();
-  }, [linearToken, loadDirectory, applyInitialScopeFromDirectory]);
+    const isUnresolvedInitial =
+      activeScopeRef.current.kind === 'project' &&
+      !activeScopeRef.current.id &&
+      initiativesByIdRef.current.size === 0 &&
+      projectsByIdRef.current.size === 0;
+
+    if (
+      linearToken !== initialLoadAttemptedTokenRef.current &&
+      isUnresolvedInitial &&
+      initialLoadTokenRetriesRef.current < 3
+    ) {
+      initialLoadTokenRetriesRef.current += 1;
+      initialLoadAttemptedTokenRef.current = linearToken;
+      refresh();
+    }
+  }, [linearToken, loadDirectory, applyInitialScopeFromDirectory, refresh]);
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
 

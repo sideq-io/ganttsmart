@@ -31,8 +31,8 @@ export const COLUMN_DEFS: ColumnDef[] = [
   { key: 'task', label: 'Issue', defaultWidth: 300, minWidth: 220, required: true },
   { key: 'assignee', label: 'Assignee', defaultWidth: 128, minWidth: 90 },
   { key: 'status', label: 'Status', defaultWidth: 128, minWidth: 90 },
-  { key: 'start', label: 'Start', pickerLabel: 'Start date', defaultWidth: 86, minWidth: 70 },
-  { key: 'due', label: 'Due', pickerLabel: 'Due date', defaultWidth: 86, minWidth: 70 },
+  { key: 'start', label: 'Start', pickerLabel: 'Start date', defaultWidth: 104, minWidth: 70 },
+  { key: 'due', label: 'Due', pickerLabel: 'Due date', defaultWidth: 104, minWidth: 70 },
   { key: 'duration', label: 'Duration', defaultWidth: 80, minWidth: 68 },
   { key: 'priority', label: 'Priority', defaultWidth: 96, minWidth: 80 },
   { key: 'progress', label: 'Sub-issues', pickerLabel: 'Sub-issue progress', defaultWidth: 96, minWidth: 70 },
@@ -58,6 +58,8 @@ const WIDTHS_KEY = 'gantt_column_widths';
 // One-shot flag: the ID column became a default column, so saved selections from before
 // that get it added once. Never re-added afterwards, so hiding it sticks.
 const ID_MIGRATED_KEY = 'gantt_columns_id_added';
+// One-shot flag: Start/Due widened from 86px to 104px for multi-year dates.
+const START_DUE_WIDTH_MIGRATED_KEY = 'gantt_column_widths_start_due_104';
 
 const defByKey = new Map(COLUMN_DEFS.map((c) => [c.key, c]));
 
@@ -124,11 +126,28 @@ export function normalizeColumnWidths(widths: unknown): ColumnWidths {
   return merged;
 }
 
+function markStartDueWidthMigrated(): void {
+  try {
+    localStorage.setItem(START_DUE_WIDTH_MIGRATED_KEY, '1');
+  } catch {
+    // Storage that can be read but not written must not block returning migrated widths
+  }
+}
+
 export function loadColumnWidths(): ColumnWidths {
   try {
     const raw = localStorage.getItem(WIDTHS_KEY);
     if (!raw) return { ...DEFAULT_COLUMN_WIDTHS };
-    return normalizeColumnWidths(JSON.parse(raw));
+    const widths = normalizeColumnWidths(JSON.parse(raw));
+    if (localStorage.getItem(START_DUE_WIDTH_MIGRATED_KEY) !== '1') {
+      if (widths.start === 86 || widths.due === 86) {
+        if (widths.start === 86) widths.start = 104;
+        if (widths.due === 86) widths.due = 104;
+        saveColumnWidths(widths);
+      }
+      markStartDueWidthMigrated();
+    }
+    return widths;
   } catch {
     return { ...DEFAULT_COLUMN_WIDTHS };
   }
@@ -140,6 +159,8 @@ export function saveColumnWidths(widths: ColumnWidths): void {
   } catch {
     // Storage unavailable — widths just won't persist
   }
+  // Widths saved deliberately on a fresh install are already past the 86→104 migration
+  markStartDueWidthMigrated();
 }
 
 /** Total width of the pinned columns to the left of the timeline */

@@ -722,6 +722,7 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
     ).compare;
     expect(areGanttRowPropsEqual(base, { ...base, row: rowAClone })).toBe(true);
     expect(areGanttRowPropsEqual(base, { ...base, row: rowChangedProj })).toBe(false);
+    expect(areGanttRowPropsEqual(base, { ...base, row: { ...rowAClone, isAutoExpanded: true } })).toBe(false);
 
     // Issue row with dependency columns visible must re-render when allKnownTasks changes even if blocks/blockedBy are empty
     const issueRow = makeRow({ rowKey: 'ENG-1', kind: 'issue', blocks: [], blockedBy: [] });
@@ -763,5 +764,57 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
     expect(html).toContain('10 days');
     expect(html).not.toContain('workday');
     expect(html).toContain('Core GA');
+  });
+
+  it('uses container-aware locked chevron tooltips when toggleLocked is true', () => {
+    const issueHtml = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row: makeRow({ rowKey: 'ENG-1', kind: 'issue', isExpandable: true, isExpanded: true, childCount: 2 }),
+        showTreeGutter: true,
+        toggleLocked: true,
+        onToggleCollapse: vi.fn(),
+      }),
+    );
+    expect(issueHtml).toContain('title="Sub-issues stay expanded while filtering"');
+    expect(issueHtml).toContain('disabled=""');
+
+    const projHtml = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row: makeRow({
+          rowKey: 'proj:p-1',
+          kind: 'project',
+          isExpandable: true,
+          isExpanded: true,
+          isAutoExpanded: true,
+          childCount: 2,
+        }),
+        showTreeGutter: true,
+        toggleLocked: true,
+        onToggleCollapse: vi.fn(),
+      }),
+    );
+    expect(projHtml).toContain('title="Matching items stay expanded while filtering"');
+    expect(projHtml).toContain('disabled=""');
+
+    const initHtml = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row: makeRow({
+          rowKey: 'init:i-1',
+          kind: 'initiative',
+          isExpandable: true,
+          isExpanded: true,
+          isAutoExpanded: true,
+          childCount: 2,
+        }),
+        showTreeGutter: true,
+        toggleLocked: true,
+        onToggleCollapse: vi.fn(),
+      }),
+    );
+    expect(initHtml).toContain('title="Matching items stay expanded while filtering"');
+    expect(initHtml).toContain('disabled=""');
   });
 });

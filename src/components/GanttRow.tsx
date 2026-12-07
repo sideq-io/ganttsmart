@@ -174,6 +174,7 @@ function sameRowContent(a?: GanttRowItem, b?: GanttRowItem): boolean {
     a.childCount === b.childCount &&
     a.isExpandable === b.isExpandable &&
     a.isExpanded === b.isExpanded &&
+    a.isAutoExpanded === b.isAutoExpanded &&
     a.isLoadingChildren === b.isLoadingChildren &&
     a.progress === b.progress &&
     a.totalChildren === b.totalChildren &&
@@ -1180,7 +1181,9 @@ const GanttRow = memo(function GanttRow({
       aria-label={`${effectiveCollapsed ? 'Expand' : 'Collapse'}${effectiveChildCount > 0 ? ` ${effectiveChildCount}` : ''} ${item.kind === 'initiative' ? (effectiveChildCount === 1 ? 'child' : 'children') : item.kind === 'project' ? (effectiveChildCount === 1 ? 'issue' : 'issues') : effectiveChildCount === 1 ? 'sub-issue' : 'sub-issues'} of ${item.id}`}
       title={
         toggleLocked
-          ? 'Sub-issues stay expanded while filtering'
+          ? item.kind === 'issue'
+            ? 'Sub-issues stay expanded while filtering'
+            : 'Matching items stay expanded while filtering'
           : `${effectiveCollapsed ? 'Expand' : 'Collapse'}${effectiveChildCount > 0 ? ` ${effectiveChildCount}` : ''}`
       }
       disabled={toggleLocked}

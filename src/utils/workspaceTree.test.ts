@@ -390,5 +390,164 @@ describe('workspaceTree', () => {
       expect(res.unscheduledRows.map((r) => r.id)).toContain('OPS-2');
       expect(res.unscheduledRows.filter((r) => r.uuid === 'u-ops-2')).toHaveLength(1);
     });
+
+    it('sets isAutoExpanded under active filters for scheduled matches only, keeping collapsed/unloaded and unscheduled-only rows unlocked', () => {
+      const parentIssue = makeTask({
+        id: 'OPS-10',
+        uuid: 'u-ops-10',
+        title: 'Valve assembly',
+        totalChildren: 1,
+        projectId: 'proj-ops',
+      });
+      const subIssue = makeTask({
+        id: 'OPS-11',
+        uuid: 'u-ops-11',
+        title: 'Valve seal test',
+        parentId: 'OPS-10',
+        projectId: 'proj-ops',
+      });
+      const unschedMatch = makeTask({
+        id: 'CORE-99',
+        uuid: 'u-core-99',
+        title: 'Valve spare parts',
+        due: '',
+        startDate: null,
+        projectId: 'proj-shared',
+      });
+
+      const initUnschedOnly = makeInit({
+        id: 'init-unsched-only',
+        slugId: 'I-55',
+        name: 'Unscheduled Match Container',
+        startDate: '2026-04-01',
+        targetDate: '2026-08-01',
+        parentInitiativeId: 'init-root',
+      });
+      const projUnschedOnly = makeProject({
+        id: 'proj-unsched-only',
+        name: 'Spares Project',
+        startDate: null,
+        targetDate: null,
+        initiativeIds: ['init-unsched-only'],
+      });
+      const initSchedProjUnschedIssue = makeInit({
+        id: 'init-sched-proj-unsched-issue',
+        slugId: 'I-56',
+        name: 'Parent With Dated Proj',
+        startDate: '2026-04-01',
+        targetDate: '2026-08-01',
+        parentInitiativeId: 'init-root',
+      });
+      const projDatedUnschedIssue = makeProject({
+        id: 'proj-dated-unsched-issue',
+        name: 'Dated Project Unscheduled Hit',
+        startDate: '2026-04-01',
+        targetDate: '2026-08-01',
+        initiativeIds: ['init-sched-proj-unsched-issue'],
+      });
+      const unschedMatchDatedProj = makeTask({
+        id: 'DATED-U1',
+        uuid: 'u-dated-u1',
+        title: 'Valve gasket',
+        due: '',
+        startDate: null,
+        projectId: 'proj-dated-unsched-issue',
+      });
+
+      const extInits = new Map(initiativesById);
+      extInits.set(initUnschedOnly.id, initUnschedOnly);
+      extInits.set(initSchedProjUnschedIssue.id, initSchedProjUnschedIssue);
+      const extProjs = new Map(projectsById);
+      extProjs.set(projUnschedOnly.id, projUnschedOnly);
+      extProjs.set(projDatedUnschedIssue.id, projDatedUnschedIssue);
+
+      const tasksByProjectId = new Map([
+        ['proj-ops', makeLoaded([parentIssue, subIssue])],
+        ['proj-unsched-only', makeLoaded([], [unschedMatch])],
+        ['proj-dated-unsched-issue', makeLoaded([], [unschedMatchDatedProj])],
+        // proj-shared intentionally unloaded
+      ]);
+
+      const projUnloadedMatch = makeProject({
+        id: 'proj-unloaded-valve',
+        name: 'Valve Unloaded',
+        startDate: '2026-04-01',
+        targetDate: '2026-08-01',
+        initiativeIds: ['init-root'],
+      });
+      extProjs.set(projUnloadedMatch.id, projUnloadedMatch);
+
+      const unexpandedRes = buildWorkspaceTreeRows({
+        activeScope: { kind: 'initiative', id: 'init-root' },
+        initiativesById: extInits,
+        projectsById: extProjs,
+        tasksByProjectId,
+        expandedRowKeys: new Set(),
+        customOrder: [],
+        filters: { ...defaultFilters, search: 'valve' },
+      });
+
+      const byKey = new Map(unexpandedRes.rows.map((r) => [r.rowKey, r]));
+
+      // Scheduled descendant match auto-expands init-ops, proj-ops, and parent issue OPS-10
+      expect(byKey.get('init:init-ops')?.isExpanded).toBe(true);
+      expect(byKey.get('init:init-ops')?.isAutoExpanded).toBe(true);
+      expect(byKey.get('init:init-ops/proj:proj-ops')?.isExpanded).toBe(true);
+      expect(byKey.get('init:init-ops/proj:proj-ops')?.isAutoExpanded).toBe(true);
+      expect(byKey.get('init:init-ops/proj:proj-ops/OPS-10')?.isExpanded).toBe(true);
+      expect(byKey.get('init:init-ops/proj:proj-ops/OPS-10')?.isAutoExpanded).toBe(true);
+      expect(byKey.get('init:init-ops/proj:proj-ops/OPS-11')?.isAutoExpanded).toBe(false);
+
+      // Collapsed/unloaded matching project stays collapsed and unlocked
+      expect(byKey.get('proj:proj-unloaded-valve')?.isExpanded).toBe(false);
+      expect(byKey.get('proj:proj-unloaded-valve')?.isAutoExpanded).toBe(false);
+
+      // Scheduled project matching ONLY via an unscheduled issue stays collapsed and unlocked
+      expect(byKey.get('init:init-sched-proj-unsched-issue/proj:proj-dated-unsched-issue')?.isExpanded).toBe(false);
+      expect(byKey.get('init:init-sched-proj-unsched-issue/proj:proj-dated-unsched-issue')?.isAutoExpanded).toBe(false);
+      expect(unexpandedRes.unscheduledRows.map((r) => r.id)).toContain('DATED-U1');
+
+      // Unexpanded initiative matching ONLY via an unscheduled project/issue stays collapsed and unlocked,
+      // yet still surfaces the matched unscheduled issue in unscheduledRows!
+      expect(byKey.get('init:init-unsched-only')?.isExpanded).toBe(false);
+      expect(byKey.get('init:init-unsched-only')?.isAutoExpanded).toBe(false);
+      expect(unexpandedRes.unscheduledRows.map((r) => r.id)).toContain('CORE-99');
+
+      // When user explicitly expands the unscheduled-only initiative & project (and dated-proj), all stay open and unlocked
+      const userExpandedRes = buildWorkspaceTreeRows({
+        activeScope: { kind: 'initiative', id: 'init-root' },
+        initiativesById: extInits,
+        projectsById: extProjs,
+        tasksByProjectId,
+        expandedRowKeys: new Set([
+          'init:init-unsched-only',
+          'init:init-unsched-only/proj:proj-unsched-only',
+          'init:init-sched-proj-unsched-issue/proj:proj-dated-unsched-issue',
+        ]),
+        customOrder: [],
+        filters: { ...defaultFilters, search: 'valve' },
+      });
+      const userByKey = new Map(userExpandedRes.rows.map((r) => [r.rowKey, r]));
+      expect(userByKey.get('init:init-unsched-only')?.isExpanded).toBe(true);
+      expect(userByKey.get('init:init-unsched-only')?.isAutoExpanded).toBe(false);
+      expect(userByKey.get('init:init-sched-proj-unsched-issue/proj:proj-dated-unsched-issue')?.isExpanded).toBe(true);
+      expect(userByKey.get('init:init-sched-proj-unsched-issue/proj:proj-dated-unsched-issue')?.isAutoExpanded).toBe(
+        false,
+      );
+      expect(userExpandedRes.unscheduledRows.map((r) => r.id)).toContain('CORE-99');
+
+      // Single-project scope also marks parent issue isAutoExpanded when filtering
+      const singleProjRes = buildWorkspaceTreeRows({
+        activeScope: { kind: 'project', id: 'proj-ops' },
+        initiativesById: extInits,
+        projectsById: extProjs,
+        tasksByProjectId,
+        expandedRowKeys: new Set(),
+        customOrder: [],
+        filters: { ...defaultFilters, search: 'valve' },
+      });
+      expect(singleProjRes.rows.find((r) => r.id === 'OPS-10')?.isAutoExpanded).toBe(true);
+      expect(singleProjRes.rows.find((r) => r.id === 'OPS-11')?.isAutoExpanded).toBe(false);
+    });
   });
 });
