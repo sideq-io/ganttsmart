@@ -69,7 +69,7 @@ import { planDayOffSnap, saveScheduleSnap, type ScheduleSnap } from '@/utils/day
 import { wouldCreateDependencyCycle } from '@/utils/dependencies';
 import { isIgnoredTask } from '@/utils/issues';
 import { normalizeInitiativeStatusType, normalizeProjectStatusType } from '@/utils/scheduleState';
-import { applyCustomOrder, filterTasks, isTaskDone, reorderWithinHierarchy } from '@/utils/tasks';
+import { applyCustomOrder, filterTasks, hasActiveRowFilters, isTaskDone, reorderWithinHierarchy } from '@/utils/tasks';
 import { buildWorkspaceTreeRows, type LoadedProjectTasks } from '@/utils/workspaceTree';
 import { applyWorkflowStateToTask, findWorkflowStateForTask } from '@/utils/workflowStates';
 
@@ -159,6 +159,7 @@ interface UndoCommand {
 
 interface MutateTaskFieldParams {
   taskUuid: string;
+  debounceGroupKey?: string;
   apply: (task: Task) => Task;
   /** Reads the fields touched by `apply`, so they can be restored without touching other edits */
   fields: (task: Task) => Partial<Task>;
@@ -291,6 +292,8 @@ export function useLinearData(
 
   const initialLoadAttemptedTokenRef = useRef<string | null>(null);
   const initialLoadTokenRetriesRef = useRef(0);
+  const initialDirectoryInFlightRef = useRef(false);
+  const directoryLoadSeqRef = useRef(0);
   const hasResolvedInitialScopeRef = useRef(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingMutations = useRef(0);
@@ -298,6 +301,24 @@ export function useLinearData(
   const spinnerCountRef = useRef(0);
   const activeScopeRef = useRef<ActiveScope>(activeScope);
   activeScopeRef.current = activeScope;
+
+  const pendingTaskBasesRef = useRef<
+    Map<
+      string,
+      {
+        snapshot: Partial<Task>;
+        promotedLocalPids: Set<string>;
+        promotedExternalPids: Set<string>;
+        originalTasksByPid: Map<string, Task>;
+        token: symbol;
+      }
+    >
+  >(new Map());
+  const pendingProjectBasesRef = useRef<Map<string, { snapshot: Partial<ProjectNode>; token: symbol }>>(new Map());
+  const pendingInitiativeBasesRef = useRef<Map<string, { snapshot: Partial<InitiativeNode>; token: symbol }>>(
+    new Map(),
+  );
+  const pendingMilestoneBasesRef = useRef<Map<string, { prevTargetDate: string | null; token: symbol }>>(new Map());
 
   const initiativesByIdRef = useRef(initiativesById);
   initiativesByIdRef.current = initiativesById;
@@ -472,27 +493,62 @@ export function useLinearData(
     return list;
   }, [tasks, unscheduledTasks, externalTasks, externalUnscheduledTasks, tasksByProjectId]);
 
+  const unfilteredTreeRows = useMemo(() => {
+    const hasAnyFilter =
+      hasActiveRowFilters(filters) || !filters.showCompleted || Boolean(filters.dateFrom) || Boolean(filters.dateTo);
+    if (!hasAnyFilter) return treeResult.rows;
+    return buildWorkspaceTreeRows({
+      activeScope,
+      initiativesById,
+      projectsById,
+      tasksByProjectId,
+      loadingProjectIds,
+      expandedRowKeys,
+      customOrder,
+      filters: {
+        assignee: '',
+        status: '',
+        search: '',
+        dateFrom: '',
+        dateTo: '',
+        showCompleted: true,
+      },
+      showExternal,
+    }).rows;
+  }, [
+    filters,
+    treeResult.rows,
+    activeScope,
+    initiativesById,
+    projectsById,
+    tasksByProjectId,
+    loadingProjectIds,
+    expandedRowKeys,
+    customOrder,
+    showExternal,
+  ]);
+
   const assignees = useMemo(() => {
     const set = new Set<string>();
-    for (const r of treeResult.rows) {
+    for (const r of unfilteredTreeRows) {
       if (r.assignee) set.add(r.assignee);
     }
     for (const t of tasks) {
       if (t.assignee) set.add(t.assignee);
     }
     return [...set].sort();
-  }, [treeResult.rows, tasks]);
+  }, [unfilteredTreeRows, tasks]);
 
   const statuses = useMemo(() => {
     const set = new Set<string>();
-    for (const r of treeResult.rows) {
+    for (const r of unfilteredTreeRows) {
       if ((filters.showCompleted || !isTaskDone(r)) && r.status) set.add(r.status);
     }
     for (const t of tasks) {
       if ((filters.showCompleted || !isTaskDone(t)) && t.status) set.add(t.status);
     }
     return [...set].sort();
-  }, [treeResult.rows, tasks, filters.showCompleted]);
+  }, [unfilteredTreeRows, tasks, filters.showCompleted]);
 
   const tasksRef = useRef(tasks);
   tasksRef.current = tasks;
@@ -772,6 +828,7 @@ export function useLinearData(
       const token = linearTokenRef.current;
       if (!token) return { initiatives: [], projects: [] };
       const startEpoch = mutationEpochRef.current;
+      const seq = ++directoryLoadSeqRef.current;
 
       const [initRes, projDirRes, statusRes] = await Promise.allSettled([
         fetchInitiatives(token),
@@ -790,6 +847,13 @@ export function useLinearData(
           onAuthErrorRef.current?.();
           throw r.reason;
         }
+      }
+
+      if (directoryLoadSeqRef.current !== seq) {
+        return {
+          initiatives: [...initiativesByIdRef.current.values()],
+          projects: [...projectsByIdRef.current.values()],
+        };
       }
 
       if (options.silent && (pendingMutations.current > 0 || mutationEpochRef.current !== startEpoch)) {
@@ -847,6 +911,13 @@ export function useLinearData(
         }
       }
 
+      if (directoryLoadSeqRef.current !== seq) {
+        return {
+          initiatives: [...initiativesByIdRef.current.values()],
+          projects: [...projectsByIdRef.current.values()],
+        };
+      }
+
       if (options.silent && (pendingMutations.current > 0 || mutationEpochRef.current !== startEpoch)) {
         return {
           initiatives: [...initiativesByIdRef.current.values()],
@@ -884,18 +955,22 @@ export function useLinearData(
     [],
   );
 
-  const loadMilestonesForProjects = useCallback(async (projectIds: string[]) => {
+  const loadMilestonesForProjects = useCallback(async (projectIds: string[], options: { force?: boolean } = {}) => {
     const token = linearTokenRef.current;
     if (!token || projectIds.length === 0) return;
-    const missing = projectIds.filter((id) => !loadedMilestoneProjectIdsRef.current.has(id));
-    if (missing.length === 0) return;
-    for (const id of missing) loadedMilestoneProjectIdsRef.current.add(id);
+    const uniqueIds = [...new Set(projectIds)];
+    const targetIds = options.force
+      ? uniqueIds
+      : uniqueIds.filter((id) => !loadedMilestoneProjectIdsRef.current.has(id));
+    if (targetIds.length === 0) return;
+    const newlyAdded = targetIds.filter((id) => !loadedMilestoneProjectIdsRef.current.has(id));
+    for (const id of newlyAdded) loadedMilestoneProjectIdsRef.current.add(id);
     const startEpoch = mutationEpochRef.current;
 
     try {
-      const map = await fetchProjectMilestonesBatch(token, missing);
+      const map = await fetchProjectMilestonesBatch(token, targetIds);
       if (pendingMutations.current > 0 || mutationEpochRef.current !== startEpoch) {
-        for (const id of missing) loadedMilestoneProjectIdsRef.current.delete(id);
+        for (const id of newlyAdded) loadedMilestoneProjectIdsRef.current.delete(id);
         return;
       }
       if (map.size === 0) return;
@@ -917,7 +992,7 @@ export function useLinearData(
       });
     } catch (e) {
       // Allow retry on transient milestone fetch failure and forward auth expiry
-      for (const id of missing) loadedMilestoneProjectIdsRef.current.delete(id);
+      for (const id of newlyAdded) loadedMilestoneProjectIdsRef.current.delete(id);
       const msg = (e as Error).message || '';
       if (msg.includes('authentication expired')) {
         onAuthErrorRef.current?.();
@@ -1064,6 +1139,12 @@ export function useLinearData(
         }
         setLastSynced(new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }));
 
+        if (!options.silent && result.warnings?.length) {
+          for (const warning of result.warnings) {
+            toast(warning, 'info');
+          }
+        }
+
         if (!options.silent) {
           const teamIds = [
             ...new Set([...result.tasks, ...result.unscheduledTasks].map((t) => t.teamId).filter(Boolean)),
@@ -1161,13 +1242,28 @@ export function useLinearData(
       }
 
       try {
-        await loadDirectory({ silent: true });
+        const { initiatives: refreshedInits, projects: refreshedProjects } = await loadDirectory({ silent: true });
         if (pendingMutations.current > 0) return;
         // Refresh already-expanded project rows
         const expandedProjectIds = new Set<string>();
         for (const key of expandedRowKeysRef.current) {
           const pid = projectIdFromRowKey(key);
           if (pid) expandedProjectIds.add(pid);
+        }
+        // Refresh milestones for unexpanded direct projects (and unexpanded projects under expanded initiatives)
+        const refreshedInitMap = new Map(refreshedInits.map((i) => [i.id, i]));
+        const milestoneCandidateIds = new Set(directScopeProjectIds(scope, refreshedProjects, refreshedInitMap));
+        for (const key of expandedRowKeysRef.current) {
+          const initId = initiativeIdFromRowKey(key);
+          if (initId) {
+            for (const p of refreshedProjects) {
+              if (p.initiativeIds.includes(initId)) milestoneCandidateIds.add(p.id);
+            }
+          }
+        }
+        const unexpandedDirectIds = [...milestoneCandidateIds].filter((pid) => !expandedProjectIds.has(pid));
+        if (unexpandedDirectIds.length > 0) {
+          await loadMilestonesForProjects(unexpandedDirectIds, { force: true });
         }
         for (const pid of expandedProjectIds) {
           if (pendingMutations.current > 0) return;
@@ -1177,7 +1273,7 @@ export function useLinearData(
         // Handled inside loadDirectory / loadProjectIssuesIntoCache
       }
     },
-    [loadDirectory, loadProjectIssuesIntoCache],
+    [loadDirectory, loadProjectIssuesIntoCache, loadMilestonesForProjects],
   );
 
   const selectScope = useCallback(
@@ -1403,6 +1499,7 @@ export function useLinearData(
   const mutateTaskField = useCallback(
     async ({
       taskUuid,
+      debounceGroupKey,
       apply,
       fields,
       validate,
@@ -1488,27 +1585,41 @@ export function useLinearData(
         }
       }
 
-      const snapshot = fields(foundTask);
+      const currentSnapshot = fields(foundTask);
+      const existingBase = debounceGroupKey ? pendingTaskBasesRef.current.get(debounceGroupKey) : undefined;
+      const snapshot: Partial<Task> = existingBase ? { ...currentSnapshot, ...existingBase.snapshot } : currentSnapshot;
+      const baseTask: Task = existingBase ? { ...foundTask, ...snapshot } : foundTask;
       const appliedTask = apply(foundTask);
       const appliedFields = fields(appliedTask);
 
       // Record per-cache unscheduled status before applying so rollback restores each cache accurately
-      const promotedLocalPids = new Set<string>();
-      const promotedExternalPids = new Set<string>();
-      const originalTasksByPid = new Map<string, Task>();
+      const promotedLocalPids = new Set<string>(existingBase?.promotedLocalPids);
+      const promotedExternalPids = new Set<string>(existingBase?.promotedExternalPids);
+      const originalTasksByPid = new Map<string, Task>(existingBase?.originalTasksByPid);
       if (promoteUnscheduled) {
         for (const [pid, loaded] of tasksByProjectIdRef.current.entries()) {
           const uLocal = loaded.unscheduledTasks.find((t) => t.uuid === taskUuid);
           if (uLocal) {
             promotedLocalPids.add(pid);
-            originalTasksByPid.set(pid, uLocal);
+            if (!originalTasksByPid.has(pid)) originalTasksByPid.set(pid, uLocal);
           }
           const uExt = loaded.externalUnscheduledTasks.find((t) => t.uuid === taskUuid);
           if (uExt) {
             promotedExternalPids.add(pid);
-            originalTasksByPid.set(`${pid}:ext`, uExt);
+            if (!originalTasksByPid.has(`${pid}:ext`)) originalTasksByPid.set(`${pid}:ext`, uExt);
           }
         }
+      }
+
+      const opToken = Symbol();
+      if (debounceGroupKey) {
+        pendingTaskBasesRef.current.set(debounceGroupKey, {
+          snapshot,
+          promotedLocalPids,
+          promotedExternalPids,
+          originalTasksByPid,
+          token: opToken,
+        });
       }
 
       const applyToCollection = () => {
@@ -1614,6 +1725,9 @@ export function useLinearData(
       pendingMutations.current++;
       try {
         await persist();
+        if (debounceGroupKey && pendingTaskBasesRef.current.get(debounceGroupKey)?.token === opToken) {
+          pendingTaskBasesRef.current.delete(debounceGroupKey);
+        }
         if (scopeKeyString(activeScopeRef.current) !== originScopeKey) return false;
         const undoId = nextUndoId();
         pushUndoCommand({
@@ -1621,7 +1735,7 @@ export function useLinearData(
           targetKey: `task:${taskUuid}`,
           label: `${foundTask.id} ${undoLabel}`,
           revertLocal: revertCollection,
-          revertPersist: undoPersist ? () => undoPersist(foundTask!) : null,
+          revertPersist: undoPersist ? () => undoPersist(baseTask) : null,
           rollbackRevert: applyToCollection,
         });
         toast(successMessage, 'success', {
@@ -1633,6 +1747,9 @@ export function useLinearData(
         return true;
       } catch (e) {
         if (e instanceof DebounceCancelled) return false;
+        if (debounceGroupKey && pendingTaskBasesRef.current.get(debounceGroupKey)?.token === opToken) {
+          pendingTaskBasesRef.current.delete(debounceGroupKey);
+        }
         revertCollection();
         const msg = (e as Error).message || '';
         if (msg.includes('authentication expired')) {
@@ -1653,6 +1770,7 @@ export function useLinearData(
   const mutateProjectField = useCallback(
     async ({
       projectId,
+      debounceGroupKey,
       apply,
       fields,
       validate,
@@ -1664,11 +1782,12 @@ export function useLinearData(
       onRetry,
     }: {
       projectId: string;
+      debounceGroupKey?: string;
       apply: (proj: ProjectNode) => ProjectNode;
       fields: (proj: ProjectNode) => Partial<ProjectNode>;
       validate?: (proj: ProjectNode) => string | null;
       persist: () => Promise<void>;
-      undoPersist?: ((proj: ProjectNode) => Promise<void>) | null;
+      undoPersist?: ((proj: ProjectNode, snapshot: Partial<ProjectNode>) => Promise<void>) | null;
       successMessage: string;
       undoLabel: string;
       failureMessage: string;
@@ -1685,8 +1804,18 @@ export function useLinearData(
         }
       }
 
-      const snapshot = fields(proj);
+      const currentSnapshot = fields(proj);
+      const existingBase = debounceGroupKey ? pendingProjectBasesRef.current.get(debounceGroupKey) : undefined;
+      const snapshot: Partial<ProjectNode> = existingBase
+        ? { ...currentSnapshot, ...existingBase.snapshot }
+        : currentSnapshot;
+      const baseProj: ProjectNode = existingBase ? { ...proj, ...snapshot } : proj;
       const applied = fields(apply(proj));
+
+      const opToken = Symbol();
+      if (debounceGroupKey) {
+        pendingProjectBasesRef.current.set(debounceGroupKey, { snapshot, token: opToken });
+      }
 
       const applyLocal = () => {
         setProjectsById((prev) => {
@@ -1714,6 +1843,9 @@ export function useLinearData(
       pendingMutations.current++;
       try {
         await persist();
+        if (debounceGroupKey && pendingProjectBasesRef.current.get(debounceGroupKey)?.token === opToken) {
+          pendingProjectBasesRef.current.delete(debounceGroupKey);
+        }
         if (scopeKeyString(activeScopeRef.current) !== originScopeKey) return false;
         const undoId = nextUndoId();
         pushUndoCommand({
@@ -1721,7 +1853,7 @@ export function useLinearData(
           targetKey: `project:${projectId}`,
           label: `${proj.name} ${undoLabel}`,
           revertLocal,
-          revertPersist: undoPersist ? () => undoPersist(proj) : null,
+          revertPersist: undoPersist ? () => undoPersist(baseProj, snapshot) : null,
           rollbackRevert: applyLocal,
         });
         toast(successMessage, 'success', {
@@ -1731,6 +1863,9 @@ export function useLinearData(
         return true;
       } catch (e) {
         if (e instanceof DebounceCancelled) return false;
+        if (debounceGroupKey && pendingProjectBasesRef.current.get(debounceGroupKey)?.token === opToken) {
+          pendingProjectBasesRef.current.delete(debounceGroupKey);
+        }
         revertLocal();
         const msg = (e as Error).message || '';
         if (msg.includes('authentication expired')) {
@@ -1751,6 +1886,7 @@ export function useLinearData(
   const mutateInitiativeField = useCallback(
     async ({
       initiativeId,
+      debounceGroupKey,
       apply,
       fields,
       validate,
@@ -1762,11 +1898,12 @@ export function useLinearData(
       onRetry,
     }: {
       initiativeId: string;
+      debounceGroupKey?: string;
       apply: (init: InitiativeNode) => InitiativeNode;
       fields: (init: InitiativeNode) => Partial<InitiativeNode>;
       validate?: (init: InitiativeNode) => string | null;
       persist: () => Promise<void>;
-      undoPersist?: ((init: InitiativeNode) => Promise<void>) | null;
+      undoPersist?: ((init: InitiativeNode, snapshot: Partial<InitiativeNode>) => Promise<void>) | null;
       successMessage: string;
       undoLabel: string;
       failureMessage: string;
@@ -1783,8 +1920,18 @@ export function useLinearData(
         }
       }
 
-      const snapshot = fields(init);
+      const currentSnapshot = fields(init);
+      const existingBase = debounceGroupKey ? pendingInitiativeBasesRef.current.get(debounceGroupKey) : undefined;
+      const snapshot: Partial<InitiativeNode> = existingBase
+        ? { ...currentSnapshot, ...existingBase.snapshot }
+        : currentSnapshot;
+      const baseInit: InitiativeNode = existingBase ? { ...init, ...snapshot } : init;
       const applied = fields(apply(init));
+
+      const opToken = Symbol();
+      if (debounceGroupKey) {
+        pendingInitiativeBasesRef.current.set(debounceGroupKey, { snapshot, token: opToken });
+      }
 
       const applyLocal = () => {
         setInitiativesById((prev) => {
@@ -1812,6 +1959,9 @@ export function useLinearData(
       pendingMutations.current++;
       try {
         await persist();
+        if (debounceGroupKey && pendingInitiativeBasesRef.current.get(debounceGroupKey)?.token === opToken) {
+          pendingInitiativeBasesRef.current.delete(debounceGroupKey);
+        }
         if (scopeKeyString(activeScopeRef.current) !== originScopeKey) return false;
         const undoId = nextUndoId();
         pushUndoCommand({
@@ -1819,7 +1969,7 @@ export function useLinearData(
           targetKey: `initiative:${initiativeId}`,
           label: `${init.name} ${undoLabel}`,
           revertLocal,
-          revertPersist: undoPersist ? () => undoPersist(init) : null,
+          revertPersist: undoPersist ? () => undoPersist(baseInit, snapshot) : null,
           rollbackRevert: applyLocal,
         });
         toast(successMessage, 'success', {
@@ -1829,6 +1979,9 @@ export function useLinearData(
         return true;
       } catch (e) {
         if (e instanceof DebounceCancelled) return false;
+        if (debounceGroupKey && pendingInitiativeBasesRef.current.get(debounceGroupKey)?.token === opToken) {
+          pendingInitiativeBasesRef.current.delete(debounceGroupKey);
+        }
         revertLocal();
         const msg = (e as Error).message || '';
         if (msg.includes('authentication expired')) {
@@ -1850,6 +2003,7 @@ export function useLinearData(
     async (taskUuid: string, newDueDate: string): Promise<boolean> =>
       mutateTaskField({
         taskUuid,
+        debounceGroupKey: `task-due:${taskUuid}`,
         promoteUnscheduled: true,
         validate: (t) => (t.startDate && newDueDate < t.startDate ? 'Due date cannot be before start date' : null),
         apply: (t) => ({ ...t, due: newDueDate, isDueImplicit: undefined }),
@@ -1873,6 +2027,7 @@ export function useLinearData(
     async (taskUuid: string, newStartDate: string | null): Promise<boolean> =>
       mutateTaskField({
         taskUuid,
+        debounceGroupKey: `task-start:${taskUuid}`,
         promoteUnscheduled: false,
         validate: (t) => (newStartDate && t.due && newStartDate > t.due ? 'Start date cannot be after due date' : null),
         apply: (t) => ({ ...t, startDate: newStartDate }),
@@ -1895,6 +2050,7 @@ export function useLinearData(
     async (taskUuid: string, newDueDate: string, newStartDate: string | null): Promise<boolean> =>
       mutateTaskField({
         taskUuid,
+        debounceGroupKey: `task-schedule:${taskUuid}`,
         promoteUnscheduled: true,
         validate: () => (newStartDate && newStartDate > newDueDate ? 'Start date cannot be after due date' : null),
         apply: (t) => ({ ...t, due: newDueDate, startDate: newStartDate, isDueImplicit: undefined }),
@@ -1922,6 +2078,7 @@ export function useLinearData(
       if (row.kind === 'project') {
         return mutateProjectField({
           projectId: row.uuid,
+          debounceGroupKey: `project:${row.uuid}`,
           validate: (p) => (p.startDate && newDueDate < p.startDate ? 'Target date cannot be before start date' : null),
           apply: (p) => ({ ...p, targetDate: newDueDate, targetDateResolution: null }),
           fields: (p) => ({ targetDate: p.targetDate, targetDateResolution: p.targetDateResolution }),
@@ -1930,8 +2087,9 @@ export function useLinearData(
               targetDate: newDueDate,
               targetDateResolution: null,
             }),
-          undoPersist: (p) =>
+          undoPersist: (p, snap) =>
             updateProjectSchedule(linearTokenRef.current, row.uuid, {
+              ...('startDate' in snap ? { startDate: p.startDate, startDateResolution: p.startDateResolution } : {}),
               targetDate: p.targetDate,
               targetDateResolution: p.targetDateResolution,
             }),
@@ -1943,6 +2101,7 @@ export function useLinearData(
       }
       return mutateInitiativeField({
         initiativeId: row.uuid,
+        debounceGroupKey: `initiative:${row.uuid}`,
         validate: (i) => (i.startDate && newDueDate < i.startDate ? 'Target date cannot be before start date' : null),
         apply: (i) => ({ ...i, targetDate: newDueDate, targetDateResolution: null }),
         fields: (i) => ({ targetDate: i.targetDate, targetDateResolution: i.targetDateResolution }),
@@ -1951,8 +2110,9 @@ export function useLinearData(
             targetDate: newDueDate,
             targetDateResolution: null,
           }),
-        undoPersist: (i) =>
+        undoPersist: (i, snap) =>
           updateInitiativeSchedule(linearTokenRef.current, row.uuid, {
+            ...('startDate' in snap ? { startDate: i.startDate } : {}),
             targetDate: i.targetDate,
             targetDateResolution: i.targetDateResolution,
           }),
@@ -1971,6 +2131,7 @@ export function useLinearData(
       if (row.kind === 'project') {
         return mutateProjectField({
           projectId: row.uuid,
+          debounceGroupKey: `project:${row.uuid}`,
           validate: (p) =>
             newStartDate && p.targetDate && newStartDate > p.targetDate
               ? 'Start date cannot be after target date'
@@ -1982,10 +2143,13 @@ export function useLinearData(
               startDate: newStartDate,
               startDateResolution: null,
             }),
-          undoPersist: (p) =>
+          undoPersist: (p, snap) =>
             updateProjectSchedule(linearTokenRef.current, row.uuid, {
               startDate: p.startDate,
               startDateResolution: p.startDateResolution,
+              ...('targetDate' in snap
+                ? { targetDate: p.targetDate, targetDateResolution: p.targetDateResolution }
+                : {}),
             }),
           successMessage: newStartDate ? 'Start date updated' : 'Start date cleared',
           undoLabel: 'start date',
@@ -1995,12 +2159,17 @@ export function useLinearData(
       }
       return mutateInitiativeField({
         initiativeId: row.uuid,
+        debounceGroupKey: `initiative:${row.uuid}`,
         validate: (i) =>
           newStartDate && i.targetDate && newStartDate > i.targetDate ? 'Start date cannot be after target date' : null,
         apply: (i) => ({ ...i, startDate: newStartDate }),
         fields: (i) => ({ startDate: i.startDate }),
         persist: () => updateInitiativeSchedule(linearTokenRef.current, row.uuid, { startDate: newStartDate }),
-        undoPersist: (i) => updateInitiativeSchedule(linearTokenRef.current, row.uuid, { startDate: i.startDate }),
+        undoPersist: (i, snap) =>
+          updateInitiativeSchedule(linearTokenRef.current, row.uuid, {
+            startDate: i.startDate,
+            ...('targetDate' in snap ? { targetDate: i.targetDate, targetDateResolution: i.targetDateResolution } : {}),
+          }),
         successMessage: newStartDate ? 'Start date updated' : 'Start date cleared',
         undoLabel: 'start date',
         failureMessage: 'Failed to update initiative start date',
@@ -2020,6 +2189,7 @@ export function useLinearData(
       if (row.kind === 'project') {
         return mutateProjectField({
           projectId: row.uuid,
+          debounceGroupKey: `project:${row.uuid}`,
           validate: () => (newStartDate && newStartDate > newDueDate ? 'Start date cannot be after target date' : null),
           apply: (p) => ({
             ...p,
@@ -2056,6 +2226,7 @@ export function useLinearData(
       }
       return mutateInitiativeField({
         initiativeId: row.uuid,
+        debounceGroupKey: `initiative:${row.uuid}`,
         validate: () => (newStartDate && newStartDate > newDueDate ? 'Start date cannot be after target date' : null),
         apply: (i) => ({
           ...i,
@@ -2254,7 +2425,10 @@ export function useLinearData(
       }
       if (!ownerProjectId || !milestone) return;
 
-      const prevTargetDate = milestone.targetDate;
+      const existingBase = pendingMilestoneBasesRef.current.get(milestoneId);
+      const prevTargetDate = existingBase ? existingBase.prevTargetDate : milestone.targetDate;
+      const opToken = Symbol();
+      pendingMilestoneBasesRef.current.set(milestoneId, { prevTargetDate, token: opToken });
       const setLocalMilestone = (targetDate: string | null) => {
         setProjectsById((prev) => {
           const cur = prev.get(ownerProjectId!);
@@ -2275,6 +2449,9 @@ export function useLinearData(
       pendingMutations.current++;
       try {
         await updateMilestoneTargetDate(token, milestoneId, newTargetDate);
+        if (pendingMilestoneBasesRef.current.get(milestoneId)?.token === opToken) {
+          pendingMilestoneBasesRef.current.delete(milestoneId);
+        }
         if (scopeKeyString(activeScopeRef.current) !== originScopeKey) return;
         const undoId = nextUndoId();
         pushUndoCommand({
@@ -2291,6 +2468,9 @@ export function useLinearData(
         });
       } catch (e) {
         if (e instanceof DebounceCancelled) return;
+        if (pendingMilestoneBasesRef.current.get(milestoneId)?.token === opToken) {
+          pendingMilestoneBasesRef.current.delete(milestoneId);
+        }
         setLocalMilestone(prevTargetDate);
         const msg = (e as Error).message || '';
         if (msg.includes('authentication expired')) {
@@ -3378,16 +3558,37 @@ export function useLinearData(
     if (!linearToken) return;
     if (!initialLoadAttemptedTokenRef.current) {
       initialLoadAttemptedTokenRef.current = linearToken;
+      initialDirectoryInFlightRef.current = true;
       (async () => {
         try {
           const { initiatives: loadedInits, projects: loadedProjs } = await loadDirectory();
           await applyInitialScopeFromDirectory(loadedInits, loadedProjs, true);
         } catch (e) {
           setError((e as Error).message);
+        } finally {
+          initialDirectoryInFlightRef.current = false;
+          const unresolvedAfter = isUnresolvedInitialScope(
+            activeScopeRef.current,
+            initiativesByIdRef.current,
+            projectsByIdRef.current,
+          );
+          const latestToken = linearTokenRef.current;
+          if (
+            unresolvedAfter &&
+            latestToken &&
+            latestToken !== initialLoadAttemptedTokenRef.current &&
+            initialLoadTokenRetriesRef.current < 3
+          ) {
+            initialLoadTokenRetriesRef.current += 1;
+            initialLoadAttemptedTokenRef.current = latestToken;
+            refresh();
+          }
         }
       })();
       return;
     }
+
+    if (initialDirectoryInFlightRef.current) return;
 
     const isUnresolvedInitial = isUnresolvedInitialScope(
       activeScopeRef.current,

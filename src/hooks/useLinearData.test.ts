@@ -3488,3 +3488,499 @@ describe('useLinearData initiatives, lazy loading, and project/initiative mutati
     expect(result.current.loading).toBe(false);
   });
 });
+
+describe('IT-196 useLinearData hardening', () => {
+  beforeEach(() => {
+    setupDom();
+    toastMocks.clear();
+    vi.clearAllMocks();
+
+    mockLinear.fetchProjects.mockResolvedValue([{ id: 'proj-1', name: 'Project Alpha' }]);
+    mockLinear.fetchInitiatives.mockResolvedValue([]);
+    mockLinear.fetchProjectDirectory.mockResolvedValue([]);
+    mockLinear.fetchProjectStatuses.mockResolvedValue([]);
+    mockLinear.fetchProjectMilestonesBatch.mockResolvedValue(new Map());
+    mockLinear.fetchProjectExternalLinks.mockResolvedValue({ url: null, externalLinks: [] });
+    mockLinear.fetchEntityExternalLinks.mockResolvedValue({ url: null, externalLinks: [] });
+    mockLinear.fetchWorkflowStates.mockResolvedValue(mockWorkflowStates);
+    mockLinear.fetchAssignableUsers.mockResolvedValue([]);
+    mockLinear.updateIssueDueDate.mockResolvedValue(undefined);
+    mockLinear.updateProjectSchedule.mockResolvedValue(undefined);
+    mockLinear.updateInitiativeSchedule.mockResolvedValue(undefined);
+    mockLinear.updateMilestoneTargetDate.mockResolvedValue(undefined);
+  });
+
+  afterEach(async () => {
+    for (const u of activeUnmounts) await u();
+    activeUnmounts.length = 0;
+    vi.unstubAllGlobals();
+  });
+
+  it('surfaces non-blocking warning toasts from fetchIssues on non-silent loads only', async () => {
+    mockLinear.fetchIssues.mockResolvedValueOnce({
+      tasks: [makeTask({ id: 'ENG-1', uuid: 'u-1', title: 'Task 1' })],
+      unscheduledTasks: [],
+      externalTasks: [],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      milestones: [],
+      warnings: ['Some issue dependencies and sub-issue progress could not be loaded.'],
+    });
+
+    await renderHook(() => useLinearData('token-123'));
+    expect(toastMocks.toast).toHaveBeenCalledWith(
+      'Some issue dependencies and sub-issue progress could not be loaded.',
+      'info',
+    );
+
+    toastMocks.toast.mockClear();
+    mockLinear.fetchIssues.mockResolvedValueOnce({
+      tasks: [makeTask({ id: 'ENG-1', uuid: 'u-1', title: 'Task 1' })],
+      unscheduledTasks: [],
+      externalTasks: [],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      milestones: [],
+      warnings: ['Some issue dependencies and sub-issue progress could not be loaded.'],
+    });
+
+    await act(async () => {
+      visibilityListener?.();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(toastMocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('preserves pre-debounce base snapshot across rapid edits (DebounceCancelled) for undo and rollback', async () => {
+    mockLinear.fetchInitiatives.mockResolvedValue([
+      {
+        id: 'init-1',
+        slugId: 'I-1',
+        name: 'Init 1',
+        description: '',
+        content: '',
+        url: '',
+        status: 'Active',
+        statusType: 'started',
+        health: null,
+        priorityVal: 1,
+        priority: 'Urgent',
+        ownerName: 'Alice',
+        ownerId: 'u-1',
+        startDate: '2026-01-01',
+        targetDate: '2026-12-31',
+        targetDateResolution: null,
+        parentInitiativeId: null,
+      },
+    ]);
+    mockLinear.fetchProjectDirectory.mockResolvedValue([
+      {
+        id: 'proj-1',
+        name: 'Project Alpha',
+        description: '',
+        url: '',
+        startDate: '2026-03-01',
+        startDateResolution: null,
+        targetDate: '2026-06-30',
+        targetDateResolution: null,
+        status: 'Planned',
+        statusId: 'ps-1',
+        statusType: 'unstarted',
+        priorityVal: 0,
+        priority: 'None',
+        leadName: 'Bob',
+        leadId: 'u-2',
+        initiativeIds: ['init-1'],
+        milestones: [{ id: 'm-1', name: 'M1', targetDate: '2026-04-15' }],
+      },
+    ]);
+    mockLinear.fetchIssues.mockResolvedValue({
+      tasks: [makeTask({ id: 'ENG-1', uuid: 'u-1', title: 'Task 1', due: '2026-03-05', startDate: '2026-03-01' })],
+      unscheduledTasks: [],
+      externalTasks: [],
+      externalUnscheduledTasks: [],
+      projectName: 'Project Alpha',
+      milestones: [{ id: 'm-1', name: 'M1', targetDate: '2026-04-15' }],
+    });
+
+    const { result } = await renderHook(() => useLinearData('token-123', undefined, 'proj-1'));
+
+    // 1. Issue reschedule: Call 1 cancelled with DebounceCancelled, Call 2 succeeds -> Undo restores original '2026-03-05'
+    let rejectFirstDue!: (e: unknown) => void;
+    mockLinear.updateIssueDueDate
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_res, rej) => {
+            rejectFirstDue = rej;
+          }),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    let p1!: Promise<boolean>;
+    let p2!: Promise<boolean>;
+    await act(async () => {
+      p1 = result.current.reschedule('u-1', '2026-03-08');
+      await Promise.resolve();
+    });
+    expect(result.current.tasks[0].due).toBe('2026-03-08');
+
+    await act(async () => {
+      p2 = result.current.reschedule('u-1', '2026-03-12');
+      rejectFirstDue(new DebounceCancelled());
+      expect(await p1).toBe(false);
+      expect(await p2).toBe(true);
+    });
+    expect(result.current.tasks[0].due).toBe('2026-03-12');
+
+    mockLinear.updateIssueDueDate.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      expect(await result.current.undo()).toBe(true);
+    });
+    expect(result.current.tasks[0].due).toBe('2026-03-05');
+    expect(mockLinear.updateIssueDueDate).toHaveBeenLastCalledWith('token-123', 'u-1', '2026-03-05');
+
+    // 2. Issue reschedule: Call 1 cancelled, Call 2 FAILS -> rollback restores original '2026-03-05', NOT '2026-03-08'
+    let rejectFirstFail!: (e: unknown) => void;
+    mockLinear.updateIssueDueDate
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_res, rej) => {
+            rejectFirstFail = rej;
+          }),
+      )
+      .mockRejectedValueOnce(new Error('500 Server Error'));
+
+    await act(async () => {
+      p1 = result.current.reschedule('u-1', '2026-03-09');
+      await Promise.resolve();
+    });
+    await act(async () => {
+      p2 = result.current.reschedule('u-1', '2026-03-15');
+      rejectFirstFail(new DebounceCancelled());
+      expect(await p1).toBe(false);
+      expect(await p2).toBe(false);
+    });
+    expect(result.current.tasks[0].due).toBe('2026-03-05');
+
+    // 3. Project rescheduleNode: rapid edit + DebounceCancelled preserves '2026-06-30' for Undo
+    let rejectProj1!: (e: unknown) => void;
+    mockLinear.updateProjectSchedule
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_res, rej) => {
+            rejectProj1 = rej;
+          }),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    await act(async () => {
+      p1 = result.current.rescheduleNode({ kind: 'project', uuid: 'proj-1' }, '2026-07-05');
+      await Promise.resolve();
+    });
+    await act(async () => {
+      p2 = result.current.rescheduleNode({ kind: 'project', uuid: 'proj-1' }, '2026-07-15');
+      rejectProj1(new DebounceCancelled());
+      expect(await p1).toBe(false);
+      expect(await p2).toBe(true);
+    });
+    mockLinear.updateProjectSchedule.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      expect(await result.current.undo()).toBe(true);
+    });
+    expect(result.current.projectsById.get('proj-1')?.targetDate).toBe('2026-06-30');
+
+    // 4. Milestone drag: rapid edit + DebounceCancelled preserves '2026-04-15' for rollback
+    let rejectMs1!: (e: unknown) => void;
+    mockLinear.updateMilestoneTargetDate
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_res, rej) => {
+            rejectMs1 = rej;
+          }),
+      )
+      .mockRejectedValueOnce(new Error('500 Down'));
+
+    let msP1!: Promise<void>;
+    let msP2!: Promise<void>;
+    await act(async () => {
+      msP1 = result.current.updateMilestoneDate('m-1', '2026-04-20');
+      await Promise.resolve();
+    });
+    await act(async () => {
+      msP2 = result.current.updateMilestoneDate('m-1', '2026-04-25');
+      rejectMs1(new DebounceCancelled());
+      await msP1;
+      await msP2;
+    });
+    expect(result.current.projectsById.get('proj-1')?.milestones[0]?.targetDate).toBe('2026-04-15');
+  });
+
+  it('computes assignees and statuses from unfiltered tree/tasks in Initiative and Workspace views', async () => {
+    mockLinear.fetchInitiatives.mockResolvedValue([
+      {
+        id: 'init-root',
+        slugId: 'I-1',
+        name: 'Root Init',
+        description: '',
+        content: '',
+        url: '',
+        status: 'Active',
+        statusType: 'started',
+        health: null,
+        priorityVal: 1,
+        priority: 'Urgent',
+        ownerName: 'Alice',
+        ownerId: 'u-1',
+        startDate: '2026-01-01',
+        targetDate: '2026-12-31',
+        targetDateResolution: null,
+        parentInitiativeId: null,
+      },
+    ]);
+    mockLinear.fetchProjectDirectory.mockResolvedValue([
+      {
+        id: 'proj-a',
+        name: 'Project A',
+        description: '',
+        url: '',
+        startDate: '2026-03-01',
+        startDateResolution: null,
+        targetDate: '2026-06-30',
+        targetDateResolution: null,
+        status: 'In Progress',
+        statusId: 'ps-1',
+        statusType: 'started',
+        priorityVal: 0,
+        priority: 'None',
+        leadName: 'Bob',
+        leadId: 'u-2',
+        initiativeIds: ['init-root'],
+        milestones: [],
+      },
+      {
+        id: 'proj-b',
+        name: 'Project B',
+        description: '',
+        url: '',
+        startDate: '2026-03-01',
+        startDateResolution: null,
+        targetDate: '2026-06-30',
+        targetDateResolution: null,
+        status: 'Planned',
+        statusId: 'ps-2',
+        statusType: 'unstarted',
+        priorityVal: 0,
+        priority: 'None',
+        leadName: 'Charlie',
+        leadId: 'u-3',
+        initiativeIds: ['init-root'],
+        milestones: [],
+      },
+    ]);
+
+    const { result } = await renderHook(() =>
+      useLinearData('token-123', undefined, { kind: 'initiative', value: 'init-root' }),
+    );
+
+    expect(result.current.assignees).toEqual(['Bob', 'Charlie']);
+    expect(result.current.statuses).toEqual(['In Progress', 'Planned']);
+
+    act(() => {
+      result.current.setFilters({
+        assignee: 'Bob',
+        status: '',
+        search: '',
+        dateFrom: '',
+        dateTo: '',
+        showCompleted: true,
+      });
+    });
+
+    expect(result.current.rows.map((r) => r.title)).toEqual(['Project A']);
+    // Unfiltered options remain intact!
+    expect(result.current.assignees).toEqual(['Bob', 'Charlie']);
+    expect(result.current.statuses).toEqual(['In Progress', 'Planned']);
+  });
+
+  it('refreshes milestones for unexpanded direct projects during silentRefresh', async () => {
+    mockLinear.fetchInitiatives.mockResolvedValue([
+      {
+        id: 'init-root',
+        slugId: 'I-1',
+        name: 'Root Init',
+        description: '',
+        content: '',
+        url: '',
+        status: 'Active',
+        statusType: 'started',
+        health: null,
+        priorityVal: 1,
+        priority: 'Urgent',
+        ownerName: 'Alice',
+        ownerId: 'u-1',
+        startDate: '2026-01-01',
+        targetDate: '2026-12-31',
+        targetDateResolution: null,
+        parentInitiativeId: null,
+      },
+    ]);
+    mockLinear.fetchProjectDirectory.mockResolvedValue([
+      {
+        id: 'proj-direct',
+        name: 'Direct Project',
+        description: '',
+        url: '',
+        startDate: '2026-03-01',
+        startDateResolution: null,
+        targetDate: '2026-06-30',
+        targetDateResolution: null,
+        status: 'Planned',
+        statusId: 'ps-1',
+        statusType: 'unstarted',
+        priorityVal: 0,
+        priority: 'None',
+        leadName: 'Bob',
+        leadId: 'u-2',
+        initiativeIds: ['init-root'],
+        milestones: [],
+      },
+    ]);
+    mockLinear.fetchProjectMilestonesBatch.mockResolvedValueOnce(
+      new Map([
+        [
+          'proj-direct',
+          {
+            startDate: '2026-03-01',
+            targetDate: '2026-06-30',
+            milestones: [{ id: 'ms-1', name: 'Initial MS', targetDate: '2026-05-01' }],
+          },
+        ],
+      ]),
+    );
+
+    const { result } = await renderHook(() =>
+      useLinearData('token-123', undefined, { kind: 'initiative', value: 'init-root' }),
+    );
+    expect(result.current.projectsById.get('proj-direct')?.milestones.map((m) => m.name)).toEqual(['Initial MS']);
+
+    // Silent refresh updates milestone even though proj-direct is NOT expanded
+    mockLinear.fetchProjectMilestonesBatch.mockResolvedValueOnce(
+      new Map([
+        [
+          'proj-direct',
+          {
+            startDate: '2026-03-01',
+            targetDate: '2026-06-30',
+            milestones: [{ id: 'ms-1', name: 'Updated MS', targetDate: '2026-05-15' }],
+          },
+        ],
+      ]),
+    );
+    await act(async () => {
+      visibilityListener?.();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mockLinear.fetchProjectMilestonesBatch).toHaveBeenCalledTimes(2);
+    expect(result.current.projectsById.get('proj-direct')?.milestones.map((m) => m.name)).toEqual(['Updated MS']);
+  });
+
+  it('guards concurrent initial loadDirectory runs when token rotates mid-flight and ignores stale directory overwrites', async () => {
+    let resolveInits!: (v: unknown) => void;
+    let rejectInits!: (e: Error) => void;
+    mockLinear.fetchInitiatives.mockImplementationOnce(
+      () =>
+        new Promise((res, rej) => {
+          resolveInits = res;
+          rejectInits = rej;
+        }),
+    );
+    mockLinear.fetchProjectDirectory.mockResolvedValue([]);
+
+    const { rerender } = await renderHookWithProp<string, ReturnType<typeof useLinearData>>(
+      (tok) => useLinearData(tok, undefined, { kind: 'initiative', value: 'init-root' }),
+      'tok-0',
+    );
+    expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(1);
+
+    // Token rotates while initial loadDirectory is STILL in flight -> must NOT launch a concurrent loadDirectory
+    await rerender('tok-1');
+    expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(1);
+
+    // Resolve initial load -> succeeds, no retry needed
+    await act(async () => {
+      resolveInits([
+        {
+          id: 'init-root',
+          slugId: 'I-1',
+          name: 'Root Init',
+          description: '',
+          content: '',
+          url: '',
+          status: 'Active',
+          statusType: 'started',
+          health: null,
+          priorityVal: 1,
+          priority: 'Urgent',
+          ownerName: 'Alice',
+          ownerId: 'u-1',
+          startDate: null,
+          targetDate: '2027-01-01',
+          targetDateResolution: null,
+          parentInitiativeId: null,
+        },
+      ]);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(1);
+
+    // If initial load fails after token rotated mid-flight, it triggers one recovery refresh on settle
+    mockLinear.fetchInitiatives.mockReset();
+    mockLinear.fetchProjectDirectory.mockReset();
+    mockLinear.fetchProjects.mockReset();
+    mockLinear.fetchProjects.mockResolvedValue([]);
+    mockLinear.fetchInitiatives.mockImplementationOnce(
+      () =>
+        new Promise((res, rej) => {
+          resolveInits = res;
+          rejectInits = rej;
+        }),
+    );
+    mockLinear.fetchProjectDirectory.mockRejectedValueOnce(new Error('401 authentication expired'));
+
+    const { result: retryRes, rerender: rerenderRetry } = await renderHookWithProp<
+      string,
+      ReturnType<typeof useLinearData>
+    >((tok) => useLinearData(tok, undefined, { kind: 'initiative', value: 'init-root' }), 'bad-tok');
+    await rerenderRetry('good-tok');
+    expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(1);
+
+    mockLinear.fetchInitiatives.mockResolvedValueOnce([
+      {
+        id: 'init-root',
+        slugId: 'I-1',
+        name: 'Recovered Init',
+        description: '',
+        content: '',
+        url: '',
+        status: 'Active',
+        statusType: 'started',
+        health: null,
+        priorityVal: 1,
+        priority: 'Urgent',
+        ownerName: 'Alice',
+        ownerId: 'u-1',
+        startDate: null,
+        targetDate: '2027-01-01',
+        targetDateResolution: null,
+        parentInitiativeId: null,
+      },
+    ]);
+    mockLinear.fetchProjectDirectory.mockResolvedValueOnce([]);
+    await act(async () => {
+      rejectInits(new Error('401 authentication expired'));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(2);
+    expect(retryRes.current.activeScope).toEqual({ kind: 'initiative', id: 'init-root' });
+  });
+});

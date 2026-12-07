@@ -15,20 +15,30 @@ import {
   FEEDBACK_TARGET_QUERY,
   GANTT_LINK_LABEL,
   ISSUE_BY_IDENTIFIER_QUERY,
+  ISSUE_DETAILS_BATCH_SIZE,
   ISSUE_SCHEDULE_QUERY,
   SCHEDULE_COMMENTS_PER_ISSUE,
   SCHEDULE_COMMENTS_QUERY,
   SCHEDULE_COMMENT_BATCH_SIZE,
   formatScheduleComment,
+  parseInitiativeStartDate,
+  parseRetryAfterMs,
   parseScheduleComment,
   parseStartDate,
+  stripScheduleBlockFromMarkdown,
   stripStartDateFromDescription,
+  upsertScheduleBlockInMarkdown,
   pickScheduleComment,
   resolveIssueSchedule,
+  updateInitiativeSchedule,
   updateIssueDueDate,
   updateIssueSchedule,
   updateIssueStartDate,
+  updateMilestoneTargetDate,
+  updateProjectSchedule,
+  createEntityExternalLink,
   createFeedbackIssue,
+  createIssueRelation,
   createProjectExternalLink,
   FeedbackTargetNotFoundError,
   clearAssignableUsersCache,
@@ -42,6 +52,7 @@ import {
   fetchWorkflowStates,
   findActiveExternalLink,
   isRetryableNetworkError,
+  removeIssueRelation,
   resolveFeedbackTarget,
   testAuth,
   updateIssueAssignee,
@@ -3106,5 +3117,545 @@ describe('fetchIssueByIdentifier', () => {
 
   it('keeps ISSUE_BY_IDENTIFIER_QUERY complexity well below Linear 10,000 limit', () => {
     expect(estimateLinearQueryComplexity(ISSUE_BY_IDENTIFIER_QUERY)).toBeLessThan(10000);
+  });
+});
+
+describe('IT-196 Linear GraphQL hardening', () => {
+  beforeEach(() => {
+    linearRequestMock.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  describe('Query 2 null safety, batching, pagination, and warning surfacing', () => {
+    it('skips null rel.relatedIssue without discarding remaining relations or children', async () => {
+      linearRequestMock.mockImplementation(async (_tok: string, body: { query: string }) => {
+        if (body.query.includes('project(id:')) {
+          return jsonResponse({
+            project: {
+              name: 'Proj',
+              startDate: null,
+              targetDate: '2026-12-31',
+              projectMilestones: { nodes: [] },
+              issues: {
+                nodes: [
+                  makeIssueNode({ id: 'u-1', identifier: 'ENG-1', title: 'Task 1' }),
+                  makeIssueNode({ id: 'u-2', identifier: 'ENG-2', title: 'Task 2' }),
+                ],
+              },
+              doneIssues: { nodes: [] },
+            },
+          });
+        }
+        if (body.query.includes('ScheduleComments')) {
+          return jsonResponse({ issues: { nodes: [] } });
+        }
+        return jsonResponse({
+          issues: {
+            nodes: [
+              {
+                id: 'u-1',
+                identifier: 'ENG-1',
+                relations: {
+                  nodes: [
+                    { type: 'blocks', relatedIssue: null },
+                    { type: 'blocks', relatedIssue: { identifier: 'ENG-2' } },
+                  ],
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                },
+                children: {
+                  nodes: [
+                    { id: 'c-1', completedAt: null, canceledAt: null, state: { name: 'Todo', type: 'unstarted' } },
+                  ],
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                },
+              },
+            ],
+          },
+        });
+      });
+
+      const res = await fetchIssues('tok', 'proj-1');
+      expect(res.warnings).toEqual([]);
+      expect(res.tasks.find((t) => t.id === 'ENG-1')?.blocks).toEqual(['ENG-2']);
+      expect(res.tasks.find((t) => t.id === 'ENG-1')?.totalChildren).toBe(1);
+    });
+
+    it('batches Query 2 at ISSUE_DETAILS_BATCH_SIZE (25), uses first: 50, and paginates truncated relations & children', async () => {
+      const nodes = Array.from({ length: 30 }, (_, i) =>
+        makeIssueNode({ id: `u-${i}`, identifier: `ENG-${i + 1}`, title: `Task ${i + 1}` }),
+      );
+      const query2Batches: string[][] = [];
+      let query2Text = '';
+
+      linearRequestMock.mockImplementation(
+        async (_tok: string, body: { query: string; variables?: Record<string, unknown> }) => {
+          if (body.query.includes('project(id:')) {
+            return jsonResponse({
+              project: {
+                name: 'Large Proj',
+                startDate: null,
+                targetDate: '2026-12-31',
+                projectMilestones: { nodes: [] },
+                issues: { nodes },
+                doneIssues: { nodes: [] },
+              },
+            });
+          }
+          if (body.query.includes('ScheduleComments')) {
+            return jsonResponse({ issues: { nodes: [] } });
+          }
+          if (body.query.includes('IssueRelationsPage')) {
+            expect(body.variables).toEqual({ id: 'u-0', after: 'rel-cur-1' });
+            return jsonResponse({
+              issue: {
+                relations: {
+                  nodes: [{ type: 'blocks', relatedIssue: { identifier: 'ENG-3' } }],
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                },
+              },
+            });
+          }
+          if (body.query.includes('IssueChildrenPage')) {
+            expect(body.variables).toEqual({ id: 'u-0', after: 'ch-cur-1' });
+            return jsonResponse({
+              issue: {
+                children: {
+                  nodes: [
+                    // Duplicate c-1 across page boundary should deduplicate
+                    { id: 'c-1', completedAt: null, canceledAt: null, state: { name: 'Todo', type: 'unstarted' } },
+                    {
+                      id: 'c-2',
+                      completedAt: '2026-11-01T00:00:00Z',
+                      canceledAt: null,
+                      state: { name: 'Done', type: 'completed' },
+                    },
+                  ],
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                },
+              },
+            });
+          }
+          query2Text = body.query;
+          query2Batches.push(body.variables!.ids as string[]);
+          return jsonResponse({
+            issues: {
+              nodes: (body.variables!.ids as string[]).map((id) => {
+                const num = Number(id.slice(2)) + 1;
+                return id === 'u-0'
+                  ? {
+                      id,
+                      identifier: 'ENG-1',
+                      relations: {
+                        nodes: [{ type: 'blocks', relatedIssue: { identifier: 'ENG-2' } }],
+                        pageInfo: { hasNextPage: true, endCursor: 'rel-cur-1' },
+                      },
+                      children: {
+                        nodes: [
+                          {
+                            id: 'c-1',
+                            completedAt: null,
+                            canceledAt: null,
+                            state: { name: 'Todo', type: 'unstarted' },
+                          },
+                        ],
+                        pageInfo: { hasNextPage: true, endCursor: 'ch-cur-1' },
+                      },
+                    }
+                  : {
+                      id,
+                      identifier: `ENG-${num}`,
+                      relations: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+                      children: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+                    };
+              }),
+            },
+          });
+        },
+      );
+
+      const res = await fetchIssues('tok', 'proj-1');
+      expect(ISSUE_DETAILS_BATCH_SIZE).toBe(25);
+      expect(query2Batches).toHaveLength(2);
+      expect(query2Batches[0]).toHaveLength(25);
+      expect(query2Batches[1]).toHaveLength(5);
+      expect(query2Text).toContain('issues(first: 25');
+      expect(query2Text).toContain('relations(first: 50)');
+      expect(query2Text).toContain('children(first: 50)');
+
+      const t0 = res.tasks.find((t) => t.id === 'ENG-1')!;
+      expect(t0.blocks).toEqual(['ENG-2', 'ENG-3']);
+      expect(t0.totalChildren).toBe(2);
+      expect(t0.completedChildren).toBe(1);
+      expect(t0.progress).toBe(50);
+    });
+
+    it('surfaces non-blocking warnings when Query 2, fetchScheduleSources, or fetchExternalProjectMilestones fails', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const onWarning = vi.fn();
+
+      // Case 1: Query 2 and ScheduleComments fail
+      linearRequestMock.mockImplementation(async (_tok: string, body: { query: string }) => {
+        if (body.query.includes('project(id:')) {
+          return jsonResponse({
+            project: {
+              name: 'Proj',
+              startDate: null,
+              targetDate: '2026-12-31',
+              projectMilestones: { nodes: [] },
+              issues: { nodes: [makeIssueNode({ id: 'u-1', identifier: 'ENG-1' })] },
+              doneIssues: { nodes: [] },
+            },
+          });
+        }
+        throw new Error('HTTP 400');
+      });
+
+      const res1 = await fetchIssues('tok', 'proj-1', { onWarning });
+      expect(res1.tasks).toHaveLength(1);
+      expect(res1.warnings).toHaveLength(2);
+      expect(res1.warnings[0]).toMatch(/dependencies and sub-issue progress/i);
+      expect(res1.warnings[1]).toMatch(/schedule start dates/i);
+      expect(onWarning).toHaveBeenCalledTimes(2);
+
+      // Case 2: ExternalProjectMilestones fails
+      linearRequestMock.mockReset();
+      linearRequestMock.mockImplementation(async (_tok: string, body: { query: string }) => {
+        if (body.query.includes('project(id:')) {
+          return jsonResponse({
+            project: {
+              name: 'Proj',
+              startDate: null,
+              targetDate: '2026-12-31',
+              projectMilestones: { nodes: [] },
+              issues: { nodes: [makeIssueNode({ id: 'u-1', identifier: 'ENG-1' })] },
+              doneIssues: { nodes: [] },
+            },
+          });
+        }
+        if (body.query.includes('ExternalProjectMilestones')) {
+          throw new Error('milestones down');
+        }
+        if (body.query.includes('ScheduleComments')) {
+          return jsonResponse({ issues: { nodes: [] } });
+        }
+        return jsonResponse({
+          issues: {
+            nodes: [
+              {
+                id: 'u-1',
+                identifier: 'ENG-1',
+                relations: {
+                  nodes: [
+                    {
+                      type: 'blocks',
+                      relatedIssue: {
+                        id: 'ext-1',
+                        identifier: 'EXT-1',
+                        title: 'External',
+                        dueDate: '2026-12-10',
+                        state: { name: 'Todo', type: 'unstarted' },
+                        project: { id: 'proj-ext', name: 'Ext Proj', startDate: null, targetDate: '2026-12-31' },
+                      },
+                    },
+                  ],
+                },
+                children: { nodes: [] },
+              },
+            ],
+          },
+        });
+      });
+
+      const res2 = await fetchIssues('tok', 'proj-1');
+      expect(res2.warnings).toHaveLength(1);
+      expect(res2.warnings[0]).toMatch(/external project milestones/i);
+      warnSpy.mockRestore();
+    });
+  });
+
+  describe('gql() response validation, Retry-After, RATELIMITED, and retryable: false', () => {
+    it('treats errors: [] as non-error and rejects invalid/null data payloads', async () => {
+      linearRequestMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: { viewer: { id: 'u-1', name: 'Alice' } }, errors: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+      await expect(testAuth('tok')).resolves.toEqual({ id: 'u-1', name: 'Alice' });
+
+      linearRequestMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: null }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+      await expect(testAuth('tok')).rejects.toThrow('Invalid GraphQL response');
+
+      linearRequestMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: 'not-an-object' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+      await expect(testAuth('tok')).rejects.toThrow('Invalid GraphQL response');
+    });
+
+    it('parses integer and HTTP-date Retry-After headers clamped to [1s, 30s] with jitter', () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.5); // jitter = 125ms
+      expect(parseRetryAfterMs('5')).toBe(5125);
+      expect(parseRetryAfterMs('0')).toBe(1125); // clamped up to 1s + jitter
+      expect(parseRetryAfterMs('120')).toBe(30000); // clamped down to 30s
+
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-12-07T10:00:00.000Z'));
+      expect(parseRetryAfterMs('Mon, 07 Dec 2026 10:00:10 GMT')).toBe(10125);
+      expect(parseRetryAfterMs('Mon, 07 Dec 2026 10:05:00 GMT')).toBe(30000);
+      expect(parseRetryAfterMs('Mon, 07 Dec 2026 09:59:50 GMT')).toBe(1125);
+      expect(parseRetryAfterMs('not-a-date')).toBe(2125);
+    });
+
+    it('retries GraphQL RATELIMITED errors and HTTP 429 with clamped Retry-After', async () => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      linearRequestMock
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              errors: [{ message: 'Rate limit exceeded', extensions: { code: 'RATELIMITED' } }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json', 'retry-after': '1' } },
+          ),
+        )
+        .mockResolvedValueOnce(new Response('Too Many Requests', { status: 429, headers: { 'retry-after': '999' } }))
+        .mockResolvedValueOnce(jsonResponse({ viewer: { id: 'u-1', name: 'Alice' } }));
+
+      const promise = testAuth('tok');
+      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await expect(promise).resolves.toEqual({ id: 'u-1', name: 'Alice' });
+      expect(linearRequestMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('disables retries on non-idempotent create* mutations (commentCreate, issueRelationCreate, issueCreate, entityExternalLinkCreate)', async () => {
+      // 1. issueRelationCreate
+      linearRequestMock.mockRejectedValueOnce(new TypeError('Load failed'));
+      await expect(createIssueRelation('tok', 'i-1', 'i-2')).rejects.toThrow('Load failed');
+      expect(linearRequestMock).toHaveBeenCalledTimes(1);
+
+      // 2. issueCreate (createFeedbackIssue)
+      linearRequestMock.mockReset();
+      linearRequestMock
+        .mockResolvedValueOnce(
+          jsonResponse({
+            projects: {
+              nodes: [
+                {
+                  id: 'proj-gs',
+                  name: 'GanttSmart',
+                  url: 'https://linear.app/bluecoreenergy/project/ganttsmart-5114378da6de',
+                  slugId: '5114378da6de',
+                  teams: { nodes: [{ id: 'team-it', key: 'IT', name: 'IT' }] },
+                },
+              ],
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+            teams: { nodes: [{ id: 'team-it', key: 'IT', name: 'IT' }] },
+            issueLabels: { nodes: [] },
+          }),
+        )
+        .mockResolvedValueOnce(new Response('Server Error', { status: 503 }));
+      await expect(
+        createFeedbackIssue({ apiKey: 'tok', type: 'bug', title: 'Bug', description: 'Details' }),
+      ).rejects.toThrow('Linear API error (503)');
+      expect(linearRequestMock).toHaveBeenCalledTimes(2); // 1 resolveFeedbackTarget + 1 non-retried issueCreate
+
+      // 3. entityExternalLinkCreate
+      linearRequestMock.mockReset();
+      linearRequestMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await expect(
+        createEntityExternalLink('tok', { kind: 'project', id: 'p-1' }, 'https://example.com', {
+          existingLinks: [],
+          projectUrl: 'https://linear.app/p-1',
+        }),
+      ).rejects.toThrow('Failed to fetch');
+      expect(linearRequestMock).toHaveBeenCalledTimes(1);
+
+      // 4. commentCreate
+      vi.useFakeTimers();
+      linearRequestMock.mockReset();
+      linearRequestMock
+        .mockResolvedValueOnce(
+          jsonResponse({ issue: { description: null, dueDate: null, updatedAt: null, comments: { nodes: [] } } }),
+        )
+        .mockResolvedValueOnce(new Response('Server Error', { status: 502 }));
+      const pComment = updateIssueStartDate('tok', 'i-1', '2026-12-01');
+      const caught = pComment.then(
+        () => null,
+        (e: Error) => e,
+      );
+      await vi.advanceTimersByTimeAsync(350);
+      const err = await caught;
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain('Linear API error (502)');
+      expect(linearRequestMock).toHaveBeenCalledTimes(2); // 1 read + 1 non-retried commentCreate
+    });
+  });
+
+  describe('Mutation success checks and removeIssueRelation hardening', () => {
+    it('throws when success === false on writeIssueSchedule dueDate updates and updateMilestoneTargetDate', async () => {
+      vi.useFakeTimers();
+      linearRequestMock.mockImplementation(async (_tok: string, body: { query: string }) => {
+        if (body.query.includes('IssueSchedule')) {
+          return jsonResponse({ issue: { description: null, dueDate: '2026-12-10', comments: { nodes: [] } } });
+        }
+        if (body.query.includes('issueUpdate')) {
+          return jsonResponse({ issueUpdate: { success: false } });
+        }
+        if (body.query.includes('projectMilestoneUpdate')) {
+          return jsonResponse({ projectMilestoneUpdate: { success: false } });
+        }
+        return jsonResponse({});
+      });
+
+      const pDue = updateIssueDueDate('tok', 'i-1', '2026-12-20');
+      const pDueErr = pDue.then(
+        () => null,
+        (e: Error) => e,
+      );
+      await vi.advanceTimersByTimeAsync(350);
+      expect(((await pDueErr) as Error).message).toContain('due date update');
+
+      const pClearDue = updateIssueDueDate('tok', 'i-1', null);
+      const pClearErr = pClearDue.then(
+        () => null,
+        (e: Error) => e,
+      );
+      await vi.advanceTimersByTimeAsync(350);
+      expect(((await pClearErr) as Error).message).toContain('due date update');
+
+      const pMs = updateMilestoneTargetDate('tok', 'ms-1', '2026-12-20');
+      const pMsErr = pMs.then(
+        () => null,
+        (e: Error) => e,
+      );
+      await vi.advanceTimersByTimeAsync(350);
+      expect(((await pMsErr) as Error).message).toContain('milestone target date');
+    });
+
+    it('throws when success === false on createIssueRelation and removeIssueRelation, guards null issue/relatedIssue, and paginates relations', async () => {
+      linearRequestMock.mockResolvedValueOnce(jsonResponse({ issueRelationCreate: { success: false } }));
+      await expect(createIssueRelation('tok', 'i-1', 'i-2')).rejects.toThrow('issue relation creation');
+
+      // Null data.issue returns cleanly
+      linearRequestMock.mockResolvedValueOnce(jsonResponse({ issue: null }));
+      await expect(removeIssueRelation('tok', 'i-1', 'i-2')).resolves.toBeUndefined();
+      expect(linearRequestMock).toHaveBeenCalledTimes(2);
+
+      // Paginates relations, skips null relatedIssue, deletes match on page 2, and checks success === false
+      linearRequestMock.mockReset();
+      linearRequestMock
+        .mockResolvedValueOnce(
+          jsonResponse({
+            issue: {
+              relations: {
+                nodes: [{ id: 'rel-null', type: 'blocks', relatedIssue: null }],
+                pageInfo: { hasNextPage: true, endCursor: 'cur-1' },
+              },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({
+            issue: {
+              relations: {
+                nodes: [{ id: 'rel-match', type: 'blocks', relatedIssue: { id: 'i-2' } }],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            },
+          }),
+        )
+        .mockResolvedValueOnce(jsonResponse({ issueRelationDelete: { success: false } }));
+
+      await expect(removeIssueRelation('tok', 'i-1', 'i-2')).rejects.toThrow('issue relation deletion');
+      expect(linearRequestMock).toHaveBeenCalledTimes(3);
+      expect(linearRequestMock.mock.calls[1][1].variables).toEqual({ id: 'i-1', after: 'cur-1' });
+      expect(linearRequestMock.mock.calls[2][1].variables).toEqual({ id: 'rel-match' });
+    });
+  });
+
+  describe('Unified debouncing, schedule block blank lines, fenced code blocks, and calendar date validation', () => {
+    it('unifies project:${id} and initiative:${id} debounce keys and merges pending partial patches', async () => {
+      vi.useFakeTimers();
+      linearRequestMock.mockImplementation(async (_tok: string, body: { query: string }) => {
+        if (body.query.includes('ProjectSchedule')) {
+          return jsonResponse({ project: { startDate: '2026-01-01', targetDate: '2026-12-31' } });
+        }
+        if (body.query.includes('InitiativeSchedule')) {
+          return jsonResponse({ initiative: { content: 'Notes', description: '', targetDate: '2027-12-31' } });
+        }
+        return jsonResponse({ projectUpdate: { success: true }, initiativeUpdate: { success: true } });
+      });
+
+      const p1 = updateProjectSchedule('tok', 'p-1', { startDate: '2026-04-01' });
+      const p1Assertion = expect(p1).rejects.toBeInstanceOf(DebounceCancelled);
+      await vi.advanceTimersByTimeAsync(100);
+      const p2 = updateProjectSchedule('tok', 'p-1', { targetDate: '2026-09-01' });
+      await p1Assertion;
+      await vi.advanceTimersByTimeAsync(350);
+      await p2;
+
+      const projUpdateCall = linearRequestMock.mock.calls.find((c) => c[1].query.includes('projectUpdate'))!;
+      expect(projUpdateCall[1].variables.input).toEqual({
+        startDate: '2026-04-01',
+        startDateResolution: null,
+        targetDate: '2026-09-01',
+        targetDateResolution: null,
+      });
+
+      linearRequestMock.mockClear();
+      const i1 = updateInitiativeSchedule('tok', 'init-1', { startDate: '2026-02-01' });
+      const i1Assertion = expect(i1).rejects.toBeInstanceOf(DebounceCancelled);
+      await vi.advanceTimersByTimeAsync(100);
+      const i2 = updateInitiativeSchedule('tok', 'init-1', { targetDate: '2027-06-30' });
+      await i1Assertion;
+      await vi.advanceTimersByTimeAsync(350);
+      await i2;
+
+      const initUpdateCall = linearRequestMock.mock.calls.find((c) => c[1].query.includes('initiativeUpdate'))!;
+      expect(initUpdateCall[1].variables.input).toMatchObject({
+        targetDate: '2027-06-30',
+        targetDateResolution: null,
+        content: 'Notes\n\n**GanttSmart Schedule**\nstart: 2026-02-01',
+      });
+    });
+
+    it('tolerates blank lines inside GanttSmart Schedule block, skips fenced code blocks, and rejects impossible calendar dates', () => {
+      // Blank lines inside schedule block
+      const withBlanks = 'Overview\n\n**GanttSmart Schedule**\n\nstart: 2026-04-01\n\nend: 2026-08-01\n\nMore text';
+      expect(parseInitiativeStartDate(withBlanks)).toBe('2026-04-01');
+      expect(stripScheduleBlockFromMarkdown(withBlanks)).toBe('Overview\n\nMore text');
+      expect(upsertScheduleBlockInMarkdown(withBlanks, '2026-05-01')).toBe(
+        'Overview\n\nMore text\n\n**GanttSmart Schedule**\nstart: 2026-05-01',
+      );
+
+      // Fenced code blocks skipped by parseStartDate and stripStartDateFromDescription
+      const withFence = 'Intro\n```yaml\nstart: 2026-01-01\n```\n~~~text\nstart: 2026-02-01\n~~~\nstart: 2026-06-15';
+      expect(parseStartDate(withFence)).toBe('2026-06-15');
+      expect(stripStartDateFromDescription(withFence)).toBe(
+        'Intro\n```yaml\nstart: 2026-01-01\n```\n~~~text\nstart: 2026-02-01\n~~~',
+      );
+      expect(parseStartDate('```\nstart: 2026-01-01\n```')).toBeNull();
+
+      // Calendar date validation in toIsoDate
+      expect(parseStartDate('start: 2026-02-30')).toBeNull();
+      expect(parseStartDate('start: 2025-02-29')).toBeNull();
+      expect(parseStartDate('start: 2024-02-29')).toBe('2024-02-29');
+      expect(parseStartDate('start: 2026-04-31')).toBeNull();
+      expect(parseStartDate('start: 30-02-26')).toBeNull();
+    });
   });
 });

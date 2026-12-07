@@ -27,6 +27,10 @@ export interface DaysOffApi {
 export interface Backend {
   kind: 'gcp';
   useAuth(): AuthState;
-  linearRequest(token: string, body: { query: string; variables?: Record<string, unknown> }): Promise<Response>;
+  linearRequest(
+    token: string,
+    body: { query: string; variables?: Record<string, unknown> },
+    options?: { signal?: AbortSignal },
+  ): Promise<Response>;
   daysOff: DaysOffApi;
 }

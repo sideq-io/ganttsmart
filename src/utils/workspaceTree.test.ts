@@ -653,5 +653,67 @@ describe('workspaceTree', () => {
       expect(mixedRes.rows.find((r) => r.rowKey === 'init:init-mixed')?.isExpanded).toBe(false);
       expect(mixedRes.hiddenInto.get('MIX-1')).toBe('init:init-mixed');
     });
+
+    it('clears hiddenInto for visible issues in multi-parent hierarchies and keeps collapsed parent issue stand-in using rowKey/pId', () => {
+      const parentIssue = makeTask({
+        id: 'CORE-1',
+        uuid: 'u-core-1',
+        title: 'Shared Parent',
+        totalChildren: 1,
+        projectId: 'proj-shared',
+      });
+      const childIssue = makeTask({
+        id: 'CORE-2',
+        uuid: 'u-core-2',
+        title: 'Shared Child',
+        parentId: 'CORE-1',
+        projectId: 'proj-shared',
+      });
+      const tasksByProjectId = new Map([['proj-shared', makeLoaded([parentIssue, childIssue])]]);
+
+      // proj-shared belongs to both init-ops (collapsed) and init-root (direct child).
+      // When direct proj:proj-shared is expanded (CORE-1 visible, CORE-2 collapsed under CORE-1):
+      const res = buildWorkspaceTreeRows({
+        activeScope: { kind: 'initiative', id: 'init-root' },
+        initiativesById,
+        projectsById,
+        tasksByProjectId,
+        expandedRowKeys: new Set(['proj:proj-shared']),
+        customOrder: [],
+        filters: defaultFilters,
+      });
+
+      // CORE-1 is visible in rows, so hiddenInto must NOT reroute it to collapsed init:init-ops
+      expect(res.rows.map((r) => r.rowKey)).toContain('proj:proj-shared/CORE-1');
+      expect(res.hiddenInto.has('CORE-1')).toBe(false);
+      // When direct proj:proj-shared/CORE-1 is also expanded, CORE-2 is visible too and cleared from hiddenInto
+      const expandedChild = buildWorkspaceTreeRows({
+        activeScope: { kind: 'initiative', id: 'init-root' },
+        initiativesById,
+        projectsById,
+        tasksByProjectId,
+        expandedRowKeys: new Set(['proj:proj-shared', 'proj:proj-shared/CORE-1']),
+        customOrder: [],
+        filters: defaultFilters,
+      });
+      expect(expandedChild.rows.map((r) => r.rowKey)).toContain('proj:proj-shared/CORE-2');
+      expect(expandedChild.hiddenInto.has('CORE-1')).toBe(false);
+      expect(expandedChild.hiddenInto.has('CORE-2')).toBe(false);
+
+      // When init-ops IS expanded and init:init-ops/proj:proj-shared is expanded with CORE-1 collapsed,
+      // and direct proj:proj-shared is collapsed, CORE-2 rolls up to ${rowKey}/${pId} if not already mapped
+      const expandedInSubInit = buildWorkspaceTreeRows({
+        activeScope: { kind: 'initiative', id: 'init-root' },
+        initiativesById,
+        projectsById,
+        tasksByProjectId,
+        expandedRowKeys: new Set(['init:init-ops', 'init:init-ops/proj:proj-shared']),
+        customOrder: [],
+        filters: defaultFilters,
+      });
+      expect(expandedInSubInit.rows.map((r) => r.rowKey)).toContain('init:init-ops/proj:proj-shared/CORE-1');
+      expect(expandedInSubInit.hiddenInto.has('CORE-1')).toBe(false);
+      expect(expandedInSubInit.hiddenInto.get('CORE-2')).toBe('init:init-ops/proj:proj-shared/CORE-1');
+    });
   });
 });

@@ -46,6 +46,11 @@ End of notes.
     expect(durationMs).toBeLessThan(100);
   });
 
+  it('strips heading hashes only at line starts and preserves inline hashes and preceding blank lines', () => {
+    const input = 'Intro\n\n  ## Section Title\nFix issue #123 in C# code (#urgent).\n###\nDone';
+    expect(stripMarkdown(input)).toBe('Intro\n\nSection Title\nFix issue #123 in C# code (#urgent).\n\nDone');
+  });
+
   it('runs in linear O(n) time on pathological star inputs', () => {
     const pathologicalStars = '*'.repeat(50_000);
     const start = performance.now();

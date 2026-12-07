@@ -861,6 +861,16 @@ export function buildWorkspaceTreeRows({
     }
   }
 
+  // In multi-parent hierarchies (e.g. a shared project under a collapsed initiative and an expanded one),
+  // any issue that is actually visible in `rows` must never be rerouted to a collapsed sibling anchor.
+  const visibleTaskIds = new Set<string>();
+  for (const r of rows) {
+    if (r.kind === 'issue') visibleTaskIds.add(r.id);
+  }
+  for (const id of visibleTaskIds) {
+    hiddenInto.delete(id);
+  }
+
   return {
     rows,
     unscheduledRows,

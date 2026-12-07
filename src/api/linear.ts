@@ -55,14 +55,56 @@ export function isRetryableNetworkError(error: unknown): boolean {
   return error instanceof TypeError || (error instanceof Error && error.name === 'TypeError');
 }
 
+const RETRY_AFTER_MIN_MS = 1_000;
+const RETRY_AFTER_MAX_MS = 30_000;
+const RETRY_AFTER_DEFAULT_MS = 2_000;
+
+export function parseRetryAfterMs(header: string | null): number {
+  let baseMs = RETRY_AFTER_DEFAULT_MS;
+  if (header) {
+    const trimmed = header.trim();
+    if (/^-?\d+$/.test(trimmed)) {
+      const secs = parseInt(trimmed, 10);
+      if (Number.isFinite(secs)) baseMs = secs * 1000;
+    } else {
+      const dateMs = Date.parse(trimmed);
+      if (!Number.isNaN(dateMs)) {
+        baseMs = dateMs - Date.now();
+      }
+    }
+  }
+  const clamped = Math.min(RETRY_AFTER_MAX_MS, Math.max(RETRY_AFTER_MIN_MS, baseMs));
+  const jitter = Math.floor(Math.random() * 250);
+  return Math.min(RETRY_AFTER_MAX_MS, Math.max(RETRY_AFTER_MIN_MS, clamped + jitter));
+}
+
+interface GqlOptions {
+  retries?: number;
+  networkRetries?: number;
+  retryable?: boolean;
+}
+
+interface GraphQLErrorItem {
+  message?: string;
+  extensions?: { code?: string };
+}
+
+function isRateLimitGraphQLError(errors: GraphQLErrorItem[], firstMsg: string): boolean {
+  if (/rate.?limit/i.test(firstMsg)) return true;
+  return errors.some((err) => err?.extensions?.code?.toUpperCase() === 'RATELIMITED');
+}
+
 // ---- Core GraphQL with retry + rate limit awareness ----
 async function gql(
   apiKey: string,
   query: string,
   variables?: Record<string, unknown>,
-  retries = 2,
-  networkRetries = 1,
+  options: GqlOptions = {},
 ): Promise<Record<string, unknown>> {
+  const retryable = options.retryable ?? true;
+  const retries = retryable ? (options.retries ?? 2) : 0;
+  const networkRetries = retryable ? (options.networkRetries ?? 1) : 0;
+
   await waitForSlot();
   let slotReleased = false;
   const releaseOnce = () => {
@@ -77,11 +119,11 @@ async function gql(
 
     // Rate limited — retry after delay
     if (res.status === 429) {
-      const retryAfter = parseInt(res.headers.get('retry-after') || '2', 10);
       if (retries > 0) {
+        const waitMs = parseRetryAfterMs(res.headers.get('retry-after'));
         releaseOnce();
-        await delay(retryAfter * 1000);
-        return gql(apiKey, query, variables, retries - 1, networkRetries);
+        await delay(waitMs);
+        return gql(apiKey, query, variables, { retries: retries - 1, networkRetries, retryable });
       }
       throw new Error('Rate limited by Linear API. Please wait a moment and try again.');
     }
@@ -92,32 +134,49 @@ async function gql(
       if (res.status >= 500 && retries > 0) {
         releaseOnce();
         await delay(1000);
-        return gql(apiKey, query, variables, retries - 1, networkRetries);
+        return gql(apiKey, query, variables, { retries: retries - 1, networkRetries, retryable });
       }
       throw new Error(`Linear API error (${res.status}): ${text || res.statusText}`);
     }
 
     const data = await res.json();
-    if (!data || typeof data !== 'object') {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new Error('Invalid GraphQL response');
     }
-    if ('errors' in data && data.errors) {
-      const msg = data.errors[0]?.message || 'Unknown GraphQL error';
+
+    const rawErrors = (data as { errors?: unknown }).errors;
+    const hasErrors = Array.isArray(rawErrors) ? rawErrors.length > 0 : Boolean(rawErrors);
+    if (hasErrors) {
+      const errorList: GraphQLErrorItem[] = Array.isArray(rawErrors)
+        ? (rawErrors as GraphQLErrorItem[])
+        : [rawErrors as GraphQLErrorItem];
+      const msg = errorList[0]?.message || 'Unknown GraphQL error';
+      if (retries > 0 && isRateLimitGraphQLError(errorList, msg)) {
+        const waitMs = parseRetryAfterMs(res.headers.get('retry-after'));
+        releaseOnce();
+        await delay(waitMs);
+        return gql(apiKey, query, variables, { retries: retries - 1, networkRetries, retryable });
+      }
       // Retry on transient errors
       if (retries > 0 && (msg.includes('timeout') || msg.includes('unavailable'))) {
         releaseOnce();
         await delay(1000);
-        return gql(apiKey, query, variables, retries - 1, networkRetries);
+        return gql(apiKey, query, variables, { retries: retries - 1, networkRetries, retryable });
       }
       throw new Error(msg);
     }
-    return (data as { data: Record<string, unknown> }).data;
+
+    const payload = (data as { data?: unknown }).data;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('Invalid GraphQL response');
+    }
+    return payload as Record<string, unknown>;
   } catch (e) {
-    // Network errors — retry once
+    // Network errors — retry once (for retryable calls)
     if (networkRetries > 0 && isRetryableNetworkError(e)) {
       releaseOnce();
       await delay(1000);
-      return gql(apiKey, query, variables, retries, networkRetries - 1);
+      return gql(apiKey, query, variables, { retries, networkRetries: networkRetries - 1, retryable });
     }
     throw e;
   } finally {
@@ -213,8 +272,35 @@ const DIRECTORY_MAX_PAGES = 20;
 const INITIATIVE_CONTENT_HEADING_RE =
   /^[ \t]*(?:\*\*[ \t]*GanttSmart schedule[ \t]*:?[ \t]*\*\*|GanttSmart schedule[ \t]*:)[ \t]*$/im;
 
+interface FenceState {
+  char: '`' | '~';
+  length: number;
+}
+
+function updateFenceState(line: string, current: FenceState | null): { next: FenceState | null; isFenceLine: boolean } {
+  const trimmed = line.replace(/^[ \t]+/, '');
+  if (!current) {
+    const match = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (!match) return { next: null, isFenceLine: false };
+    const char = match[1][0] as '`' | '~';
+    if (char === '`' && match[2].includes('`')) return { next: null, isFenceLine: false };
+    return { next: { char, length: match[1].length }, isFenceLine: true };
+  }
+  const closeMatch = new RegExp(`^${current.char}{${current.length},}[ \\t]*$`).exec(trimmed);
+  if (closeMatch) {
+    return { next: null, isFenceLine: true };
+  }
+  return { next: current, isFenceLine: false };
+}
+
 function findScheduleBlockBounds(lines: string[]): { startIdx: number; endIdx: number } | null {
+  let fence: FenceState | null = null;
   for (let i = 0; i < lines.length; i++) {
+    const state = updateFenceState(lines[i], fence);
+    const insideFence = Boolean(fence) || state.isFenceLine;
+    fence = state.next;
+    if (insideFence) continue;
+
     const normalizedHeading = lines[i].replace(/\\(?=[-_*])/g, '');
     if (
       !/^[ \t]*(?:\*\*[ \t]*GanttSmart schedule[ \t]*:?[ \t]*\*\*|GanttSmart schedule[ \t]*:)[ \t]*$/i.test(
@@ -223,11 +309,23 @@ function findScheduleBlockBounds(lines: string[]): { startIdx: number; endIdx: n
     ) {
       continue;
     }
+    let scanIdx = i + 1;
     let endIdx = i + 1;
-    while (endIdx < lines.length) {
-      const line = lines[endIdx].replace(/\\(?=[-_*])/g, '');
+    let blockFence: FenceState | null = null;
+    while (scanIdx < lines.length) {
+      const fState = updateFenceState(lines[scanIdx], blockFence);
+      if (fState.isFenceLine || blockFence) {
+        break;
+      }
+      blockFence = fState.next;
+      const line = lines[scanIdx].replace(/\\(?=[-_*])/g, '');
+      if (line.trim() === '') {
+        scanIdx++;
+        continue;
+      }
       if (/^[ \t>*-]*(?:start|end|due)[ \t]*:[ \t]*(?:\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{2})(?!\d)[ \t*]*$/i.test(line)) {
-        endIdx++;
+        scanIdx++;
+        endIdx = scanIdx;
       } else {
         break;
       }
@@ -263,7 +361,12 @@ export function stripScheduleBlockFromMarkdown(content: string): string {
   const lines = content.split(/\r?\n/);
   const bounds = findScheduleBlockBounds(lines);
   const withoutBlock = bounds ? [...lines.slice(0, bounds.startIdx), ...lines.slice(bounds.endIdx)] : lines;
+  let fence: FenceState | null = null;
   const normalized = withoutBlock.map((line) => {
+    const state = updateFenceState(line, fence);
+    const insideFence = Boolean(fence) || state.isFenceLine;
+    fence = state.next;
+    if (insideFence) return line;
     const unescaped = line.replace(/\\(?=[-_*])/g, '');
     return parseStartDate(unescaped) ? unescaped : line;
   });
@@ -569,6 +672,16 @@ export interface ResolvedSchedule {
 
 function toIsoDate(year: number, month: number, day: number): string | null {
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const d = new Date(Date.UTC(year, month - 1, day));
+  d.setUTCFullYear(year);
+  if (
+    Number.isNaN(d.getTime()) ||
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() !== month - 1 ||
+    d.getUTCDate() !== day
+  ) {
+    return null;
+  }
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
@@ -581,29 +694,55 @@ function parseDateToken(raw: string): string | null {
   return null;
 }
 
-/** Parse `start: YYYY-MM-DD` or legacy `start: DD-MM-YY` from an issue description. */
+/** Parse `start: YYYY-MM-DD` or legacy `start: DD-MM-YY` from an issue description (ignoring fenced code blocks). */
 export function parseStartDate(description: string): string | null {
-  const match = new RegExp(`start:\\s*(${DATE_TOKEN})`, 'i').exec(description);
-  return match ? parseDateToken(match[1]) : null;
+  if (!description) return null;
+  const startRe = new RegExp(`start:\\s*(${DATE_TOKEN})`, 'i');
+  let fence: FenceState | null = null;
+  for (const line of description.split(/\r?\n/)) {
+    const state = updateFenceState(line, fence);
+    const insideFence = Boolean(fence) || state.isFenceLine;
+    fence = state.next;
+    if (insideFence) continue;
+    const match = startRe.exec(line);
+    if (match) {
+      const parsed = parseDateToken(match[1]);
+      if (parsed) return parsed;
+    }
+  }
+  return null;
 }
 
-/** Strip any `start: ...` tag line (or inline token) from an issue description. */
+/** Strip any `start: ...` tag line (or inline token) from an issue description (ignoring fenced code blocks). */
 export function stripStartDateFromDescription(description: string): string {
   if (!description) return '';
   const lines = description.split(/\r?\n/);
   const startLineRe = new RegExp(`^[ \\t>*_~\`-]*start:\\s*${DATE_TOKEN}[ \\t*_\`~-]*$`, 'i');
   const inlineRe = new RegExp(`[ \\t]*[\`*_~]*start:\\s*${DATE_TOKEN}[\`*_~]*[ \\t]*`, 'gi');
 
-  const processed = lines
-    .filter((line) => !startLineRe.test(line))
-    .map((line) => {
-      if (!parseStartDate(line)) return line;
-      return line
+  let fence: FenceState | null = null;
+  const processed: string[] = [];
+  for (const line of lines) {
+    const state = updateFenceState(line, fence);
+    const insideFence = Boolean(fence) || state.isFenceLine;
+    fence = state.next;
+    if (insideFence) {
+      processed.push(line);
+      continue;
+    }
+    if (startLineRe.test(line)) continue;
+    if (!parseStartDate(line)) {
+      processed.push(line);
+      continue;
+    }
+    processed.push(
+      line
         .replace(inlineRe, ' ')
-        .replace(/^[ \\t]+/, '')
-        .replace(/[ \\t]+$/, '')
-        .replace(/[ \\t]{2,}/g, ' ');
-    });
+        .replace(/^[ \t]+/, '')
+        .replace(/[ \t]+$/, '')
+        .replace(/[ \t]{2,}/g, ' '),
+    );
+  }
 
   return processed
     .join('\n')
@@ -719,12 +858,17 @@ interface IssueScheduleSource {
 }
 
 /** Fetch schedule comments in small batches so each request stays far below Linear's 10,000 complexity limit. */
-async function fetchScheduleSources(apiKey: string, issueIds: string[]): Promise<Map<string, IssueScheduleSource>> {
+async function fetchScheduleSources(
+  apiKey: string,
+  issueIds: string[],
+  onFailure?: () => void,
+): Promise<Map<string, IssueScheduleSource>> {
   const sources = new Map<string, IssueScheduleSource>();
   const batches: string[][] = [];
   for (let i = 0; i < issueIds.length; i += SCHEDULE_COMMENT_BATCH_SIZE) {
     batches.push(issueIds.slice(i, i + SCHEDULE_COMMENT_BATCH_SIZE));
   }
+  let failed = false;
   await Promise.all(
     batches.map(async (ids) => {
       try {
@@ -748,10 +892,12 @@ async function fetchScheduleSources(apiKey: string, issueIds: string[]): Promise
           });
         }
       } catch {
+        failed = true;
         console.warn('Failed to fetch schedule comments — falling back to descriptions and due dates');
       }
     }),
   );
+  if (failed) onFailure?.();
   return sources;
 }
 
@@ -811,7 +957,7 @@ function mapMilestones(nodes: MilestoneNode[] | null | undefined): Milestone[] {
 async function fetchExternalProjectMilestones(
   apiKey: string,
   projectIds: string[],
-  options: { throwOnError?: boolean } = {},
+  options: { throwOnError?: boolean; onFailure?: () => void } = {},
 ): Promise<Map<string, { startDate: string | null; targetDate: string | null; milestones: Milestone[] }>> {
   const result = new Map<string, { startDate: string | null; targetDate: string | null; milestones: Milestone[] }>();
   if (projectIds.length === 0) return result;
@@ -821,6 +967,7 @@ async function fetchExternalProjectMilestones(
     batches.push(projectIds.slice(i, i + EXTERNAL_PROJECT_BATCH_SIZE));
   }
 
+  let failed = false;
   await Promise.all(
     batches.map(async (ids) => {
       try {
@@ -848,11 +995,13 @@ async function fetchExternalProjectMilestones(
         }
       } catch (e) {
         if (options.throwOnError) throw e;
+        failed = true;
         console.warn('Failed to fetch external project milestones — continuing without them');
       }
     }),
   );
 
+  if (failed) options.onFailure?.();
   return result;
 }
 
@@ -883,10 +1032,43 @@ const PROJECT_ISSUE_FIELDS = `
 `;
 
 const PROJECT_ISSUES_MAX_PAGES = 20;
+export const ISSUE_DETAILS_BATCH_SIZE = 25;
+export const ISSUE_DETAILS_CHILD_PAGE_SIZE = 50;
+const ISSUE_DETAILS_MAX_PAGES = 20;
+
+const RELATED_ISSUE_FIELDS = `
+  id
+  identifier
+  title
+  description
+  dueDate
+  url
+  priority
+  completedAt
+  canceledAt
+  state { name type }
+  assignee { id name }
+  team { id }
+  projectMilestone { id }
+  project {
+    id
+    name
+    startDate
+    targetDate
+  }
+`;
+
+const ISSUE_CHILD_FIELDS = `
+  id
+  completedAt
+  canceledAt
+  state { name type }
+`;
 
 export async function fetchIssues(
   apiKey: string,
   projectId: string,
+  options?: { onWarning?: (message: string) => void },
 ): Promise<{
   projectName: string;
   projectStartDate?: string | null;
@@ -897,6 +1079,7 @@ export async function fetchIssues(
   externalUnscheduledTasks: Task[];
   milestones: Milestone[];
   externalProjects: ProjectSummary[];
+  warnings: string[];
 }> {
   const data = await gql(
     apiKey,
@@ -1061,76 +1244,127 @@ export async function fetchIssues(
   }
   const externalCandidates = new Map<string, ExternalCandidate>();
 
+  const warnings: string[] = [];
+  const addWarning = (msg: string) => {
+    if (!warnings.includes(msg)) {
+      warnings.push(msg);
+      options?.onWarning?.(msg);
+    }
+  };
+
   if (issueIds.length > 0) {
-    try {
-      interface RelNode {
-        type: string;
-        relatedIssue: {
-          id?: string;
-          identifier: string;
-          title?: string;
-          description?: string | null;
-          dueDate?: string | null;
-          url?: string;
-          priority?: number;
-          completedAt?: string | null;
-          canceledAt?: string | null;
-          state?: IssueStateLike | null;
-          assignee?: { id?: string; name: string } | null;
-          team?: { id: string } | null;
-          projectMilestone?: { id: string } | null;
-          project?: { id: string; name: string; startDate?: string | null; targetDate?: string | null } | null;
-        };
-      }
-      interface ChildNode {
-        id: string;
-        completedAt: string | null;
+    interface RelNode {
+      type: string;
+      relatedIssue?: {
+        id?: string;
+        identifier?: string | null;
+        title?: string;
+        description?: string | null;
+        dueDate?: string | null;
+        url?: string;
+        priority?: number;
+        completedAt?: string | null;
         canceledAt?: string | null;
         state?: IssueStateLike | null;
-      }
+        assignee?: { id?: string; name: string } | null;
+        team?: { id: string } | null;
+        projectMilestone?: { id: string } | null;
+        project?: { id: string; name: string; startDate?: string | null; targetDate?: string | null } | null;
+      } | null;
+    }
+    interface ChildNode {
+      id: string;
+      completedAt: string | null;
+      canceledAt?: string | null;
+      state?: IssueStateLike | null;
+    }
+    interface RelConnection {
+      nodes?: RelNode[];
+      pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+    }
+    interface ChildConnection {
+      nodes?: ChildNode[];
+      pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+    }
 
-      for (let i = 0; i < issueIds.length; i += 250) {
-        const batchIds = issueIds.slice(i, i + 250);
+    const collectAllRelations = async (issueId: string, initial?: RelConnection | null): Promise<RelNode[]> => {
+      const collected: RelNode[] = [...(initial?.nodes ?? [])];
+      let hasNext = Boolean(initial?.pageInfo?.hasNextPage);
+      let after = initial?.pageInfo?.endCursor ?? null;
+      for (let page = 1; hasNext && after && page < ISSUE_DETAILS_MAX_PAGES; page++) {
+        const pageData = await gql(
+          apiKey,
+          `query IssueRelationsPage($id: String!, $after: String!) {
+            issue(id: $id) {
+              relations(first: ${ISSUE_DETAILS_CHILD_PAGE_SIZE}, after: $after) {
+                nodes {
+                  type
+                  relatedIssue {${RELATED_ISSUE_FIELDS}}
+                }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+          }`,
+          { id: issueId, after },
+        );
+        const conn = (pageData.issue as { relations?: RelConnection } | null)?.relations;
+        collected.push(...(conn?.nodes ?? []));
+        hasNext = Boolean(conn?.pageInfo?.hasNextPage);
+        after = conn?.pageInfo?.endCursor ?? null;
+      }
+      return collected;
+    };
+
+    const collectAllChildren = async (issueId: string, initial?: ChildConnection | null): Promise<ChildNode[]> => {
+      const collected = new Map<string, ChildNode>();
+      for (const c of initial?.nodes ?? []) {
+        if (c?.id && !collected.has(c.id)) collected.set(c.id, c);
+      }
+      let hasNext = Boolean(initial?.pageInfo?.hasNextPage);
+      let after = initial?.pageInfo?.endCursor ?? null;
+      for (let page = 1; hasNext && after && page < ISSUE_DETAILS_MAX_PAGES; page++) {
+        const pageData = await gql(
+          apiKey,
+          `query IssueChildrenPage($id: String!, $after: String!) {
+            issue(id: $id) {
+              children(first: ${ISSUE_DETAILS_CHILD_PAGE_SIZE}, after: $after) {
+                nodes {${ISSUE_CHILD_FIELDS}}
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+          }`,
+          { id: issueId, after },
+        );
+        const conn = (pageData.issue as { children?: ChildConnection } | null)?.children;
+        for (const c of conn?.nodes ?? []) {
+          if (c?.id && !collected.has(c.id)) collected.set(c.id, c);
+        }
+        hasNext = Boolean(conn?.pageInfo?.hasNextPage);
+        after = conn?.pageInfo?.endCursor ?? null;
+      }
+      return [...collected.values()];
+    };
+
+    for (let i = 0; i < issueIds.length; i += ISSUE_DETAILS_BATCH_SIZE) {
+      const batchIds = issueIds.slice(i, i + ISSUE_DETAILS_BATCH_SIZE);
+      try {
         const detailData = await gql(
           apiKey,
           `query($ids: [ID!]!) {
-            issues(first: 250, filter: { id: { in: $ids } }) {
+            issues(first: ${ISSUE_DETAILS_BATCH_SIZE}, filter: { id: { in: $ids } }) {
               nodes {
                 id
                 identifier
-                relations {
+                relations(first: ${ISSUE_DETAILS_CHILD_PAGE_SIZE}) {
                   nodes {
                     type
-                    relatedIssue {
-                      id
-                      identifier
-                      title
-                      description
-                      dueDate
-                      url
-                      priority
-                      completedAt
-                      canceledAt
-                      state { name type }
-                      assignee { id name }
-                      team { id }
-                      projectMilestone { id }
-                      project {
-                        id
-                        name
-                        startDate
-                        targetDate
-                      }
-                    }
+                    relatedIssue {${RELATED_ISSUE_FIELDS}}
                   }
+                  pageInfo { hasNextPage endCursor }
                 }
-                children {
-                  nodes {
-                    id
-                    completedAt
-                    canceledAt
-                    state { name type }
-                  }
+                children(first: ${ISSUE_DETAILS_CHILD_PAGE_SIZE}) {
+                  nodes {${ISSUE_CHILD_FIELDS}}
+                  pageInfo { hasNextPage endCursor }
                 }
               }
             }
@@ -1138,67 +1372,77 @@ export async function fetchIssues(
           { ids: batchIds },
         );
 
-        const issues = detailData.issues as {
-          nodes: Array<{
-            id: string;
-            identifier: string;
-            relations?: { nodes: RelNode[] };
-            children?: { nodes: ChildNode[] };
-          }>;
-        };
+        const issues = detailData.issues as
+          | {
+              nodes?: Array<{
+                id: string;
+                identifier: string;
+                relations?: RelConnection | null;
+                children?: ChildConnection | null;
+              }>;
+            }
+          | undefined;
 
-        for (const node of issues.nodes) {
+        for (const node of issues?.nodes ?? []) {
+          if (!node?.id || !node?.identifier) continue;
           const identifier = node.identifier;
-          const relations = node.relations?.nodes || [];
+          const [relations, rawChildren] = await Promise.all([
+            collectAllRelations(node.id, node.relations),
+            collectAllChildren(node.id, node.children),
+          ]);
+
           const blocks: string[] = [];
           const blockedBy: string[] = [];
           for (const rel of relations) {
+            if (!rel) continue;
             const relType = rel.type?.toLowerCase();
             if (relType === 'duplicate') {
               // Issue has an outgoing duplicate relation ("this issue is a duplicate of relatedIssue")
               ignoredIdentifiers.add(identifier);
               continue;
             }
-            if (
-              ignoredIdentifiers.has(rel.relatedIssue.identifier) ||
-              isIgnoredIssueState(rel.relatedIssue.state, rel.relatedIssue.canceledAt)
-            ) {
-              ignoredIdentifiers.add(rel.relatedIssue.identifier);
+            const related = rel.relatedIssue;
+            if (!related?.identifier) continue;
+            if (ignoredIdentifiers.has(related.identifier) || isIgnoredIssueState(related.state, related.canceledAt)) {
+              ignoredIdentifiers.add(related.identifier);
               continue;
             }
-            if (relType === 'blocks') blocks.push(rel.relatedIssue.identifier);
-            else if (relType === 'blocked_by') blockedBy.push(rel.relatedIssue.identifier);
+            if (relType === 'blocks' && !blocks.includes(related.identifier)) {
+              blocks.push(related.identifier);
+            } else if (relType === 'blocked_by' && !blockedBy.includes(related.identifier)) {
+              blockedBy.push(related.identifier);
+            }
 
             if (
               (relType === 'blocks' || relType === 'blocked_by') &&
-              rel.relatedIssue.id &&
-              typeof rel.relatedIssue.title === 'string' &&
-              !localIssueUuids.has(rel.relatedIssue.id) &&
-              rel.relatedIssue.project?.id !== projectId
+              related.id &&
+              typeof related.title === 'string' &&
+              !localIssueUuids.has(related.id) &&
+              related.project?.id !== projectId
             ) {
-              let entry = externalCandidates.get(rel.relatedIssue.id);
+              let entry = externalCandidates.get(related.id);
               if (!entry) {
                 entry = {
                   node: {
-                    id: rel.relatedIssue.id,
-                    identifier: rel.relatedIssue.identifier,
-                    title: rel.relatedIssue.title,
-                    description: rel.relatedIssue.description,
-                    dueDate: rel.relatedIssue.dueDate,
-                    url: rel.relatedIssue.url,
-                    priority: rel.relatedIssue.priority,
-                    completedAt: rel.relatedIssue.completedAt,
-                    canceledAt: rel.relatedIssue.canceledAt,
-                    state: rel.relatedIssue.state,
-                    assignee: rel.relatedIssue.assignee,
-                    team: rel.relatedIssue.team,
-                    projectMilestone: rel.relatedIssue.projectMilestone,
-                    project: rel.relatedIssue.project,
+                    id: related.id,
+                    identifier: related.identifier,
+                    title: related.title,
+                    description: related.description,
+                    dueDate: related.dueDate,
+                    url: related.url,
+                    priority: related.priority,
+                    completedAt: related.completedAt,
+                    canceledAt: related.canceledAt,
+                    state: related.state,
+                    assignee: related.assignee,
+                    team: related.team,
+                    projectMilestone: related.projectMilestone,
+                    project: related.project,
                   },
                   blocksLocalIds: new Set<string>(),
                   blockedByLocalIds: new Set<string>(),
                 };
-                externalCandidates.set(rel.relatedIssue.id, entry);
+                externalCandidates.set(related.id, entry);
               }
               if (relType === 'blocked_by') {
                 // Local issue is blocked by this external issue -> external blocks local
@@ -1211,36 +1455,37 @@ export async function fetchIssues(
           }
           relationsMap[identifier] = { blocks, blockedBy };
 
-          const children = (node.children?.nodes || []).filter((c) => !isIgnoredIssueState(c.state, c.canceledAt));
+          const children = rawChildren.filter((c) => !isIgnoredIssueState(c.state, c.canceledAt));
           childrenMap[identifier] = {
             total: children.length,
             completed: children.filter((c) => c.completedAt !== null).length,
           };
         }
+      } catch {
+        console.warn('Failed to fetch relations/children — continuing without them');
+        addWarning('Some issue dependencies and sub-issue progress could not be loaded.');
       }
+    }
 
-      // Remove references to any issues discovered to be duplicates in Query 2
-      if (ignoredIdentifiers.size > 0) {
-        for (const rel of Object.values(relationsMap)) {
-          rel.blocks = rel.blocks.filter((id) => !ignoredIdentifiers.has(id));
-          rel.blockedBy = rel.blockedBy.filter((id) => !ignoredIdentifiers.has(id));
+    // Remove references to any issues discovered to be duplicates in Query 2
+    if (ignoredIdentifiers.size > 0) {
+      for (const rel of Object.values(relationsMap)) {
+        rel.blocks = rel.blocks.filter((id) => !ignoredIdentifiers.has(id));
+        rel.blockedBy = rel.blockedBy.filter((id) => !ignoredIdentifiers.has(id));
+      }
+      for (const [extUuid, entry] of externalCandidates.entries()) {
+        if (ignoredIdentifiers.has(entry.node.identifier)) {
+          externalCandidates.delete(extUuid);
+          continue;
         }
-        for (const [extUuid, entry] of externalCandidates.entries()) {
-          if (ignoredIdentifiers.has(entry.node.identifier)) {
-            externalCandidates.delete(extUuid);
-            continue;
-          }
-          for (const ignoredId of ignoredIdentifiers) {
-            entry.blocksLocalIds.delete(ignoredId);
-            entry.blockedByLocalIds.delete(ignoredId);
-          }
-          if (entry.blocksLocalIds.size === 0 && entry.blockedByLocalIds.size === 0) {
-            externalCandidates.delete(extUuid);
-          }
+        for (const ignoredId of ignoredIdentifiers) {
+          entry.blocksLocalIds.delete(ignoredId);
+          entry.blockedByLocalIds.delete(ignoredId);
+        }
+        if (entry.blocksLocalIds.size === 0 && entry.blockedByLocalIds.size === 0) {
+          externalCandidates.delete(extUuid);
         }
       }
-    } catch {
-      console.warn('Failed to fetch relations/children — continuing without them');
     }
   }
 
@@ -1271,9 +1516,13 @@ export async function fetchIssues(
   ];
   const [scheduleSources, externalMilestonesByProject] = await Promise.all([
     scheduleIds.length > 0
-      ? fetchScheduleSources(apiKey, scheduleIds)
+      ? fetchScheduleSources(apiKey, scheduleIds, () =>
+          addWarning('Some issue schedule start dates could not be loaded — showing fallback dates.'),
+        )
       : Promise.resolve(new Map<string, IssueScheduleSource>()),
-    fetchExternalProjectMilestones(apiKey, [...externalProjectMeta.keys()]),
+    fetchExternalProjectMilestones(apiKey, [...externalProjectMeta.keys()], {
+      onFailure: () => addWarning('Some external project milestones could not be loaded.'),
+    }),
   ]);
 
   function scheduleOf(n: { id: string; description?: string | null; dueDate?: string | null }): ResolvedSchedule {
@@ -1437,6 +1686,7 @@ export async function fetchIssues(
     externalUnscheduledTasks,
     milestones,
     externalProjects,
+    warnings,
   };
 }
 
@@ -1648,7 +1898,7 @@ function writeIssueSchedule(
 
     // Write the native dueDate before the comment so the comment is never older than the issue.
     if (patch.dueDate) {
-      await gql(
+      const res = await gql(
         apiKey,
         `mutation($id: String!, $dueDate: TimelessDate!) {
           issueUpdate(id: $id, input: { dueDate: $dueDate }) {
@@ -1657,8 +1907,11 @@ function writeIssueSchedule(
         }`,
         { id: issueId, dueDate: patch.dueDate },
       );
+      if ((res.issueUpdate as { success?: boolean } | undefined)?.success === false) {
+        throw new Error('Linear did not confirm issue due date update.');
+      }
     } else if (patch.dueDate === null) {
-      await gql(
+      const res = await gql(
         apiKey,
         `mutation($id: String!) {
           issueUpdate(id: $id, input: { dueDate: null }) {
@@ -1667,6 +1920,9 @@ function writeIssueSchedule(
         }`,
         { id: issueId },
       );
+      if ((res.issueUpdate as { success?: boolean } | undefined)?.success === false) {
+        throw new Error('Linear did not confirm issue due date update.');
+      }
     }
 
     // When clearing start date, strip any legacy start: ... tag from description so it cannot resurrect
@@ -1733,6 +1989,7 @@ function writeIssueSchedule(
           }
         }`,
         { issueId, body },
+        { retryable: false },
       );
       if ((res.commentCreate as { success?: boolean } | undefined)?.success === false) {
         throw new Error('Linear did not confirm schedule comment creation.');
@@ -1763,8 +2020,8 @@ export async function updateMilestoneTargetDate(
   milestoneId: string,
   targetDate: string | null,
 ): Promise<void> {
-  await debouncedApiCall(`milestone-${milestoneId}`, () =>
-    gql(
+  await debouncedApiCall(`milestone-${milestoneId}`, async () => {
+    const data = await gql(
       apiKey,
       `mutation($id: String!, $targetDate: TimelessDate) {
         projectMilestoneUpdate(id: $id, input: { targetDate: $targetDate }) {
@@ -1772,8 +2029,12 @@ export async function updateMilestoneTargetDate(
         }
       }`,
       { id: milestoneId, targetDate },
-    ),
-  );
+    );
+    const res = data.projectMilestoneUpdate as { success?: boolean } | undefined;
+    if (res && res.success === false) {
+      throw new Error('Linear did not confirm milestone target date update.');
+    }
+  });
 }
 
 export async function updateIssueState(apiKey: string, issueId: string, stateId: string): Promise<void> {
@@ -1908,18 +2169,36 @@ function writeProjectSchedule(apiKey: string, projectId: string, patch: ProjectS
   });
 }
 
+const pendingProjectSchedulePatches = new Map<string, ProjectSchedulePatch>();
+
+function mergeProjectSchedulePatch(
+  prev: ProjectSchedulePatch | undefined,
+  next: ProjectSchedulePatch,
+): ProjectSchedulePatch {
+  const merged: ProjectSchedulePatch = { ...prev, ...next };
+  if (next.startDate !== undefined && !('startDateResolution' in next)) {
+    delete merged.startDateResolution;
+  }
+  if (next.targetDate !== undefined && !('targetDateResolution' in next)) {
+    delete merged.targetDateResolution;
+  }
+  return merged;
+}
+
 export async function updateProjectSchedule(
   apiKey: string,
   projectId: string,
   patch: ProjectSchedulePatch,
 ): Promise<void> {
-  const keyPrefix =
-    patch.startDate !== undefined && patch.targetDate !== undefined
-      ? 'project-schedule'
-      : patch.startDate !== undefined
-        ? 'project-start'
-        : 'project-target';
-  await debouncedApiCall(`${keyPrefix}-${projectId}`, () => writeProjectSchedule(apiKey, projectId, patch));
+  const key = `project:${projectId}`;
+  const prev = debounceTimers.has(key) ? pendingProjectSchedulePatches.get(projectId) : undefined;
+  const mergedPatch = mergeProjectSchedulePatch(prev, patch);
+  pendingProjectSchedulePatches.set(projectId, mergedPatch);
+  await debouncedApiCall(key, () => {
+    const toWrite = pendingProjectSchedulePatches.get(projectId) ?? mergedPatch;
+    pendingProjectSchedulePatches.delete(projectId);
+    return writeProjectSchedule(apiKey, projectId, toWrite);
+  });
 }
 
 export async function updateProjectTitle(apiKey: string, projectId: string, name: string): Promise<void> {
@@ -2059,18 +2338,33 @@ function writeInitiativeSchedule(apiKey: string, initiativeId: string, patch: In
   });
 }
 
+const pendingInitiativeSchedulePatches = new Map<string, InitiativeSchedulePatch>();
+
+function mergeInitiativeSchedulePatch(
+  prev: InitiativeSchedulePatch | undefined,
+  next: InitiativeSchedulePatch,
+): InitiativeSchedulePatch {
+  const merged: InitiativeSchedulePatch = { ...prev, ...next };
+  if (next.targetDate !== undefined && !('targetDateResolution' in next)) {
+    delete merged.targetDateResolution;
+  }
+  return merged;
+}
+
 export async function updateInitiativeSchedule(
   apiKey: string,
   initiativeId: string,
   patch: InitiativeSchedulePatch,
 ): Promise<void> {
-  const keyPrefix =
-    patch.startDate !== undefined && patch.targetDate !== undefined
-      ? 'initiative-schedule'
-      : patch.startDate !== undefined
-        ? 'initiative-start'
-        : 'initiative-target';
-  await debouncedApiCall(`${keyPrefix}-${initiativeId}`, () => writeInitiativeSchedule(apiKey, initiativeId, patch));
+  const key = `initiative:${initiativeId}`;
+  const prev = debounceTimers.has(key) ? pendingInitiativeSchedulePatches.get(initiativeId) : undefined;
+  const mergedPatch = mergeInitiativeSchedulePatch(prev, patch);
+  pendingInitiativeSchedulePatches.set(initiativeId, mergedPatch);
+  await debouncedApiCall(key, () => {
+    const toWrite = pendingInitiativeSchedulePatches.get(initiativeId) ?? mergedPatch;
+    pendingInitiativeSchedulePatches.delete(initiativeId);
+    return writeInitiativeSchedule(apiKey, initiativeId, toWrite);
+  });
 }
 
 export async function updateInitiativeTitle(apiKey: string, initiativeId: string, name: string): Promise<void> {
@@ -2246,7 +2540,7 @@ export function clearAssignableUsersCache(): void {
 }
 
 export async function createIssueRelation(apiKey: string, issueId: string, relatedIssueId: string): Promise<void> {
-  await gql(
+  const data = await gql(
     apiKey,
     `mutation($issueId: String!, $relatedIssueId: String!) {
       issueRelationCreate(input: { issueId: $issueId, relatedIssueId: $relatedIssueId, type: blocks }) {
@@ -2254,39 +2548,78 @@ export async function createIssueRelation(apiKey: string, issueId: string, relat
       }
     }`,
     { issueId, relatedIssueId },
+    { retryable: false },
   );
+  const res = data.issueRelationCreate as { success?: boolean } | undefined;
+  if (res && res.success === false) {
+    throw new Error('Linear did not confirm issue relation creation.');
+  }
 }
 
+const REMOVE_RELATION_PAGE_SIZE = 50;
+const REMOVE_RELATION_MAX_PAGES = 20;
+
 export async function removeIssueRelation(apiKey: string, issueId: string, relatedIssueId: string): Promise<void> {
-  // First find the relation ID, then delete it
-  const data = await gql(
-    apiKey,
-    `query($id: String!) {
-      issue(id: $id) {
-        relations {
-          nodes {
-            id
-            type
-            relatedIssue { id }
+  interface RelationRow {
+    id?: string | null;
+    type?: string | null;
+    relatedIssue?: { id?: string | null } | null;
+  }
+  interface RelationConn {
+    nodes?: RelationRow[];
+    pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+  }
+
+  let relationId: string | null = null;
+  let after: string | null = null;
+
+  for (let page = 0; page < REMOVE_RELATION_MAX_PAGES; page++) {
+    const data = await gql(
+      apiKey,
+      `query($id: String!, $after: String) {
+        issue(id: $id) {
+          relations(first: ${REMOVE_RELATION_PAGE_SIZE}, after: $after) {
+            nodes {
+              id
+              type
+              relatedIssue { id }
+            }
+            pageInfo { hasNextPage endCursor }
           }
         }
-      }
-    }`,
-    { id: issueId },
-  );
-  const issue = data.issue as {
-    relations: { nodes: Array<{ id: string; type: string; relatedIssue: { id: string } }> };
-  };
-  const relation = issue.relations.nodes.find((r) => r.type === 'blocks' && r.relatedIssue.id === relatedIssueId);
-  if (!relation) return;
+      }`,
+      { id: issueId, after },
+    );
 
-  await gql(
+    const issue = data.issue as { relations?: RelationConn | null } | null | undefined;
+    if (!issue?.relations) return;
+
+    const match = (issue.relations.nodes ?? []).find(
+      (r) => r?.type?.toLowerCase() === 'blocks' && r.relatedIssue?.id === relatedIssueId,
+    );
+    if (match?.id) {
+      relationId = match.id;
+      break;
+    }
+
+    const next = issue.relations.pageInfo?.endCursor;
+    if (!issue.relations.pageInfo?.hasNextPage || !next) break;
+    after = next;
+  }
+
+  if (!relationId) return;
+
+  const delData = await gql(
     apiKey,
     `mutation($id: String!) {
       issueRelationDelete(id: $id) { success }
     }`,
-    { id: relation.id },
+    { id: relationId },
   );
+  const delRes = delData.issueRelationDelete as { success?: boolean } | undefined;
+  if (delRes && delRes.success === false) {
+    throw new Error('Linear did not confirm issue relation deletion.');
+  }
 }
 
 export async function fetchWorkflowStates(apiKey: string, teamId: string): Promise<WorkflowState[]> {
@@ -2584,6 +2917,7 @@ export async function createFeedbackIssue({
       }
     }`,
     { input },
+    { retryable: false },
   );
 
   const payload = data.issueCreate as
@@ -2722,6 +3056,7 @@ export async function createEntityExternalLink(
       }
     }`,
     { input },
+    { retryable: false },
   );
 
   const res = data?.entityExternalLinkCreate as {
