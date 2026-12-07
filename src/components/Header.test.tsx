@@ -537,3 +537,120 @@ describe('Header scope and FolderBreadcrumb integration (IT-185)', () => {
     expect(container!.querySelector('button[aria-label="Add to Linear"]')).toBeNull();
   });
 });
+
+describe('Header Legend popover (IT-210)', () => {
+  let container: HTMLDivElement | null = null;
+  let root: Root | null = null;
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    container?.remove();
+    container = null;
+    vi.clearAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders Legend button between Feedback and Account with responsive label', async () => {
+    await act(async () => {
+      root!.render(<Header {...headerProps} />);
+    });
+
+    const buttons = Array.from(container!.querySelectorAll('button'));
+    const feedbackIdx = buttons.findIndex((b) => b.getAttribute('aria-label') === 'Feedback');
+    const legendIdx = buttons.findIndex((b) => b.getAttribute('data-testid') === 'legend-button');
+    const accountIdx = buttons.findIndex((b) => b.getAttribute('aria-label') === 'Account');
+
+    expect(feedbackIdx).toBeGreaterThan(-1);
+    expect(legendIdx).toBe(feedbackIdx + 1);
+    expect(accountIdx).toBe(legendIdx + 1);
+
+    const legendBtn = buttons[legendIdx]!;
+    expect(legendBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(legendBtn.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(legendBtn.getAttribute('aria-controls')).toBeNull();
+
+    const labelSpan = legendBtn.querySelector('span');
+    expect(labelSpan?.textContent).toBe('Legend');
+    expect(labelSpan?.className).toContain('hidden');
+    expect(labelSpan?.className).toContain('sm:inline');
+  });
+
+  it('opens Legend AnchoredPopover on click, dismisses on Escape with focus return, and closes on outside click', async () => {
+    await act(async () => {
+      root!.render(<Header {...headerProps} />);
+    });
+
+    const legendBtn = container!.querySelector<HTMLButtonElement>('[data-testid="legend-button"]')!;
+    await act(async () => {
+      legendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const dialog = document.querySelector('[role="dialog"][aria-label="Chart legend"]');
+    expect(dialog).not.toBeNull();
+    expect(legendBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(legendBtn.getAttribute('aria-controls')).toBe(dialog!.id);
+    expect(dialog!.textContent).toContain('Schedule states');
+    expect(dialog!.textContent).toContain('Dependencies');
+    expect(dialog!.textContent).toContain('Milestone');
+    expect(dialog!.textContent).toContain('Schedule conflict');
+
+    // Escape closes dialog and restores focus to Legend button
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('[role="dialog"][aria-label="Chart legend"]')).toBeNull();
+    expect(legendBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(legendBtn);
+
+    // Reopen and close via outside mousedown
+    await act(async () => {
+      legendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(document.querySelector('[role="dialog"][aria-label="Chart legend"]')).not.toBeNull();
+
+    await act(async () => {
+      document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(document.querySelector('[role="dialog"][aria-label="Chart legend"]')).toBeNull();
+    expect(legendBtn.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps Legend and Account menus mutually exclusive', async () => {
+    await act(async () => {
+      root!.render(<Header {...headerProps} />);
+    });
+
+    const legendBtn = container!.querySelector<HTMLButtonElement>('[data-testid="legend-button"]')!;
+    const accountBtn = container!.querySelector<HTMLButtonElement>('button[title="Account"]')!;
+
+    // Open Account menu, then click Legend -> Account menu closes, Legend opens
+    await act(async () => {
+      accountBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(accountBtn.getAttribute('aria-expanded')).toBe('true');
+
+    await act(async () => {
+      legendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(accountBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(document.querySelector('[role="dialog"][aria-label="Chart legend"]')).not.toBeNull();
+
+    // Now click Account -> Legend closes, Account menu opens
+    await act(async () => {
+      accountBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(document.querySelector('[role="dialog"][aria-label="Chart legend"]')).toBeNull();
+    expect(legendBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(accountBtn.getAttribute('aria-expanded')).toBe('true');
+  });
+});

@@ -1087,14 +1087,19 @@ test.describe('GanttSmart GCP app', () => {
     await expect(arrow).toHaveCount(1);
     await expect(arrow).toHaveAttribute('stroke', '#e4e4e7');
 
-    // Legend pop-up opens from FilterBar in /app
-    await page.getByTestId('legend-button').click();
+    // Legend pop-up opens from Header in /app (and is no longer in FilterBar)
+    const appHeader = page.locator('header');
+    await expect(page.getByTestId('filter-bar').getByTestId('legend-button')).toHaveCount(0);
+    const legendBtn = appHeader.getByTestId('legend-button');
+    await expect(legendBtn).toBeVisible();
+    await legendBtn.click();
     const legendDialog = page.getByRole('dialog', { name: 'Chart legend' });
     await expect(legendDialog).toBeVisible();
     await expect(legendDialog).toContainText('Milestone');
     await expect(legendDialog).toContainText('Schedule conflict');
     await page.keyboard.press('Escape');
     await expect(legendDialog).toHaveCount(0);
+    await expect(legendBtn).toBeFocused();
 
     // ...routed with rounded elbows, and painted beneath the task bars
     await expect(arrow).toHaveAttribute('d', /^M[-\d\s.HVQA,]+$/);
@@ -1192,15 +1197,18 @@ test.describe('GanttSmart GCP app', () => {
     const pannedScroll = await exportTarget.evaluate((el) => el.scrollLeft);
     expect(pannedScroll).toBeGreaterThan(initialScroll);
 
-    // FilterBar fits cleanly within the 1280px viewport without horizontal clipping
+    // Header and FilterBar fit cleanly within the 1280px viewport without horizontal clipping
     const filterBar = page.getByTestId('filter-bar');
     const barBox = await filterBar.boundingBox();
     expect(barBox).not.toBeNull();
     expect(barBox!.x + barBox!.width).toBeLessThanOrEqual(1280);
-    const lastButton = filterBar.getByRole('button').last();
-    const lastButtonBox = await lastButton.boundingBox();
-    expect(lastButtonBox).not.toBeNull();
-    expect(lastButtonBox!.x + lastButtonBox!.width).toBeLessThanOrEqual(1280);
+    const headerBox = await appHeader.boundingBox();
+    expect(headerBox).not.toBeNull();
+    expect(headerBox!.x + headerBox!.width).toBeLessThanOrEqual(1280);
+    const lastHeaderButton = appHeader.getByRole('button').last();
+    const lastHeaderButtonBox = await lastHeaderButton.boundingBox();
+    expect(lastHeaderButtonBox).not.toBeNull();
+    expect(lastHeaderButtonBox!.x + lastHeaderButtonBox!.width).toBeLessThanOrEqual(1280);
 
     // DetailPanel shows Completed (not overdue) for past-due completed tasks
     await doneBar.click();

@@ -4,8 +4,10 @@ import type { ActiveScope, InitiativeNode, ProjectNode } from '@/types';
 import { Avatar } from '@/utils/avatar';
 import { exportAsPng, exportAsPdf } from '@/utils/export';
 import { isSafeUrl } from '@/utils/url';
+import AnchoredPopover from './AnchoredPopover';
 import ErrorBoundary from './ErrorBoundary';
 import FolderBreadcrumb from './FolderBreadcrumb';
+import Legend from './Legend';
 import Logo from './Logo';
 import { toastError, toastSuccess } from './toastStore';
 
@@ -93,6 +95,26 @@ function FeedbackIcon() {
       <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
       <path d="M12 7v6" />
       <path d="M9 10h6" />
+    </svg>
+  );
+}
+
+function HelpCircleIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="10" />
+      <path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3" />
+      <line x1="12" y1="17" x2="12.01" y2="17" />
     </svg>
   );
 }
@@ -221,11 +243,14 @@ export default memo(function Header({
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showExportSubmenu, setShowExportSubmenu] = useState(false);
   const [showFeedbackDialog, setShowFeedbackDialog] = useState(false);
+  const [showLegend, setShowLegend] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<'png' | 'pdf' | null>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const accountBtnRef = useRef<HTMLButtonElement>(null);
   const exportBtnRef = useRef<HTMLButtonElement>(null);
+  const legendBtnRef = useRef<HTMLButtonElement>(null);
   const exportSubmenuId = useId();
+  const legendPanelId = useId();
 
   const closeAccountMenu = useCallback((opts?: { returnFocus?: boolean }) => {
     setShowAccountMenu(false);
@@ -348,7 +373,11 @@ export default memo(function Header({
         {/* Feedback */}
         <button
           type="button"
-          onClick={() => setShowFeedbackDialog(true)}
+          onClick={() => {
+            setShowLegend(false);
+            closeAccountMenu();
+            setShowFeedbackDialog(true);
+          }}
           className={ghostBtn}
           aria-label="Feedback"
           title="Feedback"
@@ -370,12 +399,61 @@ export default memo(function Header({
           </ErrorBoundary>
         )}
 
+        {/* Chart legend */}
+        <button
+          ref={legendBtnRef}
+          type="button"
+          data-testid="legend-button"
+          data-export-hide
+          onClick={() => {
+            const next = !showLegend;
+            if (next) closeAccountMenu();
+            setShowLegend(next);
+          }}
+          aria-expanded={showLegend}
+          aria-haspopup="dialog"
+          aria-controls={showLegend ? legendPanelId : undefined}
+          aria-label="Legend"
+          title="Show chart legend"
+          className={showLegend ? `${ghostBtn} bg-bg-hover text-text-primary` : ghostBtn}
+        >
+          <HelpCircleIcon />
+          <span className="hidden sm:inline">Legend</span>
+        </button>
+
+        {showLegend && (
+          <AnchoredPopover
+            anchorRef={legendBtnRef}
+            open={showLegend}
+            onClose={(restoreFocus) => {
+              setShowLegend(false);
+              if (restoreFocus) legendBtnRef.current?.focus();
+            }}
+            align="end"
+            gap={6}
+            viewportMargin={8}
+            id={legendPanelId}
+            role="dialog"
+            aria-label="Chart legend"
+            className="z-50 w-[230px] max-w-[calc(100vw-16px)] bg-bg-card border border-border-secondary rounded-lg shadow-xl p-3"
+          >
+            <Legend />
+          </AnchoredPopover>
+        )}
+
         {/* Account menu */}
         <div className="relative" ref={accountRef}>
           <button
             ref={accountBtnRef}
             type="button"
-            onClick={() => (showAccountMenu ? closeAccountMenu() : setShowAccountMenu(true))}
+            onClick={() => {
+              if (showAccountMenu) {
+                closeAccountMenu();
+              } else {
+                setShowLegend(false);
+                setShowAccountMenu(true);
+              }
+            }}
             className={iconBtn}
             title="Account"
             aria-label="Account"

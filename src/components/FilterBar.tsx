@@ -1,7 +1,5 @@
-import { useId, useRef, useState } from 'react';
-import AnchoredPopover from '@/components/AnchoredPopover';
+import { useRef } from 'react';
 import type { Filters } from '@/types';
-import Legend from './Legend';
 
 interface Props {
   filters: Filters;
@@ -12,7 +10,6 @@ interface Props {
   allowExternalEdits?: boolean;
   onAllowExternalEditsChange?: (allow: boolean) => void;
   statusColumnHidden?: boolean;
-  showLegendButton?: boolean;
   unloadedProjectCount?: number;
   loadingAllProjects?: boolean;
   onLoadAllProjects?: () => void;
@@ -110,26 +107,6 @@ function CheckIcon() {
   );
 }
 
-function HelpCircleIcon() {
-  return (
-    <svg
-      width="12"
-      height="12"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="shrink-0"
-    >
-      <circle cx="12" cy="12" r="10" />
-      <path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3" />
-      <line x1="12" y1="17" x2="12.01" y2="17" />
-    </svg>
-  );
-}
-
 function XIcon() {
   return (
     <svg
@@ -156,17 +133,13 @@ export default function FilterBar({
   allowExternalEdits = false,
   onAllowExternalEditsChange,
   statusColumnHidden = false,
-  showLegendButton = false,
   unloadedProjectCount,
   loadingAllProjects = false,
   onLoadAllProjects,
   searchPlaceholder,
 }: Props) {
-  const [legendOpen, setLegendOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const legendTriggerRef = useRef<HTMLButtonElement>(null);
   const chipRowRef = useRef<HTMLDivElement>(null);
-  const legendPanelId = useId();
 
   const hasSearch = !!filters.search;
   const hasAssignee = !!filters.assignee;
@@ -287,52 +260,6 @@ export default function FilterBar({
               </button>
             )}
           </>
-        )}
-
-        {/* Chart legend pop-up */}
-        {showLegendButton && (
-          <div className="ml-auto shrink-0">
-            <button
-              ref={legendTriggerRef}
-              type="button"
-              data-testid="legend-button"
-              data-export-hide
-              onClick={() => setLegendOpen((v) => !v)}
-              aria-expanded={legendOpen}
-              aria-haspopup="dialog"
-              aria-controls={legendOpen ? legendPanelId : undefined}
-              aria-label="Legend"
-              title="Show chart legend"
-              className={`h-7 px-2 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1 shrink-0 ${
-                legendOpen
-                  ? 'border-accent/60 text-accent bg-accent/10'
-                  : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
-              }`}
-            >
-              <HelpCircleIcon />
-              <span>Legend</span>
-            </button>
-
-            {legendOpen && (
-              <AnchoredPopover
-                anchorRef={legendTriggerRef}
-                open={legendOpen}
-                onClose={(restoreFocus) => {
-                  setLegendOpen(false);
-                  if (restoreFocus) legendTriggerRef.current?.focus();
-                }}
-                align="end"
-                gap={6}
-                viewportMargin={8}
-                id={legendPanelId}
-                role="dialog"
-                aria-label="Chart legend"
-                className="z-50 w-[230px] max-w-[calc(100vw-16px)] bg-bg-card border border-border-secondary rounded-lg shadow-xl p-3"
-              >
-                <Legend />
-              </AnchoredPopover>
-            )}
-          </div>
         )}
       </div>
 

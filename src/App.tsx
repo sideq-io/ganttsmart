@@ -512,7 +512,6 @@ function GanttView({
         allowExternalEdits={allowExternalEdits}
         onAllowExternalEditsChange={setAllowExternalEdits}
         statusColumnHidden={!selectedColumns.includes('status')}
-        showLegendButton
         unloadedProjectCount={activeScope.kind !== 'project' ? unloadedProjectIds.length : 0}
         loadingAllProjects={loadingAllProjects}
         onLoadAllProjects={loadAllScopeProjects}
