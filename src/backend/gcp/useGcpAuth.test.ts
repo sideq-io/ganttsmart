@@ -166,4 +166,66 @@ describe('useGcpAuth', () => {
 
     await unmount();
   });
+
+  it('reads and strips linear_error from URL, connects, refreshes, disconnects, and signs out', async () => {
+    const replaceSpy = vi.spyOn(window.history, 'replaceState');
+    window.history.replaceState({}, '', '/app?linear_error=access_denied&project=proj-1');
+    fetchMock.mockResolvedValueOnce(json(200, { email: 'alice@example.com', linearConnected: false }));
+
+    const { result, unmount } = await renderHook(() => useGcpAuth());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(result.current.linearError).toBeTruthy();
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(new URL(window.location.href).searchParams.has('linear_error')).toBe(false);
+    expect(new URL(window.location.href).searchParams.get('project')).toBe('proj-1');
+
+    // refreshLinearToken re-fetches /api/me and updates linearToken
+    fetchMock.mockResolvedValueOnce(json(200, { email: 'alice@example.com', linearConnected: true }));
+    let refreshed: string | null = null;
+    await act(async () => {
+      refreshed = await result.current.refreshLinearToken();
+    });
+    expect(refreshed).toBe('server');
+    expect(result.current.linearToken).toBe('server');
+
+    // disconnectLinear clears linearToken on success
+    fetchMock.mockResolvedValueOnce(json(200, { ok: true }));
+    await act(async () => {
+      await result.current.disconnectLinear();
+    });
+    expect(result.current.linearToken).toBeNull();
+
+    // connectLinear clears linearError and navigates to /api/linear/connect
+    const origLocation = window.location;
+    let assignedHref = '';
+    vi.stubGlobal('location', {
+      ...origLocation,
+      search: window.location.search,
+      href: window.location.href,
+    });
+    Object.defineProperty(window.location, 'href', {
+      get: () => assignedHref,
+      set: (v: string) => {
+        assignedHref = v;
+      },
+      configurable: true,
+    });
+
+    await act(async () => {
+      result.current.connectLinear();
+    });
+    expect(result.current.linearError).toBeNull();
+    expect(assignedHref).toContain('/api/linear/authorize');
+
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(assignedHref).toBe('/?gcp-iap-mode=CLEAR_LOGIN_COOKIE');
+
+    await unmount();
+    replaceSpy.mockRestore();
+  });
 });

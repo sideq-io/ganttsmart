@@ -33,7 +33,28 @@ jobs:
       - run: npm run build
       - run: npm run build:server
       - run: npm run typecheck:server
-      - run: npm test
+      - name: Run tests with Firestore emulator
+        env:
+          FIRESTORE_EMULATOR_HOST: 127.0.0.1:8085
+        run: |
+          trap 'docker rm -f firestore-emulator >/dev/null 2>&1 || true' EXIT
+          docker run -d --name firestore-emulator -p 127.0.0.1:8085:8085 \
+            gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators \
+            gcloud emulators firestore start --host-port=0.0.0.0:8085
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -sf --max-time 2 http://127.0.0.1:8085/ >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Firestore emulator failed to start"
+            docker logs firestore-emulator || true
+            exit 1
+          fi
+          npm test
       - run: docker build -t ganttsmart-ci .
       - name: Docker container smoke test
         run: |

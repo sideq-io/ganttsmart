@@ -2322,4 +2322,149 @@ test.describe('GanttSmart GCP app', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('enables Priority column via ColumnPicker and edits Priority inline', async ({ page }) => {
+    const errors = trackErrors(page);
+    const priorityUpdates: Array<{ id: string; priority: number }> = [];
+
+    await page.addInitScript(() => {
+      localStorage.setItem('gantt_onboarding_done', '1');
+      localStorage.setItem('gantt_theme', 'dark');
+      localStorage.setItem('linear_selected_project', 'proj-1');
+    });
+
+    await page.route('**/api/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
+      });
+    });
+
+    await page.route('**/api/linear/graphql', async (route) => {
+      const payload = route.request().postDataJSON() as {
+        query?: string;
+        variables?: { id?: string; priority?: number };
+      } | null;
+      const query = payload?.query ?? '';
+      if (await defaultScheduleMock.handle(route, payload)) return;
+
+      if (query.includes('issueUpdate')) {
+        const id = String(payload?.variables?.id ?? '');
+        const priority = Number(payload?.variables?.priority ?? 0);
+        priorityUpdates.push({ id, priority });
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { issueUpdate: { success: true } } }),
+        });
+        return;
+      }
+      if (query.includes('viewer')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { viewer: { id: 'usr-1', name: 'Andrew Phillips' } } }),
+        });
+        return;
+      }
+      if (query.includes('projects(')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { projects: { nodes: [{ id: 'proj-1', name: 'Demo Project' }] } } }),
+        });
+        return;
+      }
+      if (query.includes('project(id:')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              project: {
+                name: 'Demo Project',
+                startDate: isoOffsetDays(-5),
+                targetDate: isoOffsetDays(15),
+                projectMilestones: { nodes: [] },
+                issues: {
+                  nodes: [
+                    {
+                      id: 'uuid-1',
+                      identifier: 'ENG-101',
+                      title: 'Design valve manifold',
+                      description: startTagOffsetDays(-2),
+                      dueDate: isoOffsetDays(5),
+                      url: 'https://linear.app/bluecoreenergy/issue/ENG-101',
+                      priority: 2,
+                      state: { name: 'In Progress', type: 'started' },
+                      createdAt: '2026-01-01T00:00:00Z',
+                      completedAt: null,
+                      assignee: { name: 'Andrew Phillips' },
+                      team: { id: 'team-1' },
+                      projectMilestone: null,
+                    },
+                  ],
+                },
+                doneIssues: { nodes: [] },
+              },
+            },
+          }),
+        });
+        return;
+      }
+      if (query.includes('relations')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { issues: { nodes: [] } } }),
+        });
+        return;
+      }
+      if (query.includes('externalLinks')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: { project: { url: 'https://linear.app/bluecoreenergy/project/demo', externalLinks: { nodes: [] } } },
+          }),
+        });
+        return;
+      }
+      if (query.includes('workflowStates')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: { workflowStates: { nodes: [{ id: 'st-1', name: 'In Progress', type: 'started', position: 0 }] } },
+          }),
+        });
+        return;
+      }
+      await route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
+    });
+
+    await page.goto('/app');
+    await expect(page.locator('[data-task-bar="ENG-101"]')).toBeVisible();
+
+    // Enable Priority column via ColumnPicker
+    await page.getByRole('button', { name: 'Choose columns' }).click();
+    const colMenu = page.getByRole('group', { name: 'Columns' });
+    await colMenu.getByLabel('Priority').check();
+    await page.keyboard.press('Escape');
+
+    // Click Priority cell on ENG-101 and switch High -> Urgent
+    const priorityCell = page.locator('[data-priority-cell="ENG-101"]');
+    await expect(priorityCell).toContainText('High');
+    await priorityCell.getByRole('button').click();
+
+    const prioMenu = page.getByRole('listbox', { name: 'Priority for ENG-101' });
+    await expect(prioMenu).toBeVisible();
+    await prioMenu.getByRole('option', { name: 'Urgent' }).click();
+
+    await expect.poll(() => priorityUpdates).toEqual([{ id: 'uuid-1', priority: 1 }]);
+    await expect(priorityCell).toContainText('Urgent');
+
+    expect(errors).toEqual([]);
+  });
 });

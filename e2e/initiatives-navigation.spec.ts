@@ -282,4 +282,44 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
 
     expect(errors).toEqual([]);
   });
+
+  test('loads all unloaded projects via Load all N projects banner while searching and opens Initiative DetailPanel with Child Rollup and Open Initiative', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+    const { projectIssueFetches } = await mockInitiativeWorkspace(page);
+
+    await page.goto('/app?initiative=I-7');
+    await expect(page.locator('tr[data-row-key="init:init-ops"]')).toBeVisible();
+    expect(projectIssueFetches).toEqual([]);
+
+    // Searching for an issue inside an unloaded project shows the "Load all N projects" banner
+    const searchInput = page.locator('th[data-column-key="task"]').getByRole('searchbox', { name: 'Search items…' });
+    await searchInput.fill('Telemetry');
+    const loadAllBtn = page.getByTestId('load-all-projects-btn');
+    await expect(loadAllBtn).toBeVisible();
+    await expect(loadAllBtn).toContainText('Load all');
+
+    await loadAllBtn.click();
+    await expect.poll(() => projectIssueFetches).toContain('proj-ops-mvp');
+    await expect(page.locator('tr[data-task-id="OPS-1"]')).toBeVisible();
+    await expect(loadAllBtn).toHaveCount(0);
+
+    // Clear search, open Initiative DetailPanel via 'i' shortcut on init:init-ops row
+    await searchInput.fill('');
+    const initOpsRow = page.locator('tr[data-row-key="init:init-ops"]');
+    await initOpsRow.focus();
+    await page.keyboard.press('i');
+
+    const panel = page.getByRole('dialog');
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole('heading', { name: 'Operations Software' })).toBeVisible();
+    await expect(panel.getByText('Child Rollup')).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Open Initiative' }).click();
+    await expect(page).toHaveURL(/initiative=init-ops/);
+    await expect(page.locator('tr[data-row-key="proj:proj-ops-mvp"]')).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
 });

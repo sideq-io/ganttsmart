@@ -1128,4 +1128,159 @@ test.describe('GanttSmart GCP app', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('walks through Onboarding on first visit, persists completion across reload, and exercises GCP auth lifecycle', async ({
+    page,
+  }) => {
+    const errors = trackErrors(page);
+
+    // First visit: do NOT set gantt_onboarding_done
+    await page.addInitScript(() => {
+      localStorage.setItem('gantt_theme', 'dark');
+      localStorage.setItem('linear_selected_project', 'proj-1');
+    });
+
+    let linearConnected = true;
+    let disconnectCount = 0;
+    let failGraphqlWith401 = false;
+
+    await page.route('**/api/me', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected }),
+      });
+    });
+
+    await page.route('**/api/linear/disconnect', async (route) => {
+      disconnectCount += 1;
+      linearConnected = false;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true }),
+      });
+    });
+
+    await page.route('**/api/linear/authorize**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: '<html><body><h1>Mock Linear OAuth</h1></body></html>',
+      });
+    });
+
+    await page.route('**/?gcp-iap-mode=CLEAR_LOGIN_COOKIE', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: '<html><body><h1>Signed Out</h1></body></html>',
+      });
+    });
+
+    await page.route('**/api/linear/graphql', async (route) => {
+      if (failGraphqlWith401) {
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'session expired' }),
+        });
+        return;
+      }
+      const payload = route.request().postDataJSON() as { query?: string } | null;
+      const query = payload?.query ?? '';
+      if (await defaultScheduleMock.handle(route, payload)) return;
+      if (query.includes('viewer')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { viewer: { id: 'usr-1', name: 'Demo User' } } }),
+        });
+        return;
+      }
+      if (query.includes('projects(')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { projects: { nodes: [{ id: 'proj-1', name: 'Demo Project' }] } } }),
+        });
+        return;
+      }
+      if (query.includes('project(id:')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              project: {
+                name: 'Demo Project',
+                startDate: isoOffsetDays(-5),
+                targetDate: isoOffsetDays(15),
+                projectMilestones: { nodes: [] },
+                issues: { nodes: [] },
+                doneIssues: { nodes: [] },
+              },
+            },
+          }),
+        });
+        return;
+      }
+      if (query.includes('relations')) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { issues: { nodes: [] } } }),
+        });
+        return;
+      }
+      await route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
+    });
+
+    await page.goto('/app');
+
+    // 1. Onboarding appears on first visit; step Next -> Back -> Next -> Skip tour
+    const onboarding = page.getByRole('dialog');
+    await expect(onboarding.getByRole('heading', { name: /Welcome to GanttSmart/ })).toBeVisible();
+    await onboarding.getByRole('button', { name: 'Next' }).click();
+    await expect(onboarding.getByRole('heading', { name: 'Switch Projects' })).toBeVisible();
+    await onboarding.getByRole('button', { name: 'Back' }).click();
+    await expect(onboarding.getByRole('heading', { name: /Welcome to GanttSmart/ })).toBeVisible();
+    await onboarding.getByRole('button', { name: 'Skip tour' }).click();
+    await expect(onboarding).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('gantt_onboarding_done'))).toBe('1');
+
+    // 2. Mid-session 401 switches to SessionExpired screen (note: 401 response is expected)
+    failGraphqlWith401 = true;
+    await page.getByRole('button', { name: 'Sync' }).click();
+    await expect(page.getByText(/session expired/i)).toBeVisible();
+
+    // 3. Reload cleanly -> Onboarding does NOT reopen; test Disconnect Linear -> Connect to Linear
+    failGraphqlWith401 = false;
+    await page.goto('/app');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    await page.getByTitle('Account').click();
+    await page.getByRole('button', { name: 'Disconnect Linear' }).click();
+    await page
+      .getByRole('group', { name: 'Confirm disconnect Linear' })
+      .getByRole('button', { name: 'Disconnect' })
+      .click();
+    await expect.poll(() => disconnectCount).toBe(1);
+    await expect(page.getByRole('heading', { name: 'Connect to Linear' })).toBeVisible();
+
+    // Connect Linear Account redirects to /api/linear/authorize
+    await Promise.all([
+      page.waitForURL(/\/api\/linear\/authorize/),
+      page.getByRole('button', { name: /Connect Linear Account/i }).click(),
+    ]);
+    await expect(page.getByRole('heading', { name: 'Mock Linear OAuth' })).toBeVisible();
+
+    // Sign out clears IAP cookie via GCP_SIGN_OUT_URL
+    await page.goto('/app');
+    await page.getByRole('button', { name: 'Sign out of GanttSmart' }).click();
+    await page.waitForURL(/gcp-iap-mode=CLEAR_LOGIN_COOKIE/);
+    await expect(page.getByRole('heading', { name: 'Signed Out' })).toBeVisible();
+
+    expect(errors.filter((e) => !e.includes('401'))).toEqual([]);
+  });
 });

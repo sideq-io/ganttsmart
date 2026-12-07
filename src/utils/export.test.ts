@@ -8,8 +8,12 @@ vi.mock('html-to-image', () => ({
 
 const mockPdfSave = vi.fn();
 const mockPdfAddImage = vi.fn();
+const mockPdfConstructor = vi.fn();
 vi.mock('jspdf', () => ({
   jsPDF: class {
+    constructor(opts: unknown) {
+      mockPdfConstructor(opts);
+    }
     addImage = mockPdfAddImage;
     save = mockPdfSave;
   },
@@ -25,6 +29,7 @@ describe('export utilities', () => {
     mockToPng.mockReset();
     mockPdfSave.mockReset();
     mockPdfAddImage.mockReset();
+    mockPdfConstructor.mockReset();
 
     // Stub global getComputedStyle
     vi.stubGlobal('getComputedStyle', () => ({
@@ -322,5 +327,55 @@ describe('export utilities', () => {
     mockToPng.mockResolvedValueOnce('data:image/png;base64,normal');
     await exportAsPng(normalTarget);
     expect((thinEl as unknown as { setAttribute: ReturnType<typeof vi.fn> }).setAttribute).not.toHaveBeenCalled();
+  });
+
+  it('hides root element when root carries data-export-hide and falls back to #08090a when backgroundColor is empty', async () => {
+    vi.stubGlobal('getComputedStyle', () => ({ backgroundColor: '' }));
+    const rootHidden = {
+      scrollWidth: 600,
+      scrollHeight: 400,
+      style: { overflow: 'auto', overflowX: 'auto', width: '100%', maxWidth: '100%', display: 'flex' },
+      hasAttribute: (name: string) => name === 'data-export-hide',
+      querySelectorAll: () => [],
+    } as unknown as HTMLElement;
+
+    mockToPng.mockImplementationOnce(async (_el, opts) => {
+      expect(rootHidden.style.display).toBe('none');
+      expect(opts.backgroundColor).toBe('#08090a');
+      expect(opts.filter(rootHidden)).toBe(false);
+      return 'data:image/png;base64,root';
+    });
+
+    await exportAsPng(rootHidden);
+    expect(rootHidden.style.display).toBe('flex');
+  });
+
+  it('exportAsPdf uses portrait orientation when height >= width and rejects cleanly on img.onerror', async () => {
+    class PortraitImage {
+      width = 600;
+      height = 900;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        setTimeout(() => this.onload?.(), 0);
+      }
+    }
+    vi.stubGlobal('Image', PortraitImage);
+    const { target } = createMockExportTarget();
+    mockToPng.mockResolvedValueOnce('data:image/png;base64,portrait');
+
+    await exportAsPdf(target);
+    expect(mockPdfConstructor).toHaveBeenCalledWith(expect.objectContaining({ orientation: 'portrait' }));
+
+    class BrokenImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        setTimeout(() => this.onerror?.(), 0);
+      }
+    }
+    vi.stubGlobal('Image', BrokenImage);
+    mockToPng.mockResolvedValueOnce('data:image/png;base64,broken');
+    await expect(exportAsPdf(target)).rejects.toThrow('Failed to load captured image');
   });
 });

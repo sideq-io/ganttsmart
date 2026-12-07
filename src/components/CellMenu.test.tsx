@@ -69,4 +69,60 @@ describe('CellMenu accessibility (happy-dom)', () => {
     expect(onSelect).toHaveBeenCalledWith('3');
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('filters options when searchable, supports Home/End/ArrowUp, and restores focus on Escape', async () => {
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    anchorEl!.focus();
+
+    await act(async () => {
+      root!.render(
+        <CellMenu
+          anchorRef={{ current: anchorEl }}
+          searchable={true}
+          searchPlaceholder="Filter people"
+          options={[
+            { value: 'a', label: 'Alice' },
+            { value: 'b', label: 'Bob' },
+            { value: 'c', label: 'Charlie' },
+          ]}
+          value="a"
+          ariaLabel="Assignee for ENG-1"
+          onSelect={onSelect}
+          onClose={onClose}
+        />,
+      );
+    });
+
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+
+    // Home/End/ArrowUp move aria-activedescendant
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    });
+    const options = Array.from(document.querySelectorAll('[role="option"]'));
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[2].id);
+
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[0].id);
+
+    // Filter to Bob
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, 'bo');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+
+    // Escape closes and returns focus to anchorEl
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(anchorEl);
+  });
 });
