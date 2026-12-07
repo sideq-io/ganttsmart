@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { sortDaysOff } from './daysOff.js';
-import type { LinearTokens, DayOff, Store } from './types.js';
+import { DaysOffLimitError, type LinearTokens, type DayOff, type Store } from './types.js';
 
 interface UserData {
   email: string | null;
   linear: LinearTokens | null;
+  linearGrantId: string | null;
 }
 
 /** In-memory Store for local development and tests. Data is lost on restart. */
@@ -15,7 +16,7 @@ export function createMemoryStore(): Store {
   function user(sub: string): UserData {
     let data = users.get(sub);
     if (!data) {
-      data = { email: null, linear: null };
+      data = { email: null, linear: null, linearGrantId: null };
       users.set(sub, data);
     }
     return data;
@@ -30,10 +31,17 @@ export function createMemoryStore(): Store {
       return linear ? copy(linear) : null;
     },
 
+    async getTokenRecord(sub) {
+      const data = users.get(sub);
+      if (!data?.linear) return null;
+      return { tokens: copy(data.linear), grantId: data.linearGrantId };
+    },
+
     async saveTokens(sub, email, tokens) {
       const data = user(sub);
       data.email = email;
       data.linear = copy(tokens);
+      data.linearGrantId = randomUUID();
     },
 
     async clearTokens(sub, expected) {
@@ -51,9 +59,13 @@ export function createMemoryStore(): Store {
           }
         }
         data.linear = null;
+        data.linearGrantId = null;
         return true;
       }
-      if (data) data.linear = null;
+      if (data) {
+        data.linear = null;
+        data.linearGrantId = null;
+      }
       return true;
     },
 
@@ -71,7 +83,10 @@ export function createMemoryStore(): Store {
       return sortDaysOff([...daysOff.values()].map((e) => ({ ...e })));
     },
 
-    async addDayOff(_sub, input) {
+    async addDayOff(_sub, input, opts) {
+      if (opts?.maxEntries !== undefined && daysOff.size >= opts.maxEntries) {
+        throw new DaysOffLimitError(opts.maxEntries);
+      }
       const entry: DayOff = { id: randomUUID(), ...input };
       daysOff.set(entry.id, entry);
       return { ...entry };

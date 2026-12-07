@@ -1,6 +1,7 @@
 import { Firestore } from '@google-cloud/firestore';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createFirestoreStore } from '../src/store/firestore.js';
+import { DaysOffLimitError } from '../src/store/types.js';
 import { runStoreContract } from './store.contract.js';
 
 // Runs only against the Firestore emulator (FIRESTORE_EMULATOR_HOST set), never a real project.
@@ -44,5 +45,48 @@ describe('createFirestoreStore days off collection name', () => {
     await store.deleteDayOff('some-id');
 
     expect(names).toEqual(['nonWorkDays', 'nonWorkDays', 'nonWorkDays']);
+  });
+});
+
+describe('createFirestoreStore.addDayOff transactional maxEntries', () => {
+  it('creates inside a transaction via col.count() when below maxEntries and throws DaysOffLimitError at limit', async () => {
+    let count = 999;
+    let createdCount = 0;
+    const countQuery = { __agg: 'count' };
+    const seenQueries: unknown[] = [];
+    const mockCol = {
+      count: () => countQuery,
+      doc: () => ({ id: `doc-${++createdCount}` }),
+    };
+    const mockDb = {
+      collection: (name: string) => {
+        expect(name).toBe('nonWorkDays');
+        return mockCol;
+      },
+      runTransaction: async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
+        const tx = {
+          get: async (query: unknown) => {
+            seenQueries.push(query);
+            return { data: () => ({ count }) };
+          },
+          create: () => {
+            count++;
+          },
+        };
+        return fn(tx);
+      },
+    };
+    const store = createFirestoreStore(mockDb as unknown as Firestore);
+    const input = { label: 'x', startDate: '2026-11-26', endDate: '2026-11-26', assigneeName: null };
+
+    const added = await store.addDayOff('sub-1', input, { maxEntries: 1000 });
+    expect(added).toEqual({ id: 'doc-1', ...input });
+    expect(seenQueries).toEqual([countQuery]);
+    expect(count).toBe(1000);
+
+    await expect(store.addDayOff('sub-1', input, { maxEntries: 1000 })).rejects.toBeInstanceOf(DaysOffLimitError);
+    expect(seenQueries).toEqual([countQuery, countQuery]);
+    expect(count).toBe(1000);
+    expect(createdCount).toBe(1);
   });
 });

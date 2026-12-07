@@ -19,9 +19,27 @@ export interface DayOff {
 
 export type DayOffInput = Omit<DayOff, 'id'>;
 
+export interface AddDayOffOptions {
+  maxEntries?: number;
+}
+
+/** Thrown by Store.addDayOff when `maxEntries` would be exceeded. */
+export class DaysOffLimitError extends Error {
+  constructor(maxEntries: number) {
+    super(`the calendar is full (${maxEntries} entries); remove some first`);
+    this.name = 'DaysOffLimitError';
+  }
+}
+
 export interface ClearTokensExpected {
   refreshToken?: string | null;
   accessToken?: string;
+}
+
+export interface TokenRecord {
+  tokens: LinearTokens;
+  /** Identifies a single OAuth connection; preserved across token refreshes and rotated on reconnect. */
+  grantId: string | null;
 }
 
 /**
@@ -30,6 +48,7 @@ export interface ClearTokensExpected {
  */
 export interface Store {
   getTokens(sub: string): Promise<LinearTokens | null>;
+  getTokenRecord(sub: string): Promise<TokenRecord | null>;
   saveTokens(sub: string, email: string, tokens: LinearTokens): Promise<void>;
   /**
    * Clears stored tokens. If `expected` is provided:
@@ -49,7 +68,7 @@ export interface Store {
   /** The shared calendar, sorted by start date, then end date, then label. */
   listDaysOff(): Promise<DayOff[]>;
   /** Adds an entry to the shared calendar; `sub` is recorded as its author. */
-  addDayOff(sub: string, input: DayOffInput): Promise<DayOff>;
+  addDayOff(sub: string, input: DayOffInput, opts?: AddDayOffOptions): Promise<DayOff>;
   /** Removes an entry. Returns false if there was none with that id. */
   deleteDayOff(id: string): Promise<boolean>;
 }

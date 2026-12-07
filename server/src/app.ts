@@ -5,6 +5,7 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import type { Config } from './config.js';
 import { UnauthorizedError, type Identity } from './identity.js';
 import type { LinearOAuth } from './linear/oauth.js';
+import type { RateLimitOptions } from './linear/rateLimit.js';
 import { createTokenService } from './linear/tokens.js';
 import { describeError, log } from './log.js';
 import { linearRoutes } from './routes/linear.js';
@@ -19,6 +20,8 @@ export interface AppDeps {
   oauth: LinearOAuth;
   /** Used for calls to Linear's GraphQL API. */
   fetch?: typeof fetch;
+  /** Optional per-user rate limit override for POST /api/linear/graphql (used in tests). */
+  graphqlRateLimit?: RateLimitOptions;
 }
 
 export interface AppEnv {
@@ -138,6 +141,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       tokens,
       fetch: deps.fetch ?? globalThis.fetch,
       isProduction: config.isProduction,
+      stateSecret: config.linearClientSecret,
+      graphqlRateLimit: deps.graphqlRateLimit,
     }),
   );
   app.route('/api/days-off', daysOffRoutes({ store }));

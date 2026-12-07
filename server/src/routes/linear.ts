@@ -1,8 +1,9 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { AppEnv } from '../app.js';
 import { LinearReauthRequired, type LinearOAuth } from '../linear/oauth.js';
+import { createRateLimiter, type RateLimitOptions } from '../linear/rateLimit.js';
 import type { TokenService } from '../linear/tokens.js';
 import { describeError, log } from '../log.js';
 import type { LinearTokens, Store } from '../store/types.js';
@@ -10,8 +11,17 @@ import type { LinearTokens, Store } from '../store/types.js';
 const GRAPHQL_URL = 'https://api.linear.app/graphql';
 const GRAPHQL_TIMEOUT_MS = 30_000;
 const MAX_BODY_BYTES = 1024 * 1024;
+/**
+ * 600 req/min per user accommodates bursty "Load all projects" workspace loads (4 concurrent project
+ * batches x pagination + per-25-issue schedule-comment batches) without false-429 failures.
+ * Note: rate state is in-memory per server process, so Cloud Run's aggregate limit scales with
+ * active instance count.
+ */
+const DEFAULT_GRAPHQL_RATE_LIMIT: RateLimitOptions = { maxRequests: 600, windowMs: 60_000 };
+const MAX_DISCONNECT_ATTEMPTS = 3;
 
 const STATE_COOKIE = 'linear_oauth_state';
+const PKCE_COOKIE = 'linear_oauth_pkce';
 const PROJECT_COOKIE = 'linear_oauth_project';
 const INITIATIVE_COOKIE = 'linear_oauth_initiative';
 const SCOPE_COOKIE = 'linear_oauth_scope';
@@ -34,6 +44,8 @@ export interface LinearRouteDeps {
   tokens: TokenService;
   fetch: typeof fetch;
   isProduction: boolean;
+  stateSecret: string;
+  graphqlRateLimit?: RateLimitOptions;
 }
 
 /** Constant-time string comparison; strings of different lengths never match. */
@@ -95,18 +107,19 @@ function parseGraphQLRequest(text: string): GraphQLRequest | null {
 }
 
 export function linearRoutes(deps: LinearRouteDeps): Hono<AppEnv> {
-  const { store, oauth, tokens, fetch: doFetch, isProduction } = deps;
+  const { store, oauth, tokens, fetch: doFetch, isProduction, stateSecret } = deps;
+  const hmacKey = createHmac('sha256', stateSecret).update('linear-oauth-state-v1').digest();
+  const graphqlLimiter = createRateLimiter(deps.graphqlRateLimit ?? DEFAULT_GRAPHQL_RATE_LIMIT);
   const routes = new Hono<AppEnv>();
 
   routes.get('/authorize', (c) => {
-    const state = randomBytes(32).toString('hex');
-    setCookie(c, STATE_COOKIE, state, {
-      httpOnly: true,
-      secure: isProduction,
-      sameSite: 'Lax',
-      path: STATE_COOKIE_PATH,
-      maxAge: STATE_MAX_AGE_S,
-    });
+    const { sub } = c.get('identity');
+    const nonce = randomBytes(32).toString('hex');
+    const codeVerifier = randomBytes(32).toString('base64url');
+    const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+    const sig = createHmac('sha256', hmacKey).update(`${sub}\0${nonce}\0${codeVerifier}`).digest('base64url');
+    const state = `${nonce}.${sig}`;
+
     const cookieOpts = {
       httpOnly: true,
       secure: isProduction,
@@ -121,6 +134,9 @@ export function linearRoutes(deps: LinearRouteDeps): Hono<AppEnv> {
       sameSite: 'Lax' as const,
     };
 
+    setCookie(c, STATE_COOKIE, state, cookieOpts);
+    setCookie(c, PKCE_COOKIE, codeVerifier, cookieOpts);
+
     const project = sanitizeProjectParam(c.req.query('project'));
     const initiative = sanitizeProjectParam(c.req.query('initiative'));
     const scope = c.req.query('scope')?.trim().toLowerCase() === 'workspace' ? 'workspace' : null;
@@ -134,19 +150,38 @@ export function linearRoutes(deps: LinearRouteDeps): Hono<AppEnv> {
     if (scope) setCookie(c, SCOPE_COOKIE, scope, cookieOpts);
     else if (getCookie(c, SCOPE_COOKIE) !== undefined) deleteCookie(c, SCOPE_COOKIE, clearCookieOpts);
 
-    return c.redirect(oauth.authorizeUrl(state), 302);
+    return c.redirect(oauth.authorizeUrl(state, codeChallenge), 302);
   });
 
   routes.get('/callback', async (c) => {
-    const expected = getCookie(c, STATE_COOKIE);
+    const expectedState = getCookie(c, STATE_COOKIE);
+    const codeVerifier = getCookie(c, PKCE_COOKIE);
     const state = c.req.query('state');
-    if (!expected || !state || !safeEqual(state, expected)) {
+    const { sub, email } = c.get('identity');
+
+    const parts = state?.split('.');
+    const nonce = parts?.length === 2 ? parts[0] : '';
+    const sig = parts?.length === 2 ? parts[1] : '';
+    const validState =
+      typeof expectedState === 'string' &&
+      expectedState !== '' &&
+      typeof codeVerifier === 'string' &&
+      codeVerifier !== '' &&
+      typeof state === 'string' &&
+      state !== '' &&
+      nonce !== '' &&
+      sig !== '' &&
+      safeEqual(state, expectedState) &&
+      safeEqual(sig, createHmac('sha256', hmacKey).update(`${sub}\0${nonce}\0${codeVerifier}`).digest('base64url'));
+
+    if (!validState || !codeVerifier) {
       return c.redirect('/app?linear_error=invalid_state', 302);
     }
 
     // State matches: the state is single use, so clear OAuth cookies now.
     const clearCookieOpts = { path: STATE_COOKIE_PATH, httpOnly: true, secure: isProduction, sameSite: 'Lax' as const };
     deleteCookie(c, STATE_COOKIE, clearCookieOpts);
+    deleteCookie(c, PKCE_COOKIE, clearCookieOpts);
     const rawProject = getCookie(c, PROJECT_COOKIE);
     if (rawProject !== undefined) deleteCookie(c, PROJECT_COOKIE, clearCookieOpts);
     const rawInitiative = getCookie(c, INITIATIVE_COOKIE);
@@ -174,10 +209,9 @@ export function linearRoutes(deps: LinearRouteDeps): Hono<AppEnv> {
     const code = c.req.query('code');
     if (!code) return fail('exchange_failed');
 
-    const { sub, email } = c.get('identity');
     let oldTokens: LinearTokens | null;
     try {
-      const linearTokens = await oauth.exchangeCode(code);
+      const linearTokens = await oauth.exchangeCode(code, codeVerifier);
       oldTokens = await store.getTokens(sub);
       await store.saveTokens(sub, email, linearTokens);
       if (oldTokens) {
@@ -197,25 +231,49 @@ export function linearRoutes(deps: LinearRouteDeps): Hono<AppEnv> {
 
   routes.post('/disconnect', async (c) => {
     const { sub } = c.get('identity');
-    const stored = await store.getTokens(sub);
-    if (stored) {
-      // Best effort: revoke never throws, and the local copy is cleared regardless.
-      await Promise.all([
-        oauth.revoke(stored.accessToken),
-        stored.refreshToken !== null ? oauth.revoke(stored.refreshToken) : undefined,
-      ]);
+    let current = await store.getTokenRecord(sub);
+    for (let attempt = 0; attempt < MAX_DISCONNECT_ATTEMPTS && current; attempt++) {
+      const { tokens: stored, grantId } = current;
+      const cleared = await store.clearTokens(sub, {
+        accessToken: stored.accessToken,
+        refreshToken: stored.refreshToken,
+      });
+      if (cleared) {
+        // Best effort: revoke never throws, and only runs when we actually cleared these tokens.
+        await Promise.all([
+          oauth.revoke(stored.accessToken),
+          stored.refreshToken !== null ? oauth.revoke(stored.refreshToken) : undefined,
+        ]);
+        return c.json({ ok: true });
+      }
+      const next = await store.getTokenRecord(sub);
+      if (!next) return c.json({ ok: true });
+      if (next.grantId !== grantId) {
+        // A concurrent /callback replaced the grant; leave the new connection intact.
+        return c.json({ ok: true });
+      }
+      // Same grant was rotated by a concurrent token refresh; retry clearing the new tokens.
+      current = next;
     }
-    await store.clearTokens(sub);
+    if (current) {
+      return c.json({ error: 'Disconnect conflicted with a concurrent token refresh; please try again.' }, 409);
+    }
     return c.json({ ok: true });
   });
 
   routes.post('/graphql', async (c) => {
+    const { sub } = c.get('identity');
+    const rate = graphqlLimiter.consume(sub);
+    if (!rate.allowed) {
+      c.header('Retry-After', String(rate.retryAfterSeconds));
+      return c.json({ error: 'Too many Linear requests; please try again shortly.' }, 429);
+    }
+
     const text = await readBody(c.req.raw, MAX_BODY_BYTES);
     if (text === null) return c.json({ error: 'request body too large' }, 413);
     const request = parseGraphQLRequest(text);
     if (!request) return c.json({ error: 'expected a JSON body with a string "query"' }, 400);
     const payload = JSON.stringify(request);
-    const { sub } = c.get('identity');
 
     const callLinear = (token: string) =>
       doFetch(GRAPHQL_URL, {

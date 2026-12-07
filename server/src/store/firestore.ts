@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { FieldValue, type DocumentReference, type Firestore } from '@google-cloud/firestore';
 import { sortDaysOff } from './daysOff.js';
-import type { LinearTokens, DayOff, Store } from './types.js';
+import { DaysOffLimitError, type LinearTokens, type DayOff, type Store } from './types.js';
 
 /** gRPC status code Firestore returns from delete({ exists: true }) when the document is missing. */
 const NOT_FOUND = 5;
@@ -8,6 +9,7 @@ const NOT_FOUND = 5;
 interface UserDoc {
   email?: string;
   linear?: LinearTokens | null;
+  linearGrantId?: string | null;
 }
 
 interface DayOffDoc extends Omit<DayOff, 'id'> {
@@ -26,7 +28,7 @@ function isNotFound(err: unknown): boolean {
 
 /**
  * Firestore-backed Store. Layout:
- * - users/{sub}: { email, linear: LinearTokens | null, updatedAt }
+ * - users/{sub}: { email, linear: LinearTokens | null, linearGrantId: string | null, updatedAt }
  * - nonWorkDays/{auto}: the team's shared days off (not per user). The collection keeps the feature's
  *   original name on purpose: Firestore cannot rename a collection, and moving documents would make a
  *   rollback silently lose edits.
@@ -40,9 +42,17 @@ export function createFirestoreStore(db: Firestore): Store {
       return toTokens((snap.data() as UserDoc | undefined)?.linear);
     },
 
+    async getTokenRecord(sub) {
+      const snap = await userRef(sub).get();
+      const data = snap.data() as UserDoc | undefined;
+      const tokens = toTokens(data?.linear);
+      if (!tokens) return null;
+      return { tokens, grantId: data?.linearGrantId ?? null };
+    },
+
     async saveTokens(sub, email, tokens) {
       await userRef(sub).set(
-        { email, linear: toTokens(tokens), updatedAt: FieldValue.serverTimestamp() },
+        { email, linear: toTokens(tokens), linearGrantId: randomUUID(), updatedAt: FieldValue.serverTimestamp() },
         { merge: true },
       );
     },
@@ -50,7 +60,7 @@ export function createFirestoreStore(db: Firestore): Store {
     async clearTokens(sub, expected) {
       const ref = userRef(sub);
       if (expected === undefined) {
-        await ref.set({ linear: null, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        await ref.set({ linear: null, linearGrantId: null, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
         return true;
       }
       return db.runTransaction(async (tx) => {
@@ -67,7 +77,7 @@ export function createFirestoreStore(db: Firestore): Store {
             return false;
           }
         }
-        tx.update(ref, { linear: null, updatedAt: FieldValue.serverTimestamp() });
+        tx.update(ref, { linear: null, linearGrantId: null, updatedAt: FieldValue.serverTimestamp() });
         return true;
       });
     },
@@ -101,7 +111,7 @@ export function createFirestoreStore(db: Firestore): Store {
       );
     },
 
-    async addDayOff(sub, input) {
+    async addDayOff(sub, input, opts) {
       const doc: DayOffDoc = {
         label: input.label,
         startDate: input.startDate,
@@ -111,7 +121,22 @@ export function createFirestoreStore(db: Firestore): Store {
         created_at: new Date().toISOString(),
       };
       // Stored name is the feature's original one (see the layout note above)
-      const ref = await db.collection('nonWorkDays').add(doc);
+      const col = db.collection('nonWorkDays');
+      if (opts?.maxEntries !== undefined) {
+        const maxEntries = opts.maxEntries;
+        return db.runTransaction(async (tx) => {
+          // Counting the full collection inside the transaction range-locks nonWorkDays, serializing
+          // capped adds (and concurrent deletes), which is intentional and fine at this table size.
+          const snap = await tx.get(col.count());
+          if (snap.data().count >= maxEntries) {
+            throw new DaysOffLimitError(maxEntries);
+          }
+          const ref = col.doc();
+          tx.create(ref, doc);
+          return { id: ref.id, ...input };
+        });
+      }
+      const ref = await col.add(doc);
       return { id: ref.id, ...input };
     },
 

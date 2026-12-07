@@ -49,6 +49,20 @@ describe('createLinearOAuth', () => {
     });
   });
 
+  it('includes S256 PKCE parameters in the authorize URL when codeChallenge is provided', () => {
+    const url = new URL(oauth(stubFetch(200, {}).fetch).authorizeUrl('state-123', 'challenge-abc'));
+    expect(url.origin + url.pathname).toBe('https://linear.app/oauth/authorize');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      client_id: 'client-id',
+      redirect_uri: 'https://app.example.com/api/linear/callback',
+      response_type: 'code',
+      scope: 'read,write',
+      state: 'state-123',
+      code_challenge: 'challenge-abc',
+      code_challenge_method: 'S256',
+    });
+  });
+
   it('exchangeCode posts an authorization_code form and maps expires_in to expiresAt', async () => {
     const { fetch, calls } = stubFetch(200, {
       access_token: 'access-1',
@@ -69,6 +83,24 @@ describe('createLinearOAuth', () => {
       grant_type: 'authorization_code',
       code: 'the-code',
       redirect_uri: 'https://app.example.com/api/linear/callback',
+      client_id: 'client-id',
+      client_secret: 'client-secret',
+    });
+  });
+
+  it('exchangeCode includes code_verifier when provided', async () => {
+    const { fetch, calls } = stubFetch(200, {
+      access_token: 'access-1',
+      refresh_token: 'refresh-1',
+      expires_in: 3600,
+    });
+    await oauth(fetch).exchangeCode('the-code', 'verifier-xyz');
+    expect(calls).toHaveLength(1);
+    expect(Object.fromEntries(calls[0].form)).toEqual({
+      grant_type: 'authorization_code',
+      code: 'the-code',
+      redirect_uri: 'https://app.example.com/api/linear/callback',
+      code_verifier: 'verifier-xyz',
       client_id: 'client-id',
       client_secret: 'client-secret',
     });

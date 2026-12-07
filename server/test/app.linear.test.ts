@@ -1,13 +1,16 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, type AppDeps } from '../src/app.js';
 import type { Config } from '../src/config.js';
 import { UnauthorizedError, type Identity } from '../src/identity.js';
 import { LinearReauthRequired, type LinearOAuth } from '../src/linear/oauth.js';
+import type { RateLimitOptions } from '../src/linear/rateLimit.js';
 import { createMemoryStore } from '../src/store/memory.js';
 import type { LinearTokens, Store } from '../src/store/types.js';
 
 const ORIGIN = 'https://gantt.example.com';
 const USER: Identity = { sub: 'accounts.google.com:1', email: 'someone@bluecore.energy' };
+const BOB: Identity = { sub: 'accounts.google.com:bob', email: 'bob@bluecore.energy' };
 const TOKENS: LinearTokens = { accessToken: 'access-0', refreshToken: 'refresh-0', expiresAt: null };
 const RECONNECT = { error: 'Linear authentication expired. Please reconnect.', reconnect: true };
 
@@ -24,14 +27,18 @@ const config: Config = {
   staticDir: 'dist',
 };
 
-/** Requests carrying `x-test-user` are authenticated as USER; anything else is rejected. */
+/** Requests carrying `x-test-user` are authenticated (as BOB for 'bob', else USER); anything else is rejected. */
 const identify: AppDeps['identify'] = async (req) => {
-  if (req.headers.get('x-test-user') === null) throw new UnauthorizedError('Missing IAP assertion');
+  const who = req.headers.get('x-test-user');
+  if (who === null) throw new UnauthorizedError('Missing IAP assertion');
+  if (who === 'bob') return { ...BOB };
   return { ...USER };
 };
 
 interface OAuthStub extends LinearOAuth {
+  authorizeChallenges: Array<string | undefined>;
   exchanged: string[];
+  exchangedVerifiers: Array<string | undefined>;
   refreshed: string[];
   revoked: string[];
 }
@@ -39,12 +46,23 @@ interface OAuthStub extends LinearOAuth {
 function stubOAuth(overrides: Partial<LinearOAuth> = {}): OAuthStub {
   let issued = 0;
   const stub: OAuthStub = {
+    authorizeChallenges: [],
     exchanged: [],
+    exchangedVerifiers: [],
     refreshed: [],
     revoked: [],
-    authorizeUrl: (state) => `https://linear.app/oauth/authorize?state=${state}`,
-    async exchangeCode(code) {
+    authorizeUrl: (state, codeChallenge) => {
+      stub.authorizeChallenges.push(codeChallenge);
+      const params = new URLSearchParams({ state });
+      if (codeChallenge) {
+        params.set('code_challenge', codeChallenge);
+        params.set('code_challenge_method', 'S256');
+      }
+      return `https://linear.app/oauth/authorize?${params.toString()}`;
+    },
+    async exchangeCode(code, codeVerifier) {
       stub.exchanged.push(code);
+      stub.exchangedVerifiers.push(codeVerifier);
       return { accessToken: 'access-new', refreshToken: 'refresh-new', expiresAt: null };
     },
     async refresh(refreshToken) {
@@ -86,11 +104,25 @@ const json =
   () =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
-function setup(opts: { oauth?: OAuthStub; replies?: (() => Response | Promise<Response>)[]; store?: Store } = {}) {
+function setup(
+  opts: {
+    oauth?: OAuthStub;
+    replies?: (() => Response | Promise<Response>)[];
+    store?: Store;
+    graphqlRateLimit?: RateLimitOptions;
+  } = {},
+) {
   const store = opts.store ?? createMemoryStore();
   const oauth = opts.oauth ?? stubOAuth();
   const linear = stubFetch(opts.replies ?? [json({ data: { viewer: { id: 'u1' } } })]);
-  const app = createApp({ config, identify, store, oauth, fetch: linear.fetch });
+  const app = createApp({
+    config,
+    identify,
+    store,
+    oauth,
+    fetch: linear.fetch,
+    graphqlRateLimit: opts.graphqlRateLimit,
+  });
   return { app, store, oauth, linear };
 }
 
@@ -101,11 +133,26 @@ const post = (body: string, headers: Record<string, string> = {}): RequestInit =
   body,
 });
 
+function setCookieNamed(res: Response, name: string): string {
+  const header = res.headers.getSetCookie().find((h) => h.startsWith(`${name}=`));
+  if (!header) throw new Error(`no ${name} cookie`);
+  return header;
+}
+
+function cookieValue(res: Response, name: string): string {
+  const header = setCookieNamed(res, name);
+  const value = header.slice(name.length + 1).split(';', 1)[0];
+  return decodeURIComponent(value);
+}
+
 /** The `linear_oauth_state` value from a Set-Cookie header. */
 function stateFrom(res: Response): string {
-  const match = /linear_oauth_state=([^;]*)/.exec(res.headers.get('set-cookie') ?? '');
-  if (!match) throw new Error('no state cookie');
-  return match[1];
+  return cookieValue(res, 'linear_oauth_state');
+}
+
+/** The `linear_oauth_pkce` value from a Set-Cookie header. */
+function pkceFrom(res: Response): string {
+  return cookieValue(res, 'linear_oauth_pkce');
 }
 
 /** Collects `name=value` cookie pairs from `Set-Cookie` headers into a `Cookie` request header string. */
@@ -115,6 +162,18 @@ function cookiesFrom(res: Response): string {
     .map((header) => header.split(';', 1)[0])
     .filter((pair) => !pair.endsWith('='))
     .join('; ');
+}
+
+async function startAuth(app: ReturnType<typeof setup>['app'], query = '', headers: Record<string, string> = {}) {
+  const path = query ? `/api/linear/authorize?${query}` : '/api/linear/authorize';
+  const authRes = await app.request(path, { headers: authed(headers) });
+  expect(authRes.status).toBe(302);
+  return {
+    state: stateFrom(authRes),
+    codeVerifier: pkceFrom(authRes),
+    cookieHeader: cookiesFrom(authRes),
+    authRes,
+  };
 }
 
 let logLines: string[];
@@ -271,21 +330,31 @@ describe('GET /api/me', () => {
 });
 
 describe('GET /api/linear/authorize', () => {
-  it('sets the state cookie and redirects to Linear', async () => {
-    const { app } = setup();
+  it('sets the state and PKCE cookies and redirects to Linear with S256 challenge', async () => {
+    const { app, oauth } = setup();
     const res = await app.request('/api/linear/authorize', { headers: authed() });
     expect(res.status).toBe(302);
     const state = stateFrom(res);
-    expect(state).toMatch(/^[0-9a-f]{64}$/);
-    expect(res.headers.get('location')).toBe(`https://linear.app/oauth/authorize?state=${state}`);
+    const codeVerifier = pkceFrom(res);
+    expect(state).toMatch(/^[0-9a-f]{64}\.[A-Za-z0-9_-]+$/);
+    expect(codeVerifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
 
-    const cookie = res.headers.get('set-cookie') ?? '';
-    const attrs = cookie.split(';').map((s) => s.trim());
-    expect(attrs).toEqual(expect.arrayContaining(['HttpOnly', 'SameSite=Lax', 'Path=/api/linear', 'Max-Age=600']));
-    expect(attrs).not.toContain('Secure');
+    const expectedChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+    expect(oauth.authorizeChallenges).toEqual([expectedChallenge]);
+    expect(res.headers.get('location')).toBe(
+      `https://linear.app/oauth/authorize?state=${encodeURIComponent(state)}&code_challenge=${expectedChallenge}&code_challenge_method=S256`,
+    );
+
+    for (const cookieName of ['linear_oauth_state', 'linear_oauth_pkce']) {
+      const attrs = setCookieNamed(res, cookieName)
+        .split(';')
+        .map((s) => s.trim());
+      expect(attrs).toEqual(expect.arrayContaining(['HttpOnly', 'SameSite=Lax', 'Path=/api/linear', 'Max-Age=600']));
+      expect(attrs).not.toContain('Secure');
+    }
   });
 
-  it('includes Secure attribute on cookie when in production', async () => {
+  it('includes Secure attribute on state and PKCE cookies when in production', async () => {
     const prodApp = createApp({
       config: { ...config, isProduction: true },
       identify,
@@ -294,70 +363,70 @@ describe('GET /api/linear/authorize', () => {
     });
     const res = await prodApp.request('/api/linear/authorize', { headers: authed() });
     expect(res.status).toBe(302);
-    const cookie = res.headers.get('set-cookie') ?? '';
-    const attrs = cookie.split(';').map((s) => s.trim());
-    expect(attrs).toContain('Secure');
+    for (const cookieName of ['linear_oauth_state', 'linear_oauth_pkce']) {
+      const attrs = setCookieNamed(res, cookieName)
+        .split(';')
+        .map((s) => s.trim());
+      expect(attrs).toContain('Secure');
+    }
   });
 
-  it('uses a different state each time', async () => {
+  it('uses a different state and PKCE verifier each time', async () => {
     const { app } = setup();
-    const a = stateFrom(await app.request('/api/linear/authorize', { headers: authed() }));
-    const b = stateFrom(await app.request('/api/linear/authorize', { headers: authed() }));
-    expect(a).not.toBe(b);
+    const a = await startAuth(app);
+    const b = await startAuth(app);
+    expect(a.state).not.toBe(b.state);
+    expect(a.codeVerifier).not.toBe(b.codeVerifier);
   });
 
   it('stores ?project= in a cookie for the callback redirect', async () => {
     const { app } = setup();
     const res = await app.request('/api/linear/authorize?project=proj-2', { headers: authed() });
     expect(res.status).toBe(302);
-    const cookie = res.headers.get('set-cookie') ?? '';
-    expect(cookie).toContain('linear_oauth_project=proj-2');
+    expect(setCookieNamed(res, 'linear_oauth_project')).toContain('linear_oauth_project=proj-2');
   });
 
   it('stores ?initiative= in a cookie for the callback redirect', async () => {
     const { app } = setup();
     const res = await app.request('/api/linear/authorize?initiative=init-1', { headers: authed() });
     expect(res.status).toBe(302);
-    const cookie = res.headers.get('set-cookie') ?? '';
-    expect(cookie).toContain('linear_oauth_initiative=init-1');
+    expect(setCookieNamed(res, 'linear_oauth_initiative')).toContain('linear_oauth_initiative=init-1');
   });
 
   it('stores ?scope=workspace in a cookie for the callback redirect', async () => {
     const { app } = setup();
     const res = await app.request('/api/linear/authorize?scope=workspace', { headers: authed() });
     expect(res.status).toBe(302);
-    const cookie = res.headers.get('set-cookie') ?? '';
-    expect(cookie).toContain('linear_oauth_scope=workspace');
+    expect(setCookieNamed(res, 'linear_oauth_scope')).toContain('linear_oauth_scope=workspace');
   });
 });
 
 describe('GET /api/linear/callback', () => {
-  const STATE = 'a'.repeat(64);
-
-  async function callback(app: ReturnType<typeof setup>['app'], query: string, cookieState: string | null = STATE) {
-    const headers = authed(cookieState === null ? {} : { cookie: `linear_oauth_state=${cookieState}` });
-    return app.request(`/api/linear/callback?${query}`, { headers });
+  function expectCookiesCleared(res: Response) {
+    for (const name of ['linear_oauth_state', 'linear_oauth_pkce']) {
+      const cookie = setCookieNamed(res, name);
+      expect(cookie).toMatch(new RegExp(`^${name}=;`));
+      expect(cookie).toContain('Max-Age=0');
+      expect(cookie).toContain('Path=/api/linear');
+    }
   }
 
-  function expectCookieCleared(res: Response) {
-    const cookie = res.headers.get('set-cookie') ?? '';
-    expect(cookie).toMatch(/^linear_oauth_state=;/);
-    expect(cookie).toContain('Max-Age=0');
-    expect(cookie).toContain('Path=/api/linear');
-  }
-
-  it('saves tokens and redirects to /app when the state matches', async () => {
+  it('saves tokens, passes codeVerifier to exchangeCode, clears OAuth cookies, and redirects to /app', async () => {
     const { app, store, oauth } = setup();
-    const res = await callback(app, `code=the-code&state=${STATE}`);
+    const { state, codeVerifier, cookieHeader } = await startAuth(app);
+    const res = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('/app');
     expect(oauth.exchanged).toEqual(['the-code']);
+    expect(oauth.exchangedVerifiers).toEqual([codeVerifier]);
     await expect(store.getTokens(USER.sub)).resolves.toEqual({
       accessToken: 'access-new',
       refreshToken: 'refresh-new',
       expiresAt: null,
     });
-    expectCookieCleared(res);
+    expectCookiesCleared(res);
   });
 
   it('revokes previous tokens when reconnecting', async () => {
@@ -367,7 +436,10 @@ describe('GET /api/linear/callback', () => {
       refreshToken: 'old-refresh',
       expiresAt: null,
     });
-    const res = await callback(app, `code=the-code&state=${STATE}`);
+    const { state, cookieHeader } = await startAuth(app);
+    const res = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.status).toBe(302);
     expect(oauth.revoked.sort()).toEqual(['old-access', 'old-refresh']);
     await expect(store.getTokens(USER.sub)).resolves.toEqual({
@@ -389,7 +461,10 @@ describe('GET /api/linear/callback', () => {
       refreshToken: 'old-refresh',
       expiresAt: null,
     });
-    const res = await callback(app, `code=the-code&state=${STATE}`);
+    const { state, cookieHeader } = await startAuth(app);
+    const res = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('/app');
     await expect(store.getTokens(USER.sub)).resolves.toEqual({
@@ -413,7 +488,10 @@ describe('GET /api/linear/callback', () => {
       expiresAt: null,
     });
     const { app, oauth } = setup({ store });
-    const res = await callback(app, `code=the-code&state=${STATE}`);
+    const { state, cookieHeader } = await startAuth(app);
+    const res = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.headers.get('location')).toBe('/app?linear_error=exchange_failed');
     expect(oauth.revoked).toEqual([]);
   });
@@ -430,7 +508,10 @@ describe('GET /api/linear/callback', () => {
       refreshToken: 'old-refresh',
       expiresAt: null,
     });
-    const res = await callback(app, `code=the-code&state=${STATE}`);
+    const { state, cookieHeader } = await startAuth(app);
+    const res = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.headers.get('location')).toBe('/app');
     expect(oauth.revoked).toEqual(['old-refresh']);
   });
@@ -442,23 +523,26 @@ describe('GET /api/linear/callback', () => {
       refreshToken: 'old-dup',
       expiresAt: null,
     });
-    const res = await callback(app, `code=the-code&state=${STATE}`);
+    const { state, cookieHeader } = await startAuth(app);
+    const res = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.status).toBe(302);
     expect(oauth.revoked).toEqual(['old-dup']);
   });
 
   it('preserves linear_oauth_project across callback success and error redirects and clears the cookie', async () => {
     const { app } = setup();
-    const okRes = await app.request(`/api/linear/callback?code=the-code&state=${STATE}`, {
-      headers: authed({ cookie: `linear_oauth_state=${STATE}; linear_oauth_project=proj-2` }),
+    const { state, cookieHeader } = await startAuth(app, 'project=proj-2');
+    const okRes = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
     });
     expect(okRes.status).toBe(302);
     expect(okRes.headers.get('location')).toBe('/app?project=proj-2');
-    const okCookie = okRes.headers.get('set-cookie') ?? '';
-    expect(okCookie).toContain('linear_oauth_project=;');
+    expect(setCookieNamed(okRes, 'linear_oauth_project')).toContain('linear_oauth_project=;');
 
-    const errRes = await app.request(`/api/linear/callback?error=access_denied&state=${STATE}`, {
-      headers: authed({ cookie: `linear_oauth_state=${STATE}; linear_oauth_project=proj-2` }),
+    const errRes = await app.request(`/api/linear/callback?error=access_denied&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
     });
     expect(errRes.status).toBe(302);
     expect(errRes.headers.get('location')).toBe('/app?linear_error=access_denied&project=proj-2');
@@ -466,21 +550,17 @@ describe('GET /api/linear/callback', () => {
 
   it('preserves ?initiative=init-1 scope cookie from /api/linear/authorize across /api/linear/callback and redirects to /app?initiative=init-1', async () => {
     const { app } = setup();
-    const authRes = await app.request('/api/linear/authorize?initiative=init-1', { headers: authed() });
-    expect(authRes.status).toBe(302);
-    const state = stateFrom(authRes);
-    const cookieHeader = cookiesFrom(authRes);
+    const { state, cookieHeader } = await startAuth(app, 'initiative=init-1');
     expect(cookieHeader).toContain('linear_oauth_initiative=init-1');
 
-    const okRes = await app.request(`/api/linear/callback?code=the-code&state=${state}`, {
+    const okRes = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
       headers: authed({ cookie: cookieHeader }),
     });
     expect(okRes.status).toBe(302);
     expect(okRes.headers.get('location')).toBe('/app?initiative=init-1');
-    const okCookie = okRes.headers.get('set-cookie') ?? '';
-    expect(okCookie).toContain('linear_oauth_initiative=;');
+    expect(setCookieNamed(okRes, 'linear_oauth_initiative')).toContain('linear_oauth_initiative=;');
 
-    const errRes = await app.request(`/api/linear/callback?error=access_denied&state=${state}`, {
+    const errRes = await app.request(`/api/linear/callback?error=access_denied&state=${encodeURIComponent(state)}`, {
       headers: authed({ cookie: cookieHeader }),
     });
     expect(errRes.status).toBe(302);
@@ -489,21 +569,17 @@ describe('GET /api/linear/callback', () => {
 
   it('preserves ?scope=workspace cookie from /api/linear/authorize across /api/linear/callback and redirects to /app?scope=workspace', async () => {
     const { app } = setup();
-    const authRes = await app.request('/api/linear/authorize?scope=workspace', { headers: authed() });
-    expect(authRes.status).toBe(302);
-    const state = stateFrom(authRes);
-    const cookieHeader = cookiesFrom(authRes);
+    const { state, cookieHeader } = await startAuth(app, 'scope=workspace');
     expect(cookieHeader).toContain('linear_oauth_scope=workspace');
 
-    const okRes = await app.request(`/api/linear/callback?code=the-code&state=${state}`, {
+    const okRes = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
       headers: authed({ cookie: cookieHeader }),
     });
     expect(okRes.status).toBe(302);
     expect(okRes.headers.get('location')).toBe('/app?scope=workspace');
-    const okCookie = okRes.headers.get('set-cookie') ?? '';
-    expect(okCookie).toContain('linear_oauth_scope=;');
+    expect(setCookieNamed(okRes, 'linear_oauth_scope')).toContain('linear_oauth_scope=;');
 
-    const errRes = await app.request(`/api/linear/callback?error=access_denied&state=${state}`, {
+    const errRes = await app.request(`/api/linear/callback?error=access_denied&state=${encodeURIComponent(state)}`, {
       headers: authed({ cookie: cookieHeader }),
     });
     expect(errRes.status).toBe(302);
@@ -512,42 +588,117 @@ describe('GET /api/linear/callback', () => {
 
   it('redirects with invalid_state and saves nothing when the state does not match', async () => {
     const { app, store, oauth } = setup();
-    const res = await callback(app, `code=the-code&state=${'b'.repeat(64)}`);
+    const { cookieHeader } = await startAuth(app);
+    const res = await app.request(`/api/linear/callback?code=the-code&state=${'b'.repeat(64)}.sig`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('/app?linear_error=invalid_state');
     expect(oauth.exchanged).toEqual([]);
     await expect(store.getTokens(USER.sub)).resolves.toBeNull();
-    // In-flight OAuth cookie must NOT be cleared on invalid state
+    // In-flight OAuth cookies must NOT be cleared on invalid state
     expect(res.headers.get('set-cookie')).toBeNull();
   });
 
-  it.each([
-    ['no cookie', `code=c&state=${STATE}`, null],
-    ['no state param', 'code=c', STATE],
-    ['a shorter state', `code=c&state=${STATE.slice(1)}`, STATE],
-    ['an empty state and cookie', 'code=c&state=', ''],
-  ])('redirects with invalid_state on %s', async (_name, query, cookieState) => {
+  it('redirects with invalid_state when the callback user sub differs from authorize user sub', async () => {
     const { app, store, oauth } = setup();
-    const res = await callback(app, query, cookieState);
+    const { state, cookieHeader } = await startAuth(app);
+    const res = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
+      headers: { 'x-test-user': 'bob', cookie: cookieHeader },
+    });
+    expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('/app?linear_error=invalid_state');
     expect(oauth.exchanged).toEqual([]);
+    await expect(store.getTokens(BOB.sub)).resolves.toBeNull();
     await expect(store.getTokens(USER.sub)).resolves.toBeNull();
     expect(res.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('redirects with invalid_state when linear_oauth_pkce cookie is missing or tampered', async () => {
+    const { app, store, oauth } = setup();
+    const { state, codeVerifier } = await startAuth(app);
+
+    const missingPkce = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: `linear_oauth_state=${state}` }),
+    });
+    expect(missingPkce.headers.get('location')).toBe('/app?linear_error=invalid_state');
+    expect(missingPkce.headers.get('set-cookie')).toBeNull();
+
+    const tamperedPkce = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: `linear_oauth_state=${state}; linear_oauth_pkce=${codeVerifier}x` }),
+    });
+    expect(tamperedPkce.headers.get('location')).toBe('/app?linear_error=invalid_state');
+    expect(tamperedPkce.headers.get('set-cookie')).toBeNull();
+    expect(oauth.exchanged).toEqual([]);
+    await expect(store.getTokens(USER.sub)).resolves.toBeNull();
+  });
+
+  it('redirects with invalid_state when state signature is forged even if cookie matches query', async () => {
+    const { app, store, oauth } = setup();
+    const { codeVerifier } = await startAuth(app);
+    const forgedState = `${'a'.repeat(64)}.forged-sig`;
+    const res = await app.request(`/api/linear/callback?code=the-code&state=${forgedState}`, {
+      headers: authed({ cookie: `linear_oauth_state=${forgedState}; linear_oauth_pkce=${codeVerifier}` }),
+    });
+    expect(res.headers.get('location')).toBe('/app?linear_error=invalid_state');
+    expect(res.headers.get('set-cookie')).toBeNull();
+    expect(oauth.exchanged).toEqual([]);
+    await expect(store.getTokens(USER.sub)).resolves.toBeNull();
+  });
+
+  it('redirects with invalid_state when state lacks a signature separator', async () => {
+    const { app, oauth } = setup();
+    const { codeVerifier } = await startAuth(app);
+    const bareState = 'a'.repeat(64);
+    const res = await app.request(`/api/linear/callback?code=the-code&state=${bareState}`, {
+      headers: authed({ cookie: `linear_oauth_state=${bareState}; linear_oauth_pkce=${codeVerifier}` }),
+    });
+    expect(res.headers.get('location')).toBe('/app?linear_error=invalid_state');
+    expect(res.headers.get('set-cookie')).toBeNull();
+    expect(oauth.exchanged).toEqual([]);
+  });
+
+  it('redirects with invalid_state on missing cookies, missing state param, shorter state, or empty state', async () => {
+    const { app, store, oauth } = setup();
+    const { state, codeVerifier, cookieHeader } = await startAuth(app);
+
+    const cases: Array<[string, string | null]> = [
+      [`code=c&state=${encodeURIComponent(state)}`, null],
+      ['code=c', cookieHeader],
+      [`code=c&state=${encodeURIComponent(state.slice(1))}`, cookieHeader],
+      ['code=c&state=', `linear_oauth_state=; linear_oauth_pkce=${codeVerifier}`],
+    ];
+
+    for (const [query, cookie] of cases) {
+      const res = await app.request(`/api/linear/callback?${query}`, {
+        headers: authed(cookie === null ? {} : { cookie }),
+      });
+      expect(res.headers.get('location')).toBe('/app?linear_error=invalid_state');
+      expect(oauth.exchanged).toEqual([]);
+      await expect(store.getTokens(USER.sub)).resolves.toBeNull();
+      expect(res.headers.get('set-cookie')).toBeNull();
+    }
   });
 
   it('passes through error=access_denied (Review Focus 5)', async () => {
     const { app, store, oauth } = setup();
-    const res = await callback(app, `error=access_denied&state=${STATE}`);
+    const { state, cookieHeader } = await startAuth(app);
+    const res = await app.request(`/api/linear/callback?error=access_denied&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('/app?linear_error=access_denied');
     expect(oauth.exchanged).toEqual([]);
     await expect(store.getTokens(USER.sub)).resolves.toBeNull();
-    expectCookieCleared(res);
+    expectCookiesCleared(res);
   });
 
   it('does not honour ?error= and preserves cookies when state does not match', async () => {
     const { app, store, oauth } = setup();
-    const res = await callback(app, 'error=access_denied&state=wrong-state');
+    const { cookieHeader } = await startAuth(app);
+    const res = await app.request('/api/linear/callback?error=access_denied&state=wrong-state', {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('/app?linear_error=invalid_state');
     expect(oauth.exchanged).toEqual([]);
@@ -557,7 +708,10 @@ describe('GET /api/linear/callback', () => {
 
   it('does not honour ?error= and preserves cookies when state is missing', async () => {
     const { app, store, oauth } = setup();
-    const res = await callback(app, 'error=access_denied');
+    const { cookieHeader } = await startAuth(app);
+    const res = await app.request('/api/linear/callback?error=access_denied', {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe('/app?linear_error=invalid_state');
     expect(oauth.exchanged).toEqual([]);
@@ -569,9 +723,13 @@ describe('GET /api/linear/callback', () => {
     'never reflects an unexpected error value (%s)',
     async (error) => {
       const { app } = setup();
-      const res = await callback(app, `error=${encodeURIComponent(error)}&state=${STATE}`);
+      const { state, cookieHeader } = await startAuth(app);
+      const res = await app.request(
+        `/api/linear/callback?error=${encodeURIComponent(error)}&state=${encodeURIComponent(state)}`,
+        { headers: authed({ cookie: cookieHeader }) },
+      );
       expect(res.headers.get('location')).toBe('/app?linear_error=oauth_error');
-      expectCookieCleared(res);
+      expectCookiesCleared(res);
     },
   );
 
@@ -582,10 +740,13 @@ describe('GET /api/linear/callback', () => {
       },
     });
     const { app, store } = setup({ oauth });
-    const res = await callback(app, `code=c&state=${STATE}`);
+    const { state, cookieHeader } = await startAuth(app);
+    const res = await app.request(`/api/linear/callback?code=c&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.headers.get('location')).toBe('/app?linear_error=exchange_failed');
     await expect(store.getTokens(USER.sub)).resolves.toBeNull();
-    expectCookieCleared(res);
+    expectCookiesCleared(res);
     expect(parsedLogs()).toEqual([
       {
         severity: 'ERROR',
@@ -600,10 +761,13 @@ describe('GET /api/linear/callback', () => {
 
   it('redirects with exchange_failed when the code is missing', async () => {
     const { app, oauth } = setup();
-    const res = await callback(app, `state=${STATE}`);
+    const { state, cookieHeader } = await startAuth(app);
+    const res = await app.request(`/api/linear/callback?state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
     expect(res.headers.get('location')).toBe('/app?linear_error=exchange_failed');
     expect(oauth.exchanged).toEqual([]);
-    expectCookieCleared(res);
+    expectCookiesCleared(res);
   });
 });
 
@@ -631,6 +795,114 @@ describe('POST /api/linear/disconnect', () => {
     const res = await app.request('/api/linear/disconnect', { method: 'POST', headers: authed({ origin: ORIGIN }) });
     await expect(res.json()).resolves.toEqual({ ok: true });
     expect(oauth.revoked).toEqual([]);
+  });
+
+  it('does not wipe or revoke newly reconnected tokens if callback saves between getTokenRecord and clearTokens', async () => {
+    const base = createMemoryStore();
+    const freshTokens: LinearTokens = { accessToken: 'access-fresh', refreshToken: 'refresh-fresh', expiresAt: null };
+    let injected = false;
+    const store: Store = {
+      ...base,
+      async getTokenRecord(sub) {
+        const res = await base.getTokenRecord(sub);
+        if (!injected) {
+          injected = true;
+          // Simulate a concurrent /callback saving fresh tokens right after disconnect reads old tokens.
+          await base.saveTokens(sub, USER.email, freshTokens);
+        }
+        return res;
+      },
+    };
+    await base.saveTokens(USER.sub, USER.email, TOKENS);
+    const { app, oauth } = setup({ store });
+
+    const res = await app.request('/api/linear/disconnect', { method: 'POST', headers: authed({ origin: ORIGIN }) });
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ ok: true });
+    expect(oauth.revoked).toEqual([]);
+    await expect(base.getTokens(USER.sub)).resolves.toEqual(freshTokens);
+  });
+
+  it('retries and clears + revokes rotated tokens when a concurrent refresh happens during disconnect', async () => {
+    const base = createMemoryStore();
+    const rotatedTokens: LinearTokens = {
+      accessToken: 'access-rotated',
+      refreshToken: 'refresh-rotated',
+      expiresAt: null,
+    };
+    let rotated = false;
+    const store: Store = {
+      ...base,
+      async getTokenRecord(sub) {
+        const res = await base.getTokenRecord(sub);
+        if (!rotated && res) {
+          rotated = true;
+          // Simulate a concurrent token refresh rotating tokens on the same grant.
+          await base.swapTokens(sub, TOKENS.refreshToken!, rotatedTokens);
+        }
+        return res;
+      },
+    };
+    await base.saveTokens(USER.sub, USER.email, TOKENS);
+    const { app, oauth } = setup({ store });
+
+    const res = await app.request('/api/linear/disconnect', { method: 'POST', headers: authed({ origin: ORIGIN }) });
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ ok: true });
+    expect(oauth.revoked.sort()).toEqual(['access-rotated', 'refresh-rotated']);
+    await expect(base.getTokens(USER.sub)).resolves.toBeNull();
+  });
+
+  it('returns 409 if disconnect exhausts retries against repeated concurrent refreshes', async () => {
+    const base = createMemoryStore();
+    let seq = 0;
+    const store: Store = {
+      ...base,
+      async getTokenRecord(sub) {
+        const res = await base.getTokenRecord(sub);
+        if (res && res.tokens.refreshToken) {
+          seq += 1;
+          await base.swapTokens(sub, res.tokens.refreshToken, {
+            accessToken: `access-${seq}`,
+            refreshToken: `refresh-${seq}`,
+            expiresAt: null,
+          });
+        }
+        return res;
+      },
+    };
+    await base.saveTokens(USER.sub, USER.email, TOKENS);
+    const { app, oauth } = setup({ store });
+
+    const res = await app.request('/api/linear/disconnect', { method: 'POST', headers: authed({ origin: ORIGIN }) });
+    expect(res.status).toBe(409);
+    await expect(res.json()).resolves.toEqual({
+      error: 'Disconnect conflicted with a concurrent token refresh; please try again.',
+    });
+    expect(oauth.revoked).toEqual([]);
+    expect((await base.getTokens(USER.sub))?.accessToken).toBe('access-4');
+  });
+
+  it('does not wipe newly reconnected tokens saved while revoke is in flight', async () => {
+    const store = createMemoryStore();
+    const freshTokens: LinearTokens = { accessToken: 'access-fresh', refreshToken: 'refresh-fresh', expiresAt: null };
+    let savedDuringRevoke = false;
+    const oauth = stubOAuth({
+      async revoke(token) {
+        oauth.revoked.push(token);
+        if (!savedDuringRevoke) {
+          savedDuringRevoke = true;
+          await store.saveTokens(USER.sub, USER.email, freshTokens);
+        }
+      },
+    });
+    await store.saveTokens(USER.sub, USER.email, TOKENS);
+    const { app } = setup({ store, oauth });
+
+    const res = await app.request('/api/linear/disconnect', { method: 'POST', headers: authed({ origin: ORIGIN }) });
+    expect(res.status).toBe(200);
+    expect(oauth.revoked.sort()).toEqual(['access-0', 'refresh-0']);
+    await expect(store.getTokens(USER.sub)).resolves.toEqual(freshTokens);
   });
 });
 
@@ -887,5 +1159,41 @@ describe('POST /api/linear/graphql', () => {
         status: 502,
       },
     ]);
+  });
+
+  it('rate-limits per user with 429 + Retry-After, isolates users, and resets after windowMs', async () => {
+    let clock = 1_000_000;
+    const { app, store, linear } = await connected({
+      graphqlRateLimit: { maxRequests: 2, windowMs: 10_000, now: () => clock },
+    });
+    await store.saveTokens(BOB.sub, BOB.email, TOKENS);
+
+    const reqAs = (user: string) =>
+      app.request('/api/linear/graphql', {
+        method: 'POST',
+        headers: { 'x-test-user': user, origin: ORIGIN, 'content-type': 'application/json' },
+        body: JSON.stringify(QUERY),
+      });
+
+    expect((await reqAs('1')).status).toBe(200);
+    clock += 1_000;
+    expect((await reqAs('1')).status).toBe(200);
+
+    // 3rd request within window is rejected without calling Linear.
+    const limited = await reqAs('1');
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
+    expect(limited.headers.get('retry-after')).toBe('9');
+    await expect(limited.json()).resolves.toEqual({ error: 'Too many Linear requests; please try again shortly.' });
+    expect(linear.calls).toHaveLength(2);
+
+    // Another user is unaffected.
+    expect((await reqAs('bob')).status).toBe(200);
+    expect(linear.calls).toHaveLength(3);
+
+    // Advancing past the first request's window expires it and allows another request.
+    clock += 9_000;
+    expect((await reqAs('1')).status).toBe(200);
+    expect(linear.calls).toHaveLength(4);
   });
 });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { LinearTokens, Store } from '../src/store/types.js';
+import { DaysOffLimitError, type LinearTokens, type Store } from '../src/store/types.js';
 
 const tokensA: LinearTokens = { accessToken: 'access-a', refreshToken: 'refresh-a', expiresAt: 1_000 };
 const tokensB: LinearTokens = { accessToken: 'access-b', refreshToken: 'refresh-b', expiresAt: 2_000 };
@@ -133,6 +133,28 @@ export function runStoreContract(name: string, makeStore: () => Store, enabled =
         expect(await store.getTokens(alice)).toBeNull();
       });
 
+      it('getTokenRecord tracks a stable grantId across swapTokens and rotates it on saveTokens', async () => {
+        expect(await store.getTokenRecord(alice)).toBeNull();
+        await store.saveTokens(alice, 'alice@bluecore.energy', tokensA);
+        const first = await store.getTokenRecord(alice);
+        expect(first?.tokens).toEqual(tokensA);
+        expect(typeof first?.grantId).toBe('string');
+
+        await store.swapTokens(alice, 'refresh-a', tokensB);
+        const refreshed = await store.getTokenRecord(alice);
+        expect(refreshed?.tokens).toEqual(tokensB);
+        expect(refreshed?.grantId).toBe(first?.grantId);
+
+        await store.saveTokens(alice, 'alice@bluecore.energy', tokensC);
+        const reconnected = await store.getTokenRecord(alice);
+        expect(reconnected?.tokens).toEqual(tokensC);
+        expect(typeof reconnected?.grantId).toBe('string');
+        expect(reconnected?.grantId).not.toBe(first?.grantId);
+
+        await store.clearTokens(alice);
+        expect(await store.getTokenRecord(alice)).toBeNull();
+      });
+
       it('isolates tokens between users', async () => {
         await store.saveTokens(alice, 'alice@bluecore.energy', tokensA);
         await store.saveTokens(bob, 'bob@bluecore.energy', tokensB);
@@ -244,6 +266,34 @@ export function runStoreContract(name: string, makeStore: () => Store, enabled =
         added.label = 'changed';
         (await mine())[0].label = 'changed too';
         expect((await mine())[0].label).toBe(`${tag} immutable`);
+      });
+
+      it('enforces maxEntries atomically in addDayOff including under concurrency', async () => {
+        const baseCount = (await store.listDaysOff()).length;
+        const cap = baseCount + 2;
+        await store.addDayOff(
+          alice,
+          { label: `${tag} cap-1`, startDate: '2026-11-26', endDate: '2026-11-26', assigneeName: null },
+          { maxEntries: cap },
+        );
+
+        const attempts = await Promise.allSettled(
+          Array.from({ length: 5 }, (_, i) =>
+            store.addDayOff(
+              alice,
+              { label: `${tag} cap-race-${i}`, startDate: '2026-11-27', endDate: '2026-11-27', assigneeName: null },
+              { maxEntries: cap },
+            ),
+          ),
+        );
+        const fulfilled = attempts.filter((r) => r.status === 'fulfilled');
+        const rejected = attempts.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+        expect(fulfilled).toHaveLength(1);
+        expect(rejected).toHaveLength(4);
+        for (const r of rejected) {
+          expect(r.reason).toBeInstanceOf(DaysOffLimitError);
+        }
+        expect((await store.listDaysOff()).length).toBe(cap);
       });
     });
   });

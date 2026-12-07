@@ -18,8 +18,8 @@ export class LinearReauthRequired extends Error {
 }
 
 export interface LinearOAuth {
-  authorizeUrl(state: string): string;
-  exchangeCode(code: string): Promise<LinearTokens>;
+  authorizeUrl(state: string, codeChallenge?: string): string;
+  exchangeCode(code: string, codeVerifier?: string): Promise<LinearTokens>;
   /** Throws LinearReauthRequired only when Linear answers `invalid_grant`. */
   refresh(refreshToken: string): Promise<LinearTokens>;
   /** Best effort; never throws. */
@@ -103,7 +103,7 @@ export function createLinearOAuth(cfg: LinearOAuthConfig): LinearOAuth {
   }
 
   return {
-    authorizeUrl(state) {
+    authorizeUrl(state, codeChallenge) {
       const params = new URLSearchParams({
         client_id: cfg.clientId,
         redirect_uri: cfg.redirectUri,
@@ -111,11 +111,19 @@ export function createLinearOAuth(cfg: LinearOAuthConfig): LinearOAuth {
         scope: SCOPE,
         state,
       });
+      if (codeChallenge) {
+        params.set('code_challenge', codeChallenge);
+        params.set('code_challenge_method', 'S256');
+      }
       return `${AUTHORIZE_URL}?${params.toString()}`;
     },
 
-    exchangeCode(code) {
-      return requestTokens('authorization_code', { code, redirect_uri: cfg.redirectUri });
+    exchangeCode(code, codeVerifier) {
+      const form: Record<string, string> = { code, redirect_uri: cfg.redirectUri };
+      if (codeVerifier) {
+        form.code_verifier = codeVerifier;
+      }
+      return requestTokens('authorization_code', form);
     },
 
     refresh(refreshToken) {

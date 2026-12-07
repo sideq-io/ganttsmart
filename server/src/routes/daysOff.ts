@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { AppEnv } from '../app.js';
 import { describeError, log } from '../log.js';
-import type { DayOffInput, Store } from '../store/types.js';
+import { DaysOffLimitError, type DayOffInput, type Store } from '../store/types.js';
 
 const MAX_LABEL_LENGTH = 200;
 const MAX_NAME_LENGTH = 200;
@@ -79,6 +79,7 @@ export function daysOffRoutes(deps: { store: Store; legacyKeys?: boolean }): Hon
 
   routes.onError((err, c) => {
     if (err instanceof InvalidInput) return c.json({ error: err.message }, 400);
+    if (err instanceof DaysOffLimitError) return c.json({ error: err.message }, 409);
     log.error('Days off request failed', { error: describeError(err) });
     return c.json({ error: 'internal error' }, 500);
   });
@@ -100,11 +101,7 @@ export function daysOffRoutes(deps: { store: Store; legacyKeys?: boolean }): Hon
       throw new InvalidInput('expected a JSON body');
     }
     const input = parseInput(body);
-    // Soft cap: the count and the insert are not atomic, so concurrent adds can overshoot slightly.
-    if ((await store.listDaysOff()).length >= MAX_ENTRIES) {
-      return c.json({ error: `the calendar is full (${MAX_ENTRIES} entries); remove some first` }, 409);
-    }
-    const dayOff = await store.addDayOff(c.get('identity').sub, input);
+    const dayOff = await store.addDayOff(c.get('identity').sub, input, { maxEntries: MAX_ENTRIES });
     return c.json({ [itemKey]: dayOff }, 201);
   });
 

@@ -181,6 +181,27 @@ describe('days off: validation', () => {
     expect(res.status).toBe(409);
     expect(await store.listDaysOff()).toHaveLength(1000);
   });
+
+  it('does not overshoot 1000 entries under concurrent POST /api/days-off requests', async () => {
+    const store = createMemoryStore();
+    for (let i = 0; i < 999; i++) {
+      await store.addDayOff('s', {
+        label: `d${i}`,
+        startDate: '2026-11-26',
+        endDate: '2026-11-26',
+        assigneeName: null,
+      });
+    }
+    const { app } = setup(store);
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        app.request('/api/days-off', send('POST', { label: `Race ${i}`, startDate: '2026-11-27' })),
+      ),
+    );
+    const statuses = responses.map((r) => r.status).sort();
+    expect(statuses).toEqual([201, 409, 409, 409, 409]);
+    expect(await store.listDaysOff()).toHaveLength(1000);
+  });
 });
 
 describe('days off: delete', () => {
