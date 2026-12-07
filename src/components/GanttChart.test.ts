@@ -219,6 +219,7 @@ describe('GanttChart unscheduled section and exports', () => {
     expect(html).toContain('>2<');
     expect(html).toContain('data-testid="unscheduled-milestones-count"');
     expect(html).toContain('>0<');
+    expect(html).not.toContain('no date set');
     expect(html).toContain('data-testid="unscheduled-issues-group"');
     expect(html).not.toContain('data-testid="unscheduled-milestones-group"');
     expect(html).toContain('ENG-101');

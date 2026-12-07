@@ -1644,7 +1644,6 @@ export default function GanttChart({
                 </span>
                 <span>{totalUnscheduledMilestones === 1 ? 'milestone' : 'milestones'}</span>
               </span>
-              <span className="text-[11px] text-text-muted ml-1">— no date set</span>
             </div>
             <span className="text-xs text-text-muted">{unscheduledVisible ? 'Hide' : 'Show'}</span>
           </button>

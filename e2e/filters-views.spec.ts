@@ -580,7 +580,7 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.locator('[data-task-bar="ENG-101"]')).toBeVisible();
     await unscheduledToggle.click();
     await expect(page.getByText('Unscheduled active task')).toBeVisible();
-    await expect(page.getByRole('button', { name: /Unscheduled\s*1\s*issue\s*0\s*milestones\s*—/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Unscheduled\s*1\s*issue\s*0\s*milestones/ })).toBeVisible();
 
     // Status filter, inside the Status column header, excludes Duplicate / Rejected
     const statusFilterTrigger = page.getByTestId('column-filter-status');
