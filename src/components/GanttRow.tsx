@@ -1059,7 +1059,7 @@ const GanttRow = memo(function GanttRow({
     if (item.kind === 'project') {
       const badge = (
         <span className="inline-flex items-center font-mono text-[10px] font-semibold tracking-[0.04em] px-1.5 py-0.5 rounded bg-bg-hover text-text-secondary border border-border-secondary shrink-0">
-          PROJ
+          {item.id || 'PROJ'}
         </span>
       );
       return isSafeUrl(item.url) ? (

@@ -583,6 +583,52 @@ describe('GanttRow - Unified row kinds (initiative and project)', () => {
     expect(html).toContain('left:230px');
   });
 
+  it('renders project slugId in ID cell when present and falls back to PROJ when empty', () => {
+    const slugRow = makeRow({
+      rowKey: 'proj:proj-1',
+      kind: 'project',
+      id: '5114378DA6DE',
+      uuid: 'proj-1',
+      title: 'GanttSmart',
+      url: 'https://linear.app/test/project/ganttsmart-5114378da6de',
+      health: null,
+      projectId: 'proj-1',
+      projectName: 'GanttSmart',
+    });
+
+    const slugHtml = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row: slugRow,
+      }),
+    );
+
+    expect(slugHtml).toContain('data-task-id="5114378DA6DE"');
+    expect(slugHtml).toContain('>5114378DA6DE</span>');
+    expect(slugHtml).not.toContain('>PROJ</span>');
+    expect(slugHtml).toContain('aria-label="5114378DA6DE: GanttSmart');
+
+    const emptyIdRow = makeRow({
+      rowKey: 'proj:proj-2',
+      kind: 'project',
+      id: '',
+      uuid: 'proj-2',
+      title: 'Fallback Project',
+      health: null,
+      projectId: 'proj-2',
+      projectName: 'Fallback Project',
+    });
+
+    const fallbackHtml = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row: emptyIdRow,
+      }),
+    );
+
+    expect(fallbackHtml).toContain('>PROJ</span>');
+  });
+
   it('formats Start and Due cells with years when multiYear is true', () => {
     const row = makeRow({
       startDate: '2026-05-05',

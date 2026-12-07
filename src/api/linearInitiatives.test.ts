@@ -142,13 +142,14 @@ describe('Directory & milestone batch queries', () => {
     expect(sub.ownerName).toBe('Unassigned');
   });
 
-  it('paginates fetchProjectDirectory, skips canceled/archived, and normalizes planned -> unstarted', async () => {
+  it('paginates fetchProjectDirectory, skips canceled/archived, normalizes planned -> unstarted, and maps slugId', async () => {
     linearRequestMock.mockResolvedValueOnce(
       jsonResponse({
         projects: {
           nodes: [
             {
               id: 'p-1',
+              slugId: '5114378da6de',
               name: 'Reactor Core',
               startDate: '2026-03-01',
               startDateResolution: 'month',
@@ -158,6 +159,11 @@ describe('Directory & milestone batch queries', () => {
               status: { id: 'ps-1', name: 'Planned', type: 'planned' },
               lead: { id: 'u-2', name: 'Bob' },
               initiatives: { nodes: [{ id: 'init-1' }, { id: 'init-2' }] },
+            },
+            {
+              id: 'p-2',
+              name: 'No Slug Project',
+              status: { id: 'ps-2', name: 'In Progress', type: 'started' },
             },
             {
               id: 'p-canceled',
@@ -171,15 +177,20 @@ describe('Directory & milestone batch queries', () => {
     );
 
     const projects = await fetchProjectDirectory('token');
-    expect(projects).toHaveLength(1);
-    expect(projects[0]).toMatchObject({
+    expect((linearRequestMock.mock.calls[0][1] as { query: string }).query).toContain('slugId');
+    expect(projects).toHaveLength(2);
+    const reactor = projects.find((p) => p.id === 'p-1')!;
+    expect(reactor).toMatchObject({
       id: 'p-1',
+      slugId: '5114378da6de',
       statusType: 'unstarted',
       startDateResolution: 'month',
       targetDateResolution: 'quarter',
       initiativeIds: ['init-1', 'init-2'],
       leadName: 'Bob',
     });
+    const noSlug = projects.find((p) => p.id === 'p-2')!;
+    expect(noSlug.slugId).toBeNull();
   });
 
   it('sorts fetchProjectStatuses by position and batches fetchProjectMilestonesBatch', async () => {

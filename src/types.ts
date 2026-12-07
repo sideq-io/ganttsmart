@@ -99,6 +99,7 @@ export interface ProjectStatus {
 
 export interface ProjectNode {
   id: string;
+  slugId?: string | null;
   name: string;
   description: string;
   url: string;
@@ -124,7 +125,7 @@ export interface GanttRowItem {
   /** Path-qualified UI key so shared projects under two sub-initiatives never collide */
   rowKey: string;
   kind: RowKind;
-  /** Display ID: slug/short ID for initiatives, 'PROJ' for projects, 'ENG-123' for issues */
+  /** Display ID: slug/short ID for initiatives and projects ('INIT'/'PROJ' fallback), 'ENG-123' for issues */
   id: string;
   /** Underlying Linear UUID (for mutations & normalized lookups) */
   uuid: string;

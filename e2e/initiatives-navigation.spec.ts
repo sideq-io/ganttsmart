@@ -22,12 +22,20 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
     await expect(page.locator('tr[data-row-key="proj:proj-extra-50"]')).toBeVisible();
     await expect.poll(() => projectIssueFetches).toEqual([]);
 
+    // Project ID cell renders uppercased slugId (not generic PROJ) and fits without horizontal clipping
+    const coreIdCell = page.locator('tr[data-row-key="proj:proj-core"] td[data-column-key="id"]');
+    await expect(coreIdCell).toHaveText('9F8E7D6C5B4A');
+    expect(await coreIdCell.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
     // Sub-initiative Operations Software starts collapsed; expanding reveals Ops MVP
     const initToggle = page.locator('[data-collapse-toggle="init:init-ops"]');
     await expect(initToggle).toHaveAttribute('aria-expanded', 'false');
     await initToggle.click();
     await expect(initToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('tr[data-row-key="init:init-ops/proj:proj-ops-mvp"]')).toBeVisible();
+    await expect(
+      page.locator('tr[data-row-key="init:init-ops/proj:proj-ops-mvp"] td[data-column-key="id"]'),
+    ).toHaveText('A1B2C3D4E5F6');
     // Still zero issue queries until a Project row is expanded!
     await expect.poll(() => projectIssueFetches).toEqual([]);
 
@@ -42,6 +50,19 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
     const issueToggle = page.locator('[data-collapse-toggle="init:init-ops/proj:proj-ops-mvp/OPS-1"]');
     await issueToggle.click();
     await expect(page.locator('tr[data-task-id="OPS-2"]')).toBeVisible();
+
+    // Opening Shared Core DetailPanel displays its uppercased slugId instead of generic PROJECT
+    const coreBar = page.locator('[data-task-bar="proj:proj-core"]');
+    const coreBarBox = (await coreBar.boundingBox())!;
+    const visibleBarX = Math.max(coreBarBox.x + 12, 820);
+    await page.mouse.click(
+      Math.min(visibleBarX, coreBarBox.x + coreBarBox.width - 12, 1240),
+      coreBarBox.y + coreBarBox.height / 2,
+    );
+    await expect(page.getByRole('button', { name: 'Open Project' })).toBeVisible();
+    await expect(page.getByText('9F8E7D6C5B4A')).toHaveCount(2);
+    await expect(page.getByText('PROJECT', { exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
 
     expect(errors).toEqual([]);
   });

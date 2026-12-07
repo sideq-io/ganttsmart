@@ -335,7 +335,7 @@ function projectToRow(
   return {
     rowKey,
     kind: 'project',
-    id: 'PROJ',
+    id: project.slugId ? project.slugId.toUpperCase() : 'PROJ',
     uuid: project.id,
     title: project.name,
     description: project.description,

@@ -402,6 +402,7 @@ export async function fetchInitiatives(apiKey: string): Promise<InitiativeNode[]
 
 interface RawProjectDirectoryNode {
   id: string;
+  slugId?: string | null;
   name: string;
   description?: string | null;
   url?: string | null;
@@ -432,6 +433,7 @@ export async function fetchProjectDirectory(apiKey: string): Promise<ProjectNode
         projects(first: ${DIRECTORY_PAGE_SIZE}, after: $after) {
           nodes {
             id
+            slugId
             name
             description
             url
@@ -468,6 +470,7 @@ export async function fetchProjectDirectory(apiKey: string): Promise<ProjectNode
         .filter((id): id is string => typeof id === 'string' && id.length > 0);
       byId.set(node.id, {
         id: node.id,
+        slugId: node.slugId ?? null,
         name: node.name,
         description: node.description || '',
         url: node.url || '',

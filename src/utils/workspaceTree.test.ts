@@ -306,6 +306,53 @@ describe('workspaceTree', () => {
       ]);
     });
 
+    it('maps project slugId uppercased to row id, falls back to PROJ when missing, and matches search by slugId', () => {
+      const withSlug = makeProject({
+        id: 'proj-with-slug',
+        slugId: '5114378da6de',
+        name: 'GanttSmart Core',
+        startDate: '2026-04-01',
+        targetDate: '2026-08-01',
+        initiativeIds: ['init-root'],
+      });
+      const withoutSlug = makeProject({
+        id: 'proj-no-slug',
+        slugId: null,
+        name: 'Legacy Project',
+        startDate: '2026-04-01',
+        targetDate: '2026-08-01',
+        initiativeIds: ['init-root'],
+      });
+      const slugProjects = new Map(projectsById);
+      slugProjects.set(withSlug.id, withSlug);
+      slugProjects.set(withoutSlug.id, withoutSlug);
+
+      const res = buildWorkspaceTreeRows({
+        activeScope: { kind: 'initiative', id: 'init-root' },
+        initiativesById,
+        projectsById: slugProjects,
+        tasksByProjectId: new Map(),
+        expandedRowKeys: new Set(),
+        customOrder: [],
+        filters: defaultFilters,
+      });
+
+      expect(res.rows.find((r) => r.uuid === 'proj-with-slug')?.id).toBe('5114378DA6DE');
+      expect(res.rows.find((r) => r.uuid === 'proj-no-slug')?.id).toBe('PROJ');
+
+      // Search filter matches project row by its slugId (case-insensitive)
+      const searchRes = buildWorkspaceTreeRows({
+        activeScope: { kind: 'initiative', id: 'init-root' },
+        initiativesById,
+        projectsById: slugProjects,
+        tasksByProjectId: new Map(),
+        expandedRowKeys: new Set(),
+        customOrder: [],
+        filters: { ...defaultFilters, search: '5114378da6de' },
+      });
+      expect(searchRes.rows.map((r) => r.uuid)).toEqual(['proj-with-slug']);
+    });
+
     it('renders top-level initiatives and standalone projects at Workspace root', () => {
       const res = buildWorkspaceTreeRows({
         activeScope: { kind: 'workspace', id: '' },

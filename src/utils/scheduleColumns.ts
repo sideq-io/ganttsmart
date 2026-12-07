@@ -27,7 +27,7 @@ export interface ColumnDef {
 
 /** Canonical left-to-right order. Showing or hiding a column never reorders the rest. */
 export const COLUMN_DEFS: ColumnDef[] = [
-  { key: 'id', label: 'ID', pickerLabel: 'Issue ID', defaultWidth: 96, minWidth: 70 },
+  { key: 'id', label: 'ID', pickerLabel: 'Issue ID', defaultWidth: 120, minWidth: 70 },
   { key: 'task', label: 'Issue', defaultWidth: 300, minWidth: 220, required: true },
   { key: 'assignee', label: 'Assignee', defaultWidth: 128, minWidth: 90 },
   { key: 'status', label: 'Status', defaultWidth: 128, minWidth: 90 },
@@ -59,6 +59,8 @@ const WIDTHS_KEY = 'gantt_column_widths';
 const ID_MIGRATED_KEY = 'gantt_columns_id_added';
 // One-shot flag: Start/Due widened from 86px to 104px for multi-year dates.
 const START_DUE_WIDTH_MIGRATED_KEY = 'gantt_column_widths_start_due_104';
+// One-shot flag: ID widened from 96px to 120px to fit 12-char project/initiative slugIds.
+const ID_WIDTH_MIGRATED_KEY = 'gantt_column_widths_id_120';
 
 const defByKey = new Map(COLUMN_DEFS.map((c) => [c.key, c]));
 
@@ -133,19 +135,36 @@ function markStartDueWidthMigrated(): void {
   }
 }
 
+function markIdWidthMigrated(): void {
+  try {
+    localStorage.setItem(ID_WIDTH_MIGRATED_KEY, '1');
+  } catch {
+    // Storage that can be read but not written must not block returning migrated widths
+  }
+}
+
 export function loadColumnWidths(): ColumnWidths {
   try {
     const raw = localStorage.getItem(WIDTHS_KEY);
     if (!raw) return { ...DEFAULT_COLUMN_WIDTHS };
     const widths = normalizeColumnWidths(JSON.parse(raw));
+    let dirty = false;
     if (localStorage.getItem(START_DUE_WIDTH_MIGRATED_KEY) !== '1') {
       if (widths.start === 86 || widths.due === 86) {
         if (widths.start === 86) widths.start = 104;
         if (widths.due === 86) widths.due = 104;
-        saveColumnWidths(widths);
+        dirty = true;
       }
       markStartDueWidthMigrated();
     }
+    if (localStorage.getItem(ID_WIDTH_MIGRATED_KEY) !== '1') {
+      if (widths.id === 96) {
+        widths.id = 120;
+        dirty = true;
+      }
+      markIdWidthMigrated();
+    }
+    if (dirty) saveColumnWidths(widths);
     return widths;
   } catch {
     return { ...DEFAULT_COLUMN_WIDTHS };
@@ -158,8 +177,9 @@ export function saveColumnWidths(widths: ColumnWidths): void {
   } catch {
     // Storage unavailable — widths just won't persist
   }
-  // Widths saved deliberately on a fresh install are already past the 86→104 migration
+  // Widths saved deliberately on a fresh install are already past the 86→104 and 96→120 migrations
   markStartDueWidthMigrated();
+  markIdWidthMigrated();
 }
 
 /** Total width of the pinned columns to the left of the timeline */

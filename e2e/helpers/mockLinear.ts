@@ -390,6 +390,7 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
 
   const projectsState: Array<{
     id: string;
+    slugId: string | null;
     name: string;
     description: string;
     url: string;
@@ -408,6 +409,7 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
   }> = [
     {
       id: 'proj-ops-mvp',
+      slugId: 'a1b2c3d4e5f6',
       name: 'Ops MVP',
       description: 'First operations release',
       url: 'https://linear.app/bluecoreenergy/project/ops-mvp',
@@ -426,6 +428,7 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
     },
     {
       id: 'proj-core',
+      slugId: '9f8e7d6c5b4a',
       name: 'Shared Core',
       description: 'Core platform services',
       url: 'https://linear.app/bluecoreenergy/project/shared-core',
@@ -444,6 +447,7 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
     },
     ...Array.from({ length: extraCount }, (_, i) => ({
       id: `proj-extra-${i + 1}`,
+      slugId: `ext${String(i + 1).padStart(9, '0')}`,
       name: `Workstream ${String(i + 1).padStart(2, '0')}`,
       description: '',
       url: `https://linear.app/bluecoreenergy/project/ws-${i + 1}`,

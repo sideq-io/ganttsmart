@@ -246,6 +246,40 @@ describe('persistence', () => {
     });
   });
 
+  describe('widening ID column from 96px to 120px', () => {
+    it('leaves localStorage untouched when gantt_column_widths is null', () => {
+      expect(loadColumnWidths()).toEqual(DEFAULT_COLUMN_WIDTHS);
+      expect(localStorage.getItem('gantt_column_widths')).toBeNull();
+      expect(localStorage.getItem('gantt_column_widths_id_120')).toBeNull();
+    });
+
+    it('marks migration done when saving column widths on a fresh install so an intentional 96px sticks', () => {
+      saveColumnWidths({ ...DEFAULT_COLUMN_WIDTHS, id: 96 });
+      expect(localStorage.getItem('gantt_column_widths_id_120')).toBe('1');
+      expect(loadColumnWidths().id).toBe(96);
+    });
+
+    it('bumps stored 96px id width to 120px once while preserving custom widths', () => {
+      localStorage.setItem('gantt_column_widths', JSON.stringify({ ...DEFAULT_COLUMN_WIDTHS, id: 96, task: 340 }));
+      expect(loadColumnWidths()).toEqual({ ...DEFAULT_COLUMN_WIDTHS, id: 120, task: 340 });
+      expect(JSON.parse(localStorage.getItem('gantt_column_widths')!)).toMatchObject({
+        id: 120,
+        task: 340,
+      });
+      expect(localStorage.getItem('gantt_column_widths_id_120')).toBe('1');
+
+      // Subsequent intentional resize back to 96px sticks because migration is one-shot
+      saveColumnWidths({ ...DEFAULT_COLUMN_WIDTHS, id: 96 });
+      expect(loadColumnWidths().id).toBe(96);
+    });
+
+    it('preserves non-96 custom id width during migration', () => {
+      localStorage.setItem('gantt_column_widths', JSON.stringify({ id: 110 }));
+      expect(loadColumnWidths()).toMatchObject({ id: 110 });
+      expect(localStorage.getItem('gantt_column_widths_id_120')).toBe('1');
+    });
+  });
+
   describe('widening Start and Due columns from 86px to 104px', () => {
     it('leaves localStorage untouched when gantt_column_widths is null', () => {
       expect(loadColumnWidths()).toEqual(DEFAULT_COLUMN_WIDTHS);

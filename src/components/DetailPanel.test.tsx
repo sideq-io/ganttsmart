@@ -43,6 +43,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 function makeProject(overrides: Partial<ProjectNode> = {}): ProjectNode {
   return {
     id: 'proj-1',
+    slugId: '5114378da6de',
     name: 'Platform Overhaul',
     description: 'Core **infrastructure** upgrade',
     url: 'https://linear.app/team/project/platform-overhaul',
@@ -188,7 +189,8 @@ describe('DetailPanel', () => {
       vi.advanceTimersByTime(50);
     });
 
-    expect(container?.textContent).toContain('PROJECT');
+    expect(container?.textContent).toContain('5114378DA6DE');
+    expect(container?.textContent).not.toContain('PROJECT');
     expect(container?.textContent).toContain('Platform Overhaul');
     expect(container?.textContent).toContain('Bob Jones');
     expect(container?.textContent).toContain('In Progress');
@@ -239,6 +241,18 @@ describe('DetailPanel', () => {
     });
 
     expect(selectScope).toHaveBeenCalledWith({ kind: 'project', id: 'proj-1' });
+  });
+
+  it('falls back to PROJ badge when Project slugId is missing', async () => {
+    const project = makeProject({ slugId: null });
+
+    await act(async () => {
+      openDetailPanel({ kind: 'project', data: project });
+      vi.advanceTimersByTime(50);
+    });
+
+    expect(container?.textContent).toContain('PROJ');
+    expect(container?.textContent).not.toContain('PROJECT');
   });
 
   it('opens and renders an Initiative, strips GanttSmart Schedule block, renders health badge, and triggers Open Initiative', async () => {

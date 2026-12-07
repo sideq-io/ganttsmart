@@ -547,7 +547,7 @@ export default function DetailPanel() {
         <div className="flex items-center justify-between px-5 py-4 border-b border-border-primary shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-[10px] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded-[4px] bg-accent/15 text-accent border border-accent/25">
-              PROJECT
+              {proj.slugId?.toUpperCase() || 'PROJ'}
             </span>
             <span className="text-[10px] text-text-muted">·</span>
             <span
