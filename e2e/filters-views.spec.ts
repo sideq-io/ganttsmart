@@ -302,7 +302,8 @@ test.describe('GanttSmart GCP app', () => {
     };
     const darkColours = await chartColours();
     await page.getByTitle('Account').click();
-    await page.locator('button[title*="mode"]').click();
+    await page.getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Light' }).click();
+    await page.keyboard.press('Escape');
     await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
     const lightColours = await chartColours();
     expect(darkColours.priority).toBe('rgb(249, 115, 22)'); // --color-high, dark theme

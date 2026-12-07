@@ -114,9 +114,21 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="text-text-muted hover:text-text-primary cursor-pointer text-lg"
+            className="p-1.5 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-hover transition-colors cursor-pointer"
           >
-            ×
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
           </button>
         </div>
 
@@ -255,7 +267,7 @@ function EntryGroup({
             className="flex items-center gap-3 px-3 py-2 bg-bg-primary border border-border-primary rounded-md"
           >
             <span
-              className={`w-2 h-2 rounded-full shrink-0 ${e.assigneeName ? 'bg-teal-500' : 'bg-rose-400'}`}
+              className={`w-2 h-2 rounded-full shrink-0 ${e.assigneeName ? 'bg-day-off-person' : 'bg-day-off-company'}`}
               aria-hidden="true"
             />
             <div className="min-w-0 flex-1">
@@ -272,9 +284,21 @@ function EntryGroup({
               onClick={() => void onRemove(e.id)}
               aria-label={`Remove ${e.label}`}
               title="Remove"
-              className="shrink-0 w-6 h-6 flex items-center justify-center rounded text-text-muted hover:text-urgent hover:bg-bg-hover cursor-pointer"
+              className="shrink-0 w-6 h-6 flex items-center justify-center rounded text-text-muted hover:text-urgent hover:bg-bg-hover transition-colors cursor-pointer"
             >
-              ×
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
             </button>
           </li>
         ))}

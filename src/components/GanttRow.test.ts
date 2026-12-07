@@ -558,7 +558,7 @@ describe('GanttRow - Unified row kinds (initiative and project)', () => {
     expect(html).toContain('data-task-bar="init:init-uuid-1"');
     expect(html).toContain('bg-bg-header/60');
     expect(html).toContain('data-health-dot="atRisk"');
-    expect(html).toContain('bg-amber-500');
+    expect(html).toContain('bg-medium');
     expect(html).toContain('data-blocked-by-cell="init:init-uuid-1"');
     expect(html).toContain('data-blocks-cell="init:init-uuid-1"');
     expect(html).not.toContain('ENG-1');

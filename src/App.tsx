@@ -39,7 +39,7 @@ import { fetchViewer } from '@/api/linear';
 import { useAuth } from '@/hooks/useAuth';
 import { useLinearData } from '@/hooks/useLinearData';
 import { useDaysOff } from '@/hooks/useDaysOff';
-import { useTheme } from '@/hooks/useTheme';
+import { useTheme, type ThemePreference } from '@/hooks/useTheme';
 import type {
   GanttRowItem,
   InitiativeStatus,
@@ -67,13 +67,16 @@ function GanttView({
   onDisconnectLinear,
   onLinearAuthError,
   onSignOut,
+  theme,
+  setTheme,
 }: {
   linearToken: string;
   onDisconnectLinear: () => void | Promise<void>;
   onLinearAuthError: () => Promise<void>;
   onSignOut: () => void;
+  theme: ThemePreference;
+  setTheme: (next: ThemePreference) => void;
 }) {
-  const { theme, setTheme } = useTheme();
   const [searchParams, setSearchParams] = useSearchParams();
   const [initialRequestedScope] = useState(() => readRequestedScope(searchParams.toString()));
 
@@ -735,7 +738,7 @@ export default function App() {
   }, [refreshLinearToken, disconnectLinear]);
 
   // Initialize theme on app load (applies class to <html> even on auth pages)
-  useTheme();
+  const { theme, setTheme } = useTheme();
 
   if (loading) {
     return (
@@ -759,6 +762,8 @@ export default function App() {
       onDisconnectLinear={disconnectLinear}
       onLinearAuthError={handleLinearAuthError}
       onSignOut={signOut}
+      theme={theme}
+      setTheme={setTheme}
     />
   );
 }

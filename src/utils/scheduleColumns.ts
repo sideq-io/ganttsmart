@@ -31,9 +31,9 @@ export const COLUMN_DEFS: ColumnDef[] = [
   { key: 'task', label: 'Issue', defaultWidth: 300, minWidth: 220, required: true },
   { key: 'assignee', label: 'Assignee', defaultWidth: 128, minWidth: 90 },
   { key: 'status', label: 'Status', defaultWidth: 128, minWidth: 90 },
-  { key: 'start', label: 'Start', pickerLabel: 'Start date', defaultWidth: 104, minWidth: 70 },
-  { key: 'due', label: 'Due', pickerLabel: 'Due date', defaultWidth: 104, minWidth: 70 },
-  { key: 'duration', label: 'Duration', defaultWidth: 80, minWidth: 68 },
+  { key: 'start', label: 'Start', pickerLabel: 'Start date', defaultWidth: 112, minWidth: 70 },
+  { key: 'due', label: 'Due', pickerLabel: 'Due date', defaultWidth: 112, minWidth: 70 },
+  { key: 'duration', label: 'Duration', defaultWidth: 96, minWidth: 68 },
   { key: 'priority', label: 'Priority', defaultWidth: 96, minWidth: 80 },
   { key: 'progress', label: 'Sub-issues', pickerLabel: 'Sub-issue progress', defaultWidth: 96, minWidth: 70 },
   { key: 'blockedBy', label: 'Blocked by', defaultWidth: 140, minWidth: 100 },
@@ -59,6 +59,10 @@ const WIDTHS_KEY = 'gantt_column_widths';
 const ID_MIGRATED_KEY = 'gantt_columns_id_added';
 // One-shot flag: Start/Due widened from 86px to 104px for multi-year dates.
 const START_DUE_WIDTH_MIGRATED_KEY = 'gantt_column_widths_start_due_104';
+// One-shot flag: Start/Due widened from 104px to 112px so italic ~Mmm DD, YYYY fits cleanly.
+const START_DUE_WIDTH_112_MIGRATED_KEY = 'gantt_column_widths_start_due_112';
+// One-shot flag: Duration widened from 80px to 96px so DURATION header fits without truncation.
+const DURATION_WIDTH_MIGRATED_KEY = 'gantt_column_widths_duration_96';
 // One-shot flag: ID widened from 96px to 120px to fit 12-char project/initiative slugIds.
 const ID_WIDTH_MIGRATED_KEY = 'gantt_column_widths_id_120';
 
@@ -135,6 +139,22 @@ function markStartDueWidthMigrated(): void {
   }
 }
 
+function markStartDueWidth112Migrated(): void {
+  try {
+    localStorage.setItem(START_DUE_WIDTH_112_MIGRATED_KEY, '1');
+  } catch {
+    // Storage that can be read but not written must not block returning migrated widths
+  }
+}
+
+function markDurationWidthMigrated(): void {
+  try {
+    localStorage.setItem(DURATION_WIDTH_MIGRATED_KEY, '1');
+  } catch {
+    // Storage that can be read but not written must not block returning migrated widths
+  }
+}
+
 function markIdWidthMigrated(): void {
   try {
     localStorage.setItem(ID_WIDTH_MIGRATED_KEY, '1');
@@ -157,6 +177,21 @@ export function loadColumnWidths(): ColumnWidths {
       }
       markStartDueWidthMigrated();
     }
+    if (localStorage.getItem(START_DUE_WIDTH_112_MIGRATED_KEY) !== '1') {
+      if (widths.start === 104 || widths.due === 104) {
+        if (widths.start === 104) widths.start = 112;
+        if (widths.due === 104) widths.due = 112;
+        dirty = true;
+      }
+      markStartDueWidth112Migrated();
+    }
+    if (localStorage.getItem(DURATION_WIDTH_MIGRATED_KEY) !== '1') {
+      if (widths.duration === 80) {
+        widths.duration = 96;
+        dirty = true;
+      }
+      markDurationWidthMigrated();
+    }
     if (localStorage.getItem(ID_WIDTH_MIGRATED_KEY) !== '1') {
       if (widths.id === 96) {
         widths.id = 120;
@@ -177,8 +212,10 @@ export function saveColumnWidths(widths: ColumnWidths): void {
   } catch {
     // Storage unavailable — widths just won't persist
   }
-  // Widths saved deliberately on a fresh install are already past the 86→104 and 96→120 migrations
+  // Widths saved deliberately on a fresh install are already past all width migrations
   markStartDueWidthMigrated();
+  markStartDueWidth112Migrated();
+  markDurationWidthMigrated();
   markIdWidthMigrated();
 }
 

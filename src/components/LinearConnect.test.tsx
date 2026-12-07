@@ -55,15 +55,57 @@ describe('LinearConnect', () => {
     });
     expect(onSignOut).toHaveBeenCalledTimes(1);
 
-    // Clicking Connect Linear Account calls onConnect
+    // Clicking Connect Linear Account calls onConnect and enters busy state
     const connectBtn = Array.from(container!.querySelectorAll('button')).find((btn) =>
       btn.textContent?.includes('Connect Linear Account'),
-    );
+    )!;
     expect(connectBtn).toBeDefined();
     await act(async () => {
-      connectBtn!.click();
+      connectBtn.click();
     });
     expect(onConnect).toHaveBeenCalledTimes(1);
+    expect(connectBtn.disabled).toBe(true);
+    expect(connectBtn.getAttribute('aria-busy')).toBe('true');
+    expect(connectBtn.textContent).toContain('Connecting to Linear…');
+
+    // Duplicate click while connecting is ignored
+    await act(async () => {
+      connectBtn.click();
+    });
+    expect(onConnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders clean Linear SVG paths within [0, 100] bounds and clears busy state on error', async () => {
+    const onConnect = vi.fn();
+    await act(async () => {
+      root!.render(<LinearConnect userEmail="user@example.com" onConnect={onConnect} onSignOut={vi.fn()} />);
+    });
+
+    const svg = container!.querySelector('svg[viewBox="0 0 100 100"]');
+    expect(svg).not.toBeNull();
+    const paths = Array.from(svg!.querySelectorAll('path'));
+    expect(paths).toHaveLength(4);
+    for (const p of paths) {
+      const d = p.getAttribute('d') ?? '';
+      // No negative coordinates outside viewBox
+      expect(d).not.toMatch(/-\d/);
+    }
+
+    const connectBtn = container!.querySelector<HTMLButtonElement>('button[aria-busy]')!;
+    await act(async () => {
+      connectBtn.click();
+    });
+    expect(connectBtn.disabled).toBe(true);
+
+    // Providing an error clears connecting busy state
+    await act(async () => {
+      root!.render(
+        <LinearConnect userEmail="user@example.com" error="OAuth denied" onConnect={onConnect} onSignOut={vi.fn()} />,
+      );
+    });
+    expect(connectBtn.disabled).toBe(false);
+    expect(connectBtn.getAttribute('aria-busy')).toBe('false');
+    expect(connectBtn.textContent).toContain('Connect Linear Account');
   });
 
   it('renders error message when error prop is provided', async () => {

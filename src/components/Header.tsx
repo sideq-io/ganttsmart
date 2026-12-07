@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { Theme } from '@/hooks/useTheme';
+import type { ThemePreference } from '@/hooks/useTheme';
 import type { ActiveScope, InitiativeNode, ProjectNode } from '@/types';
 import { Avatar } from '@/utils/avatar';
 import { exportAsPng, exportAsPdf } from '@/utils/export';
@@ -9,6 +9,7 @@ import ErrorBoundary from './ErrorBoundary';
 import FolderBreadcrumb from './FolderBreadcrumb';
 import Legend from './Legend';
 import Logo from './Logo';
+import ThemeToggle from './ThemeToggle';
 import { toastError, toastReload, toastSuccess } from './toastStore';
 
 const FeedbackDialog = lazy(() => import('./FeedbackDialog'));
@@ -20,8 +21,8 @@ interface Props {
   onRefresh: () => void;
   onDisconnectLinear: () => void | Promise<void>;
   onSignOut: () => void;
-  theme: Theme;
-  onThemeChange: (theme: Theme) => void;
+  theme: ThemePreference;
+  onThemeChange: (theme: ThemePreference) => void;
   activeScope: ActiveScope;
   initiatives: InitiativeNode[];
   projectNodes: ProjectNode[];
@@ -44,41 +45,6 @@ const iconBtn =
 
 const ghostBtn =
   'flex items-center gap-1.5 px-2.5 h-8 rounded-md text-xs font-medium text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors cursor-pointer whitespace-nowrap shrink-0';
-
-function SunIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-    </svg>
-  );
-}
-
-function MoonIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-    </svg>
-  );
-}
 
 function FeedbackIcon() {
   return (
@@ -306,11 +272,6 @@ export default memo(function Header({
     } finally {
       setExportingFormat(null);
     }
-  };
-
-  const toggleTheme = () => {
-    onThemeChange(theme === 'dark' ? 'light' : 'dark');
-    closeAccountMenu();
   };
 
   const canLinkToLinear = Boolean(
@@ -629,20 +590,11 @@ export default memo(function Header({
 
               <div className="border-t border-border-primary my-1" />
 
-              {/* Theme toggle */}
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="w-full text-left px-2.5 py-1.5 text-xs text-text-primary hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer flex items-center justify-between"
-                title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              >
-                <span className="flex items-center gap-2">
-                  {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-                  <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
-                </span>
-                <span className="text-[11px] text-text-muted capitalize">{theme}</span>
-              </button>
+              {/* Theme */}
+              <div className="px-2.5 py-1.5 flex flex-col gap-1.5">
+                <span className="text-[10.5px] font-medium text-text-muted">Theme</span>
+                <ThemeToggle theme={theme} onThemeChange={onThemeChange} />
+              </div>
 
               <div className="border-t border-border-primary my-1" />
 

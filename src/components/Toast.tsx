@@ -11,9 +11,9 @@ const ICONS: Record<ToastType, string> = {
 };
 
 const TYPE_CLASSES: Record<ToastType, string> = {
-  success: 'border-success/30 bg-success/10',
-  error: 'border-urgent/30 bg-urgent/10',
-  info: 'border-accent/30 bg-accent/10',
+  success: 'border-success/35',
+  error: 'border-urgent/35',
+  info: 'border-accent/35',
 };
 
 const ICON_CLASSES: Record<ToastType, string> = {
@@ -58,7 +58,7 @@ function ToastItem({ toast: t, onDismiss }: { toast: ToastData; onDismiss: () =>
 
   return (
     <div
-      className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg border shadow-lg backdrop-blur-sm max-w-[380px] animate-slide-in ${TYPE_CLASSES[t.type]}`}
+      className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg border bg-bg-card shadow-lg max-w-[380px] ${TYPE_CLASSES[t.type]}`}
       style={{ animation: 'slide-in 0.2s ease-out' }}
     >
       <span
@@ -90,10 +90,24 @@ function ToastItem({ toast: t, onDismiss }: { toast: ToastData; onDismiss: () =>
           </button>
         ))}
       <button
+        type="button"
         onClick={onDismiss}
-        className="text-text-muted hover:text-text-secondary cursor-pointer shrink-0 text-sm leading-none"
+        aria-label="Dismiss notification"
+        className="p-1 -mr-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer shrink-0 transition-colors"
       >
-        ×
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
+          <line x1="18" y1="6" x2="6" y2="18" />
+          <line x1="6" y1="6" x2="18" y2="18" />
+        </svg>
       </button>
     </div>
   );

@@ -1017,11 +1017,11 @@ const GanttRow = memo(function GanttRow({
     if (item.kind === 'initiative') {
       const healthDotClass =
         item.health === 'onTrack'
-          ? 'bg-emerald-500'
+          ? 'bg-success'
           : item.health === 'atRisk'
-            ? 'bg-amber-500'
+            ? 'bg-medium'
             : item.health === 'offTrack'
-              ? 'bg-red-500'
+              ? 'bg-urgent'
               : null;
       const healthTitle =
         item.health === 'onTrack'
@@ -2155,8 +2155,8 @@ const GanttRow = memo(function GanttRow({
                       isDraggingMilestone
                         ? 'bg-accent border-2 border-accent scale-125 shadow-md'
                         : m.isTargetImplicit
-                          ? 'bg-amber-500/40 border border-dashed border-amber-500 opacity-80 hover:scale-125'
-                          : 'bg-amber-500 border border-amber-600 dark:border-amber-400 shadow-sm hover:scale-125'
+                          ? 'bg-milestone/40 border border-dashed border-milestone opacity-80 hover:scale-125'
+                          : 'bg-milestone border border-milestone-border shadow-sm hover:scale-125'
                     }`}
                   />
                 </div>

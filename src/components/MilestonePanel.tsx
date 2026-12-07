@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { Milestone, Task } from '@/types';
 import { formatDateShort } from '@/utils/date';
 import { stripMarkdown } from '@/utils/markdown';
-import { priorityColorFor } from '@/utils/colors';
 import { isTaskDone } from '@/utils/tasks';
 import SingleDatePicker from './SingleDatePicker';
 import { openDetailPanel } from './detailPanelStore';
@@ -230,8 +229,8 @@ export default function MilestonePanel() {
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border-primary shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="w-3 h-3 rotate-45 rounded-[2px] border-2 border-amber-500 bg-amber-500/30 shrink-0" />
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-500">Milestone</span>
+            <span className="w-3 h-3 rotate-45 rounded-[2px] border-2 border-milestone bg-milestone/30 shrink-0" />
+            <span className="text-[10px] font-bold uppercase tracking-wider text-milestone">Milestone</span>
             {isLockedExternal && (
               <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-[4px] bg-bg-hover text-text-muted">
                 Read-only
@@ -402,7 +401,6 @@ export default function MilestonePanel() {
                 <div className="text-[11px] font-medium text-text-muted mb-2.5">Issues ({currentIssues.length})</div>
                 <div className="space-y-1.5">
                   {currentIssues.map((t) => {
-                    const color = priorityColorFor(t.priority);
                     const done = isTaskDone(t);
                     const hasNoDueDate = Boolean(t.isUnscheduledExternal || t.isUnscheduled || !t.due);
                     return (
@@ -422,9 +420,7 @@ export default function MilestonePanel() {
                         }}
                         className="w-full flex items-center gap-2 p-2 rounded-md border border-border-primary hover:border-border-secondary hover:bg-bg-hover transition-colors cursor-pointer text-left"
                       >
-                        <span className="font-mono text-[10px] shrink-0" style={{ color }}>
-                          {t.id}
-                        </span>
+                        <span className="font-mono tabular-nums text-[10px] text-text-muted shrink-0">{t.id}</span>
                         <span
                           className={`text-[12px] text-text-primary truncate flex-1 ${done ? 'line-through opacity-60' : ''}`}
                         >

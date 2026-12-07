@@ -1570,8 +1570,8 @@ export default function GanttChart({
                 dragging
                   ? 'bg-accent border-2 border-accent scale-125 shadow-md'
                   : m.isTargetImplicit
-                    ? 'bg-amber-500/40 border border-dashed border-amber-500 opacity-80 hover:scale-125'
-                    : 'bg-amber-500 border border-amber-600 dark:border-amber-400 shadow-sm hover:scale-125'
+                    ? 'bg-milestone/40 border border-dashed border-milestone opacity-80 hover:scale-125'
+                    : 'bg-milestone border border-milestone-border shadow-sm hover:scale-125'
               }`}
             />
           </div>
@@ -1677,7 +1677,7 @@ export default function GanttChart({
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 className="text-text-muted shrink-0 transition-transform duration-200"
@@ -1691,7 +1691,7 @@ export default function GanttChart({
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 className="text-high"
@@ -1948,7 +1948,7 @@ export default function GanttChart({
                             viewBox="0 0 24 24"
                             fill="none"
                             stroke="currentColor"
-                            strokeWidth="2.2"
+                            strokeWidth="1.5"
                             strokeLinecap="round"
                             strokeLinejoin="round"
                             className="shrink-0"
@@ -2094,7 +2094,7 @@ export default function GanttChart({
                                         viewBox="0 0 24 24"
                                         fill="none"
                                         stroke="currentColor"
-                                        strokeWidth="2"
+                                        strokeWidth="1.5"
                                         strokeLinecap="round"
                                         strokeLinejoin="round"
                                         style={{ transform: isGroupCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}
@@ -2344,7 +2344,7 @@ export default function GanttChart({
                                     viewBox="0 0 24 24"
                                     fill="none"
                                     stroke="currentColor"
-                                    strokeWidth="2"
+                                    strokeWidth="1.5"
                                     strokeLinecap="round"
                                     strokeLinejoin="round"
                                     className="transition-transform duration-150"
@@ -2638,10 +2638,7 @@ function UnscheduledRow({
       <Avatar name={item.assignee} size="sm" />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 mb-0.5">
-          <span
-            className="font-mono text-[10px] tracking-[0.03em] shrink-0 px-1.5 py-0.5 rounded bg-bg-hover"
-            style={{ color: idColor }}
-          >
+          <span className="font-mono tabular-nums text-[10px] tracking-[0.03em] shrink-0 px-1.5 py-0.5 rounded bg-bg-hover text-text-muted">
             {item.id}
           </span>
           {item.kindLabel && (
@@ -2740,7 +2737,7 @@ function UnscheduledMilestoneRow({
       className="flex items-center gap-3 bg-bg-card border border-border-primary rounded-lg p-2.5 hover:border-border-secondary transition-colors"
     >
       <span
-        className="w-3 h-3 rotate-45 rounded-[2px] bg-amber-500 border border-amber-600 dark:border-amber-400 shrink-0 ml-1"
+        className="w-3 h-3 rotate-45 rounded-[2px] bg-milestone border border-milestone-border shrink-0 ml-1"
         aria-hidden="true"
       />
       <button
@@ -2750,7 +2747,7 @@ function UnscheduledMilestoneRow({
         title="Open milestone details"
       >
         <div className="flex items-center gap-1.5 mb-0.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-500">Milestone</span>
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-milestone">Milestone</span>
           <span className="text-[10px] text-text-muted ml-auto">0 issues</span>
         </div>
         <div className="text-[12.5px] font-medium text-text-primary leading-snug truncate group-hover:text-accent transition-colors">

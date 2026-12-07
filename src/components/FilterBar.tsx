@@ -222,7 +222,7 @@ export default function FilterBar({
                   }
                   className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
                     allowExternalEdits
-                      ? 'border-amber-500/60 text-amber-500 bg-amber-500/10'
+                      ? 'border-medium/60 text-medium bg-medium/10'
                       : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
                   }`}
                 >

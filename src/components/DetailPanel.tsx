@@ -3,7 +3,7 @@ import type { DateResolution, DetailPanelItem, InitiativeHealth, InitiativeNode,
 import { stripScheduleBlockFromMarkdown } from '@/api/linear';
 import { Avatar } from '@/utils/avatar';
 import { isSafeUrl } from '@/utils/url';
-import { priorityBadgeStyle, priorityColorFor, statusDotColorFor } from '@/utils/colors';
+import { priorityBadgeStyle, statusDotColorFor } from '@/utils/colors';
 import { countWorkdaysInclusive, formatDateShort } from '@/utils/date';
 import { stripMarkdown } from '@/utils/markdown';
 import { calendarFor } from '@/utils/daysOff';
@@ -46,20 +46,20 @@ function initiativeHealthMeta(health: InitiativeHealth): {
     case 'onTrack':
       return {
         label: 'On track',
-        dotClass: 'bg-emerald-500',
-        pillClass: 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/25',
+        dotClass: 'bg-success',
+        pillClass: 'bg-success/15 text-success border border-success/25',
       };
     case 'atRisk':
       return {
         label: 'At risk',
-        dotClass: 'bg-amber-500',
-        pillClass: 'bg-amber-500/15 text-amber-500 border border-amber-500/25',
+        dotClass: 'bg-medium',
+        pillClass: 'bg-medium/15 text-medium border border-medium/25',
       };
     case 'offTrack':
       return {
         label: 'Off track',
-        dotClass: 'bg-red-500',
-        pillClass: 'bg-red-500/15 text-red-500 border border-red-500/25',
+        dotClass: 'bg-urgent',
+        pillClass: 'bg-urgent/15 text-urgent border border-urgent/25',
       };
   }
 }
@@ -251,14 +251,13 @@ export default function DetailPanel() {
     const overdue = !isDone && !hasNoDueDate && daysLeft < 0;
     const desc = currentTask.description ? stripMarkdown(currentTask.description) : '';
     const statusDotColor = statusDotColorFor(currentTask.statusType);
-    const priorityColor = priorityColorFor(currentTask.priority);
 
     return (
       <>
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border-primary shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xs font-bold tracking-wide" style={{ color: priorityColor }}>
+            <span className="text-xs font-mono tabular-nums font-medium tracking-wide text-text-muted">
               {currentTask.id}
             </span>
             <span className="text-[10px] text-text-muted">·</span>
@@ -310,7 +309,7 @@ export default function DetailPanel() {
                     onClick={() => onToggleExternalEdits(!allowExternalEdits)}
                     className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
                       allowExternalEdits
-                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-500'
+                        ? 'bg-medium/15 border-medium/40 text-medium'
                         : 'bg-bg-card border-border-secondary text-text-secondary hover:text-text-primary'
                     }`}
                   >
@@ -599,7 +598,7 @@ export default function DetailPanel() {
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border-primary shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[10px] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded-[4px] bg-accent/15 text-accent border border-accent/25">
+            <span className="text-[10px] font-mono tabular-nums font-bold tracking-wider uppercase px-1.5 py-0.5 rounded-[4px] bg-accent/15 text-accent border border-accent/25">
               {proj.slugId?.toUpperCase() || 'PROJ'}
             </span>
             <span className="text-[10px] text-text-muted">·</span>
@@ -748,7 +747,7 @@ export default function DetailPanel() {
                       className="w-full flex items-center justify-between gap-2 p-2 rounded-md border border-border-primary hover:border-border-secondary hover:bg-bg-hover transition-colors cursor-pointer text-left"
                     >
                       <span className="flex items-center gap-2 min-w-0">
-                        <span className="w-2.5 h-2.5 rotate-45 rounded-[2px] border-2 border-amber-500 bg-amber-500/30 shrink-0" />
+                        <span className="w-2.5 h-2.5 rotate-45 rounded-[2px] border-2 border-milestone bg-milestone/30 shrink-0" />
                         <span className="text-xs font-medium text-text-primary truncate">{m.name}</span>
                       </span>
                       <span className="text-[11px] text-text-muted tabular-nums shrink-0">
@@ -804,7 +803,7 @@ export default function DetailPanel() {
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border-primary shrink-0">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            <span className="text-[10px] font-bold tracking-wider uppercase px-1.5 py-0.5 rounded-[4px] bg-accent/15 text-accent border border-accent/25">
+            <span className="text-[10px] font-mono tabular-nums font-bold tracking-wider uppercase px-1.5 py-0.5 rounded-[4px] bg-accent/15 text-accent border border-accent/25">
               {init.slugId?.toUpperCase() || 'INIT'}
             </span>
             {healthMeta && (

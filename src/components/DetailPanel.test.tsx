@@ -146,6 +146,13 @@ describe('DetailPanel', () => {
     expect(container?.textContent).toContain('In Progress');
     expect(container?.textContent).toContain('Bold description text');
     expect(container?.querySelector('a[title="Open in Linear"]')?.getAttribute('href')).toBe(task.url);
+
+    // Issue ID uses neutral mono tabular-nums text-text-muted
+    const idEl = Array.from(container?.querySelectorAll('span') ?? []).find((s) => s.textContent?.trim() === 'ENG-101');
+    expect(idEl?.className).toContain('font-mono');
+    expect(idEl?.className).toContain('tabular-nums');
+    expect(idEl?.className).toContain('text-text-muted');
+    expect(idEl?.getAttribute('style')).toBeNull();
   });
 
   it('supports cross-project navigation from an Issue using scope handler', async () => {
@@ -306,6 +313,10 @@ describe('DetailPanel', () => {
     expect(container?.textContent).toContain('At risk');
     expect(container?.textContent).toContain('Fallback overview description');
     expect(container?.textContent).not.toContain('GanttSmart Schedule');
+    expect(container?.innerHTML).toContain('bg-medium');
+    expect(container?.innerHTML).not.toContain('amber-500');
+    expect(container?.innerHTML).not.toContain('emerald-500');
+    expect(container?.innerHTML).not.toContain('red-500');
   });
 
   it('renders Project Issue Progress and Initiative Child Rollup when child items are in store', async () => {

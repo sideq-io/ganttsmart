@@ -1,16 +1,23 @@
 @import 'tailwindcss';
 
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: dark;
+}
+
 /* ---- Dark theme (default) — Linear Obsidian + Indigo ---- */
 @theme {
   --color-bg-primary: #08090a;
   --color-bg-card: #101114;
   --color-bg-header: #16171b;
+  --color-bg-secondary: #181a1f;
   --color-bg-hover: #1f2127;
   --color-border-primary: #22242a;
   --color-border-secondary: #2e313a;
   --color-text-primary: #f7f8f8;
   --color-text-secondary: #8a8f98;
-  --color-text-muted: #5c616c;
+  --color-text-muted: #808694;
   --color-accent: #5e6ad2;
   --color-accent-light: #717ce1;
   --color-urgent: #ef4444;
@@ -25,6 +32,11 @@
   --color-none-dark: #5c616c;
   --color-success: #22c55e;
   --color-success-hover: #16a34a;
+  --color-milestone: #f59e0b;
+  --color-milestone-border: #fbbf24;
+  --color-cross-project: #8b5cf6;
+  --color-day-off-company: #f472b6;
+  --color-day-off-person: #14b8a6;
   /* Schedule state — what a Gantt bar's colour means (see src/utils/scheduleState.ts). Four of
      these match a priority colour today; they are kept separate on purpose, because the two
      scales mean different things and are free to drift apart. */
@@ -44,15 +56,17 @@
 
 /* ---- Light theme overrides ---- */
 html.light {
+  color-scheme: light;
   --color-bg-primary: #f7f8fa;
   --color-bg-card: #ffffff;
   --color-bg-header: #fbfbfc;
+  --color-bg-secondary: #f1f3f6;
   --color-bg-hover: #eef0f4;
   --color-border-primary: #e6e8ec;
   --color-border-secondary: #d6d9e0;
   --color-text-primary: #1b1d22;
   --color-text-secondary: #5e6470;
-  --color-text-muted: #9096a2;
+  --color-text-muted: #666c78;
   --color-accent: #5e6ad2;
   --color-accent-light: #4e5bc4;
   --color-urgent: #dc2626;
@@ -67,6 +81,11 @@ html.light {
   --color-none-dark: #9096a2;
   --color-success: #16a34a;
   --color-success-hover: #15803d;
+  --color-milestone: #d97706;
+  --color-milestone-border: #b45309;
+  --color-cross-project: #7c3aed;
+  --color-day-off-company: #db2777;
+  --color-day-off-person: #0d9488;
   --color-state-done: #16a34a;
   --color-state-done-dark: #15803d;
   --color-state-overdue: #dc2626;
@@ -219,28 +238,28 @@ tr:focus-visible {
   border-radius: 4px;
 }
 
-/* Toast slide-in animation */
-/* Company-wide days off (rose) and one person's days off (teal): hatched so they read apart from weekends */
+/* Company-wide days off and one person's days off: hatched so they read apart from weekends */
 .nonwork-company {
   background-image: repeating-linear-gradient(
     135deg,
-    rgba(244, 114, 182, 0.2) 0,
-    rgba(244, 114, 182, 0.2) 4px,
-    rgba(244, 114, 182, 0.07) 4px,
-    rgba(244, 114, 182, 0.07) 8px
+    color-mix(in srgb, var(--color-day-off-company) 20%, transparent) 0,
+    color-mix(in srgb, var(--color-day-off-company) 20%, transparent) 4px,
+    color-mix(in srgb, var(--color-day-off-company) 7%, transparent) 4px,
+    color-mix(in srgb, var(--color-day-off-company) 7%, transparent) 8px
   );
 }
 
 .nonwork-person {
   background-image: repeating-linear-gradient(
     135deg,
-    rgba(20, 184, 166, 0.22) 0,
-    rgba(20, 184, 166, 0.22) 4px,
-    rgba(20, 184, 166, 0.08) 4px,
-    rgba(20, 184, 166, 0.08) 8px
+    color-mix(in srgb, var(--color-day-off-person) 22%, transparent) 0,
+    color-mix(in srgb, var(--color-day-off-person) 22%, transparent) 4px,
+    color-mix(in srgb, var(--color-day-off-person) 8%, transparent) 4px,
+    color-mix(in srgb, var(--color-day-off-person) 8%, transparent) 8px
   );
 }
 
+/* Toast slide-in animation */
 @keyframes slide-in {
   from {
     transform: translateX(100%);
@@ -273,9 +292,28 @@ tr:focus-visible {
 .group:focus-within .gantt-sticky-cell {
   background-color: color-mix(in srgb, var(--color-accent) 4%, var(--color-bg-primary));
 }
+.group[data-row-kind='initiative'] .gantt-sticky-cell {
+  background-color: color-mix(in srgb, var(--color-bg-header) 60%, var(--color-bg-primary));
+}
+.group[data-row-kind='initiative']:hover .gantt-sticky-cell {
+  background-color: color-mix(
+    in srgb,
+    var(--color-accent) 3%,
+    color-mix(in srgb, var(--color-bg-header) 60%, var(--color-bg-primary))
+  );
+}
+.group[data-row-kind='initiative']:focus-within .gantt-sticky-cell {
+  background-color: color-mix(
+    in srgb,
+    var(--color-accent) 4%,
+    color-mix(in srgb, var(--color-bg-header) 60%, var(--color-bg-primary))
+  );
+}
+.group[data-row-kind='project'] .gantt-sticky-cell,
 .group[data-external-task] .gantt-sticky-cell {
   background-color: color-mix(in srgb, var(--color-bg-header) 35%, var(--color-bg-primary));
 }
+.group[data-row-kind='project']:hover .gantt-sticky-cell,
 .group[data-external-task]:hover .gantt-sticky-cell {
   background-color: color-mix(
     in srgb,
@@ -283,6 +321,7 @@ tr:focus-visible {
     color-mix(in srgb, var(--color-bg-header) 35%, var(--color-bg-primary))
   );
 }
+.group[data-row-kind='project']:focus-within .gantt-sticky-cell,
 .group[data-external-task]:focus-within .gantt-sticky-cell {
   background-color: color-mix(
     in srgb,
@@ -306,6 +345,51 @@ tr:focus-visible {
 
 /* Print styles */
 @media print {
+  :root,
+  html.dark,
+  html.light {
+    color-scheme: light;
+    --color-bg-primary: #ffffff;
+    --color-bg-card: #ffffff;
+    --color-bg-header: #f8f9fa;
+    --color-bg-secondary: #f3f4f6;
+    --color-bg-hover: #eef0f4;
+    --color-border-primary: #d6d9e0;
+    --color-border-secondary: #b8bdc7;
+    --color-text-primary: #1a1a1a;
+    --color-text-secondary: #4b5563;
+    --color-text-muted: #5e6470;
+    --color-accent: #4e5bc4;
+    --color-accent-light: #5e6ad2;
+    --color-urgent: #dc2626;
+    --color-urgent-dark: #991b1b;
+    --color-high: #ea580c;
+    --color-high-dark: #9a3412;
+    --color-medium: #d97706;
+    --color-medium-dark: #92400e;
+    --color-low: #16a34a;
+    --color-low-dark: #14532d;
+    --color-none: #4b5563;
+    --color-none-dark: #5e6470;
+    --color-success: #16a34a;
+    --color-success-hover: #15803d;
+    --color-milestone: #d97706;
+    --color-milestone-border: #b45309;
+    --color-cross-project: #7c3aed;
+    --color-day-off-company: #db2777;
+    --color-day-off-person: #0d9488;
+    --color-state-done: #16a34a;
+    --color-state-done-dark: #15803d;
+    --color-state-overdue: #dc2626;
+    --color-state-overdue-dark: #991b1b;
+    --color-state-in-progress: #2563eb;
+    --color-state-in-progress-dark: #1d4ed8;
+    --color-state-late-start: #d97706;
+    --color-state-late-start-dark: #92400e;
+    --color-state-not-started: #71717a;
+    --color-state-not-started-dark: #52525b;
+  }
+
   body {
     background: white !important;
     color: #1a1a1a !important;

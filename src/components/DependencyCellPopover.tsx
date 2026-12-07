@@ -269,9 +269,21 @@ export default function DependencyCellPopover({
                   data-remove-dep={id}
                   aria-label={`Remove ${id}`}
                   onClick={() => void handleRemove(id)}
-                  className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer leading-none px-0.5 rounded focus:outline-none"
+                  className="shrink-0 inline-flex items-center justify-center opacity-70 hover:opacity-100 cursor-pointer p-0.5 rounded focus:outline-none"
                 >
-                  ×
+                  <svg
+                    width="10"
+                    height="10"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    aria-hidden="true"
+                  >
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
                 </button>
               </span>
             );

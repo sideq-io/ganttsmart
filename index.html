@@ -8,6 +8,7 @@
       content="GanttSmart — The planning layer Linear is missing. Map real timelines, catch conflicts early, and share clear roadmaps with clients. Built on top of Linear, not a replacement."
     />
     <meta name="theme-color" content="#08090a" />
+    <script src="/theme-init.js"></script>
     <meta property="og:title" content="GanttSmart — Planning layer for Linear" />
     <meta
       property="og:description"
@@ -15,7 +16,7 @@
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://ganttsmart.com" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="GanttSmart — Planning layer for Linear" />
     <meta
       name="twitter:description"
@@ -63,6 +64,9 @@
           min-height: 100vh;
           background: #08090a;
         }
+        html.light .skeleton-loader {
+          background: #f7f8fa;
+        }
         .skeleton-spinner {
           width: 40px;
           height: 40px;
@@ -70,6 +74,10 @@
           border-top-color: #5e6ad2;
           border-radius: 50%;
           animation: sk-spin 0.7s linear infinite;
+        }
+        html.light .skeleton-spinner {
+          border-color: #e6e8ec;
+          border-top-color: #5e6ad2;
         }
         @keyframes sk-spin {
           to {

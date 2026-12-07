@@ -67,20 +67,20 @@ describe('column definitions', () => {
       key: 'start',
       label: 'Start',
       pickerLabel: 'Start date',
-      defaultWidth: 104,
+      defaultWidth: 112,
       minWidth: 70,
     });
     expect(COLUMN_DEFS.find((c) => c.key === 'due')).toEqual({
       key: 'due',
       label: 'Due',
       pickerLabel: 'Due date',
-      defaultWidth: 104,
+      defaultWidth: 112,
       minWidth: 70,
     });
     expect(COLUMN_DEFS.find((c) => c.key === 'duration')).toEqual({
       key: 'duration',
       label: 'Duration',
-      defaultWidth: 80,
+      defaultWidth: 96,
       minWidth: 68,
     });
     expect(COLUMN_DEFS.find((c) => c.key === 'blockedBy')).toEqual({
@@ -280,32 +280,35 @@ describe('persistence', () => {
     });
   });
 
-  describe('widening Start and Due columns from 86px to 104px', () => {
+  describe('widening Start and Due columns (86px -> 104px -> 112px)', () => {
     it('leaves localStorage untouched when gantt_column_widths is null', () => {
       expect(loadColumnWidths()).toEqual(DEFAULT_COLUMN_WIDTHS);
       expect(localStorage.getItem('gantt_column_widths')).toBeNull();
       expect(localStorage.getItem('gantt_column_widths_start_due_104')).toBeNull();
+      expect(localStorage.getItem('gantt_column_widths_start_due_112')).toBeNull();
     });
 
-    it('marks migration done when saving column widths on a fresh install so an intentional 86px sticks', () => {
-      saveColumnWidths({ ...DEFAULT_COLUMN_WIDTHS, start: 86, due: 86 });
+    it('marks migrations done when saving column widths on a fresh install so intentional 86px or 104px sticks', () => {
+      saveColumnWidths({ ...DEFAULT_COLUMN_WIDTHS, start: 86, due: 104 });
       expect(localStorage.getItem('gantt_column_widths_start_due_104')).toBe('1');
+      expect(localStorage.getItem('gantt_column_widths_start_due_112')).toBe('1');
       expect(loadColumnWidths().start).toBe(86);
-      expect(loadColumnWidths().due).toBe(86);
+      expect(loadColumnWidths().due).toBe(104);
     });
 
-    it('bumps stored 86px start/due widths to 104px once while preserving custom widths', () => {
+    it('bumps stored 86px start/due widths through to 112px once while preserving custom widths', () => {
       localStorage.setItem(
         'gantt_column_widths',
         JSON.stringify({ ...DEFAULT_COLUMN_WIDTHS, start: 86, due: 86, task: 340 }),
       );
-      expect(loadColumnWidths()).toEqual({ ...DEFAULT_COLUMN_WIDTHS, start: 104, due: 104, task: 340 });
+      expect(loadColumnWidths()).toEqual({ ...DEFAULT_COLUMN_WIDTHS, start: 112, due: 112, task: 340 });
       expect(JSON.parse(localStorage.getItem('gantt_column_widths')!)).toMatchObject({
-        start: 104,
-        due: 104,
+        start: 112,
+        due: 112,
         task: 340,
       });
       expect(localStorage.getItem('gantt_column_widths_start_due_104')).toBe('1');
+      expect(localStorage.getItem('gantt_column_widths_start_due_112')).toBe('1');
 
       // Subsequent intentional resize back to 86px sticks because migration is one-shot
       saveColumnWidths({ ...DEFAULT_COLUMN_WIDTHS, start: 86, due: 86 });
@@ -313,10 +316,62 @@ describe('persistence', () => {
       expect(loadColumnWidths().due).toBe(86);
     });
 
-    it('preserves non-86 custom start/due widths during migration', () => {
+    it('bumps stored 104px start/due widths to 112px once while preserving intentional 86px after 104 migration', () => {
+      localStorage.setItem('gantt_column_widths_start_due_104', '1');
+      localStorage.setItem(
+        'gantt_column_widths',
+        JSON.stringify({ ...DEFAULT_COLUMN_WIDTHS, start: 104, due: 86, task: 340 }),
+      );
+      expect(loadColumnWidths()).toEqual({ ...DEFAULT_COLUMN_WIDTHS, start: 112, due: 86, task: 340 });
+      expect(localStorage.getItem('gantt_column_widths_start_due_112')).toBe('1');
+
+      // Subsequent intentional resize back to 104px sticks
+      saveColumnWidths({ ...DEFAULT_COLUMN_WIDTHS, start: 104, due: 104 });
+      expect(loadColumnWidths().start).toBe(104);
+      expect(loadColumnWidths().due).toBe(104);
+    });
+
+    it('preserves non-86/non-104 custom start/due widths during migration', () => {
       localStorage.setItem('gantt_column_widths', JSON.stringify({ start: 75, due: 130 }));
       expect(loadColumnWidths()).toMatchObject({ start: 75, due: 130 });
       expect(localStorage.getItem('gantt_column_widths_start_due_104')).toBe('1');
+      expect(localStorage.getItem('gantt_column_widths_start_due_112')).toBe('1');
+    });
+  });
+
+  describe('widening Duration column from 80px to 96px', () => {
+    it('leaves localStorage untouched when gantt_column_widths is null', () => {
+      expect(loadColumnWidths()).toEqual(DEFAULT_COLUMN_WIDTHS);
+      expect(localStorage.getItem('gantt_column_widths_duration_96')).toBeNull();
+    });
+
+    it('marks migration done when saving column widths on a fresh install so an intentional 80px sticks', () => {
+      saveColumnWidths({ ...DEFAULT_COLUMN_WIDTHS, duration: 80 });
+      expect(localStorage.getItem('gantt_column_widths_duration_96')).toBe('1');
+      expect(loadColumnWidths().duration).toBe(80);
+    });
+
+    it('bumps stored 80px duration width to 96px once while preserving custom widths', () => {
+      localStorage.setItem(
+        'gantt_column_widths',
+        JSON.stringify({ ...DEFAULT_COLUMN_WIDTHS, duration: 80, task: 340 }),
+      );
+      expect(loadColumnWidths()).toEqual({ ...DEFAULT_COLUMN_WIDTHS, duration: 96, task: 340 });
+      expect(JSON.parse(localStorage.getItem('gantt_column_widths')!)).toMatchObject({
+        duration: 96,
+        task: 340,
+      });
+      expect(localStorage.getItem('gantt_column_widths_duration_96')).toBe('1');
+
+      // Subsequent intentional resize back to 80px sticks
+      saveColumnWidths({ ...DEFAULT_COLUMN_WIDTHS, duration: 80 });
+      expect(loadColumnWidths().duration).toBe(80);
+    });
+
+    it('preserves non-80 custom duration width during migration', () => {
+      localStorage.setItem('gantt_column_widths', JSON.stringify({ duration: 120 }));
+      expect(loadColumnWidths()).toMatchObject({ duration: 120 });
+      expect(localStorage.getItem('gantt_column_widths_duration_96')).toBe('1');
     });
   });
 
@@ -446,6 +501,22 @@ describe('computeStickyColumnOffsets', () => {
     expect(result.lastFrozenKey).toBe('priority');
     expect(result.offsets.task).toBe(0);
     expect(result.offsets.priority).toBe(widths.task);
+  });
+
+  it('keeps all default columns frozen at 1280px and falls back to id + task at 800px', () => {
+    const desktop = computeStickyColumnOffsets(DEFAULT_VISIBLE_COLUMNS, DEFAULT_COLUMN_WIDTHS, {
+      viewportWidth: 1280,
+    });
+    expect(desktop.onlyTaskFrozen).toBe(false);
+    expect(desktop.lastFrozenKey).toBe('due');
+    expect(Object.keys(desktop.offsets)).toEqual(DEFAULT_VISIBLE_COLUMNS);
+
+    const compact = computeStickyColumnOffsets(DEFAULT_VISIBLE_COLUMNS, DEFAULT_COLUMN_WIDTHS, {
+      viewportWidth: 800,
+    });
+    expect(compact.onlyTaskFrozen).toBe(true);
+    expect(compact.lastFrozenKey).toBe('task');
+    expect(compact.offsets).toEqual({ id: 0, task: DEFAULT_COLUMN_WIDTHS.id });
   });
 });
 

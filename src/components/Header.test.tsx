@@ -443,6 +443,39 @@ describe('Header account menu export options (happy-dom)', () => {
     expect(headerProps.onSignOut).toHaveBeenCalledTimes(1);
     expect(container!.textContent).not.toContain('Sign out of GanttSmart');
   });
+
+  it('renders 3-way Dark / Light / System segmented control in Account menu wired to onThemeChange', async () => {
+    const onThemeChange = vi.fn();
+    await act(async () => {
+      root!.render(<Header {...headerProps} theme="dark" onThemeChange={onThemeChange} />);
+    });
+
+    await openAccountMenu();
+
+    const themeGroup = container!.querySelector('[role="group"][aria-label="Theme"]');
+    expect(themeGroup).not.toBeNull();
+
+    const themeButtons = Array.from(themeGroup!.querySelectorAll('button'));
+    expect(themeButtons.map((b) => b.textContent?.trim())).toEqual(['Dark', 'Light', 'System']);
+    expect(themeButtons[0]!.getAttribute('aria-pressed')).toBe('true');
+    expect(themeButtons[1]!.getAttribute('aria-pressed')).toBe('false');
+    expect(themeButtons[2]!.getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => {
+      themeButtons[1]!.click();
+    });
+    expect(onThemeChange).toHaveBeenLastCalledWith('light');
+
+    await act(async () => {
+      themeButtons[2]!.click();
+    });
+    expect(onThemeChange).toHaveBeenLastCalledWith('system');
+
+    await act(async () => {
+      themeButtons[0]!.click();
+    });
+    expect(onThemeChange).toHaveBeenLastCalledWith('dark');
+  });
 });
 
 describe('Header scope and FolderBreadcrumb integration (IT-185)', () => {

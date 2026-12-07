@@ -105,9 +105,9 @@ function NoneIcon({ className = 'text-text-muted shrink-0' }: { className?: stri
 }
 
 function healthDotClass(health?: InitiativeHealth | null): string | null {
-  if (health === 'onTrack') return 'bg-emerald-500';
-  if (health === 'atRisk') return 'bg-amber-500';
-  if (health === 'offTrack') return 'bg-red-500';
+  if (health === 'onTrack') return 'bg-success';
+  if (health === 'atRisk') return 'bg-medium';
+  if (health === 'offTrack') return 'bg-urgent';
   return null;
 }
 
@@ -638,7 +638,20 @@ export default function FolderBreadcrumb({
                     }}
                     className="absolute right-3.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer"
                   >
-                    ×
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <line x1="18" y1="6" x2="6" y2="18" />
+                      <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
                   </button>
                 )}
               </div>

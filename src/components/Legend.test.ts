@@ -6,9 +6,9 @@ import Legend from './Legend';
 describe('Legend', () => {
   const html = renderToStaticMarkup(createElement(Legend));
 
-  it('explains the five schedule states in precedence order, plus today, milestones, and dependency arrows', () => {
+  it('explains the five schedule states in precedence order, plus today, milestones, estimated date, dependency arrows, and initiative health', () => {
     expect(html).toMatch(
-      /Done.*Overdue.*In progress.*Late to start.*Not started.*Today.*Milestone.*Dependency.*Schedule conflict.*Cross-project/s,
+      /Done.*Overdue.*In progress.*Late to start.*Not started.*Today.*Milestone.*Estimated date.*Dependency.*Schedule conflict.*Cross-project.*Initiative health.*On track.*At risk.*Off track/s,
     );
   });
 
@@ -26,16 +26,36 @@ describe('Legend', () => {
   });
 
   it('renders the Today swatch as a soft purple highlight without a dashed line', () => {
-    expect(html).not.toContain('dashed');
-    expect(html).toContain('bg-accent/20');
+    const todayMatch = html.match(/<div[^>]*data-testid="legend-today-swatch"[^>]*>/);
+    expect(todayMatch).not.toBeNull();
+    expect(todayMatch![0]).toContain('bg-accent/20');
+    expect(todayMatch![0]).not.toContain('dashed');
   });
 
-  it('renders section headings for schedule states and dependencies', () => {
+  it('renders dashed implicit-date bar swatch and semantic CSS tokens instead of hardcoded hex', () => {
+    const implicitMatch = html.match(/<div[^>]*data-testid="legend-implicit-bar-swatch"[^>]*>/);
+    expect(implicitMatch).not.toBeNull();
+    expect(implicitMatch![0]).toContain('border-dashed');
+    expect(implicitMatch![0]).toContain('opacity-75');
+
+    expect(html).toContain('var(--color-high)');
+    expect(html).toContain('var(--color-cross-project)');
+    expect(html).not.toContain('#f97316');
+    expect(html).not.toContain('#8b5cf6');
+    expect(html).not.toContain('amber-');
+  });
+
+  it('renders section headings for schedule states, dependencies, and initiative health', () => {
     expect(html).toContain('Schedule states');
     expect(html).toContain('Dependencies');
     expect(html).toContain('Milestone');
+    expect(html).toContain('Estimated date');
     expect(html).toContain('Schedule conflict');
     expect(html).toContain('Cross-project');
+    expect(html).toContain('Initiative health');
+    expect(html).toContain('data-testid="legend-health-onTrack"');
+    expect(html).toContain('data-testid="legend-health-atRisk"');
+    expect(html).toContain('data-testid="legend-health-offTrack"');
   });
 
   it('aligns dependency dasharrays (8 4 and 4 3) with DependencyArrows', () => {
