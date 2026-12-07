@@ -484,6 +484,116 @@ describe('GanttChart column header filters', () => {
     expect(html).toContain('Clear filters');
     expect(html).toContain('<button type="button" class="px-2 py-1 bg-bg-hover');
   });
+
+  it('renders compact search input inside task column header with accessibility, export-hide, and print:hidden attributes', () => {
+    const projectHtml = renderToStaticMarkup(
+      createElement(
+        GanttChart,
+        withRows({
+          ...defaultProps,
+          filters: baseFilters,
+          onFiltersChange: vi.fn(),
+        }),
+      ),
+    );
+    const taskHeaderMatch = projectHtml.match(/<th[^>]*data-column-key="task"[^>]*>[\s\S]*?<\/th>/);
+    expect(taskHeaderMatch).not.toBeNull();
+    const taskHeaderHtml = taskHeaderMatch![0];
+    expect(taskHeaderHtml).toContain('type="search"');
+    expect(taskHeaderHtml).toContain('data-search-input="true"');
+    expect(taskHeaderHtml).toContain('aria-label="Search tasks…"');
+    expect(taskHeaderHtml).toContain('data-export-hide="true"');
+    expect(taskHeaderHtml).toContain('print:hidden');
+    expect(taskHeaderHtml).not.toContain('aria-label="Clear search"');
+
+    const initiativeHtml = renderToStaticMarkup(
+      createElement(
+        GanttChart,
+        withRows({
+          ...defaultProps,
+          activeScope: { kind: 'initiative', id: 'init-1' },
+          filters: { ...baseFilters, search: 'valve' },
+          onFiltersChange: vi.fn(),
+        }),
+      ),
+    );
+    const initTaskHeader = initiativeHtml.match(/<th[^>]*data-column-key="task"[^>]*>[\s\S]*?<\/th>/)?.[0] ?? '';
+    expect(initTaskHeader).toContain('Item');
+    expect(initTaskHeader).toContain('aria-label="Search items…"');
+    expect(initTaskHeader).toContain('aria-label="Clear search"');
+  });
+
+  it('keeps ColumnPicker, Issue label, and search input together when id column is hidden', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        GanttChart,
+        withRows({
+          ...defaultProps,
+          selectedColumns: ['task', 'due'],
+          filters: baseFilters,
+          onFiltersChange: vi.fn(),
+        }),
+      ),
+    );
+    const taskHeader = html.match(/<th[^>]*data-column-key="task"[^>]*>[\s\S]*?<\/th>/)?.[0] ?? '';
+    expect(taskHeader).toContain('data-frozen="true"');
+    expect(taskHeader).toMatch(/left:0(?:px)?(?:;|")/);
+    expect(taskHeader).toContain('Issue');
+    expect(taskHeader).toContain('aria-label="Choose columns"');
+    expect(taskHeader).toContain('data-search-input="true"');
+  });
+
+  it('updates and clears filters.search from the task column header search input', async () => {
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const onFiltersChange = vi.fn();
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            GanttChart,
+            withRows({
+              ...defaultProps,
+              filters: { ...baseFilters, search: 'manifold' },
+              onFiltersChange,
+            }),
+          ),
+        );
+      });
+
+      const input = host.querySelector(
+        'th[data-column-key="task"] input[data-search-input="true"]',
+      ) as HTMLInputElement | null;
+      expect(input).not.toBeNull();
+      expect(input?.value).toBe('manifold');
+
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(input, 'valve');
+        input!.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(onFiltersChange).toHaveBeenCalledWith({ ...baseFilters, search: 'valve' });
+
+      const clearBtn = host.querySelector(
+        'th[data-column-key="task"] button[aria-label="Clear search"]',
+      ) as HTMLButtonElement | null;
+      expect(clearBtn).not.toBeNull();
+      await act(async () => {
+        clearBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(onFiltersChange).toHaveBeenCalledWith({ ...baseFilters, search: '' });
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
+  });
 });
 
 describe('GanttChart project grouping (IT-172)', () => {

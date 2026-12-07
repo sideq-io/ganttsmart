@@ -226,13 +226,23 @@ test.describe('GanttSmart GCP app', () => {
     await expect(exportButton).toHaveCount(0);
     await expect(accountButton).toBeFocused();
 
-    // Search filters task bars
-    const search = page.getByPlaceholder('Search tasks…');
+    // Search lives in the Issue column header and filters task bars
+    const taskHeader = page.locator('th[data-column-key="task"]');
+    const search = taskHeader.getByRole('searchbox', { name: 'Search tasks…' });
+    await expect(page.getByTestId('filter-bar').locator('input')).toHaveCount(0);
     await search.fill('manifold');
     await expect(page.locator('[data-task-bar="ENG-101"]')).toBeVisible();
     await expect(page.locator('[data-task-bar="ENG-102"]')).toHaveCount(0);
-    await search.fill('');
+    await taskHeader.getByRole('button', { name: 'Clear search' }).click();
     await expect(page.locator('[data-task-bar="ENG-102"]')).toBeVisible();
+
+    // Pressing Escape inside the header search input clears and blurs it
+    await search.fill('rig');
+    await expect(page.locator('[data-task-bar="ENG-101"]')).toHaveCount(0);
+    await search.press('Escape');
+    await expect(search).toHaveValue('');
+    await expect(search).not.toBeFocused();
+    await expect(page.locator('[data-task-bar="ENG-101"]')).toBeVisible();
 
     // Assignee filtering lives directly in the Assignee column header
     const assigneeFilterBtn = page.getByTestId('column-filter-assignee');
@@ -581,6 +591,17 @@ test.describe('GanttSmart GCP app', () => {
     await unscheduledToggle.click();
     await expect(page.getByText('Unscheduled active task')).toBeVisible();
     await expect(page.getByRole('button', { name: /Unscheduled\s*1\s*issue\s*0\s*milestones/ })).toBeVisible();
+
+    // Escape inside an unscheduled due-date input does not clear header search
+    const taskHeader = page.locator('th[data-column-key="task"]');
+    const headerSearch = taskHeader.getByRole('searchbox', { name: 'Search tasks…' });
+    await headerSearch.fill('ENG-10');
+    const unschedDateInput = unscheduledSection.locator('input[type="date"]').first();
+    await unschedDateInput.focus();
+    await page.keyboard.press('Escape');
+    await expect(headerSearch).toHaveValue('ENG-10');
+    await taskHeader.getByRole('button', { name: 'Clear search' }).click();
+    await expect(headerSearch).toHaveValue('');
 
     // Status filter, inside the Status column header, excludes Duplicate / Rejected
     const statusFilterTrigger = page.getByTestId('column-filter-status');

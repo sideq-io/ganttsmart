@@ -13,29 +13,9 @@ interface Props {
   unloadedProjectCount?: number;
   loadingAllProjects?: boolean;
   onLoadAllProjects?: () => void;
-  searchPlaceholder?: string;
 }
 
 // Icons
-function SearchIcon() {
-  return (
-    <svg
-      className="absolute left-2.5 text-text-muted pointer-events-none"
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <circle cx="11" cy="11" r="8" />
-      <line x1="21" y1="21" x2="16.65" y2="16.65" />
-    </svg>
-  );
-}
-
 function CrossProjectIcon() {
   return (
     <svg
@@ -136,7 +116,6 @@ export default function FilterBar({
   unloadedProjectCount,
   loadingAllProjects = false,
   onLoadAllProjects,
-  searchPlaceholder,
 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const chipRowRef = useRef<HTMLDivElement>(null);
@@ -151,6 +130,9 @@ export default function FilterBar({
     Boolean(filters.search.trim() || filters.assignee || filters.status) &&
     (unloadedProjectCount ?? 0) > 0 &&
     Boolean(onLoadAllProjects);
+  const showCrossProject = Boolean(onShowExternalChange && externalCount > 0);
+  const hasMainRow = showLoadAllProjects || statusColumnHidden || showCrossProject;
+  const hasContent = hasMainRow || anyActiveChip;
 
   const clearAll = () => {
     onFiltersChange({
@@ -168,106 +150,98 @@ export default function FilterBar({
     <div
       ref={rootRef}
       data-testid="filter-bar"
-      className="shrink-0 border-b border-border-primary bg-bg-header print:hidden relative z-20"
+      className={`shrink-0 bg-bg-header print:hidden relative z-20 ${hasContent ? 'border-b border-border-primary' : ''}`}
     >
-      {/* Main filter row */}
-      <div className="min-h-12 py-1.5 flex flex-wrap items-center gap-2 px-4">
-        {/* Search */}
-        <div className="relative flex items-center shrink-0">
-          <SearchIcon />
-          <input
-            type="text"
-            value={filters.search}
-            onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
-            placeholder={searchPlaceholder ?? 'Search tasks…'}
-            className="h-8 pl-8 pr-3 bg-bg-card border border-border-primary rounded-md text-text-primary text-xs outline-none transition-colors w-[155px] xl:w-[200px] hover:border-border-secondary focus:border-accent placeholder:text-text-muted"
-          />
-        </div>
-
-        {/* Inline prompt to load remaining projects when filtering/searching in Initiative or Workspace view */}
-        {showLoadAllProjects && (
-          <button
-            type="button"
-            data-testid="load-all-projects-btn"
-            disabled={loadingAllProjects}
-            onClick={onLoadAllProjects}
-            className="h-7 px-2.5 rounded-[5px] text-[11px] font-medium border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait inline-flex items-center gap-1.5 shrink-0"
-          >
-            {loadingAllProjects ? 'Loading projects…' : `Load all ${unloadedProjectCount} projects to search issues`}
-          </button>
-        )}
-
-        {/* If Status column is hidden, provide compact Completed toggle */}
-        {statusColumnHidden && (
-          <>
-            <div className="w-px h-5 bg-border-primary shrink-0" />
+      {/* Main controls row (rendered only when secondary controls or unloaded-project prompt are needed) */}
+      {hasMainRow && (
+        <div className="min-h-10 py-1.5 flex flex-wrap items-center gap-2 px-4">
+          {/* Inline prompt to load remaining projects when filtering/searching in Initiative or Workspace view */}
+          {showLoadAllProjects && (
             <button
               type="button"
-              onClick={() => onFiltersChange({ ...filters, showCompleted: !filters.showCompleted })}
-              aria-pressed={filters.showCompleted}
-              title={filters.showCompleted ? 'Hide completed tasks' : 'Show completed tasks'}
-              className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
-                filters.showCompleted
-                  ? 'border-low/60 text-low bg-low/10'
-                  : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
-              }`}
+              data-testid="load-all-projects-btn"
+              disabled={loadingAllProjects}
+              onClick={onLoadAllProjects}
+              className="h-7 px-2.5 rounded-[5px] text-[11px] font-medium border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait inline-flex items-center gap-1.5 shrink-0"
             >
-              <CheckIcon />
-              Completed
+              {loadingAllProjects ? 'Loading projects…' : `Load all ${unloadedProjectCount} projects to search issues`}
             </button>
-          </>
-        )}
+          )}
 
-        {/* Cross-project dependencies visibility + write mode */}
-        {onShowExternalChange && externalCount > 0 && (
-          <>
-            <div className="w-px h-5 bg-border-primary shrink-0" />
-            <button
-              type="button"
-              onClick={() => onShowExternalChange(!showExternal)}
-              aria-pressed={showExternal}
-              title={
-                showExternal ? 'Hide cross-project dependency ghost rows' : 'Show cross-project dependency ghost rows'
-              }
-              className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
-                showExternal
-                  ? 'border-accent/60 text-accent bg-accent/10'
-                  : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
-              }`}
-            >
-              <CrossProjectIcon />
-              Cross-project
-              <span className="font-mono text-[10px] opacity-80">{externalCount}</span>
-            </button>
-            {showExternal && onAllowExternalEditsChange && (
+          {/* If Status column is hidden, provide compact Completed toggle */}
+          {statusColumnHidden && (
+            <>
+              {showLoadAllProjects && <div className="w-px h-5 bg-border-primary shrink-0" />}
               <button
                 type="button"
-                onClick={() => onAllowExternalEditsChange(!allowExternalEdits)}
-                aria-pressed={allowExternalEdits}
-                title={
-                  allowExternalEdits
-                    ? 'External issues are editable — click to lock read-only'
-                    : 'External issues are read-only — click to enable inline editing'
-                }
+                onClick={() => onFiltersChange({ ...filters, showCompleted: !filters.showCompleted })}
+                aria-pressed={filters.showCompleted}
+                title={filters.showCompleted ? 'Hide completed tasks' : 'Show completed tasks'}
                 className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
-                  allowExternalEdits
-                    ? 'border-amber-500/60 text-amber-500 bg-amber-500/10'
+                  filters.showCompleted
+                    ? 'border-low/60 text-low bg-low/10'
                     : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
                 }`}
               >
-                <LockIcon unlocked={allowExternalEdits} />
-                {allowExternalEdits ? 'Editing external' : 'Edit external'}
+                <CheckIcon />
+                Completed
               </button>
-            )}
-          </>
-        )}
-      </div>
+            </>
+          )}
+
+          {/* Cross-project dependencies visibility + write mode */}
+          {showCrossProject && (
+            <>
+              {(showLoadAllProjects || statusColumnHidden) && <div className="w-px h-5 bg-border-primary shrink-0" />}
+              <button
+                type="button"
+                onClick={() => onShowExternalChange!(!showExternal)}
+                aria-pressed={showExternal}
+                title={
+                  showExternal ? 'Hide cross-project dependency ghost rows' : 'Show cross-project dependency ghost rows'
+                }
+                className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
+                  showExternal
+                    ? 'border-accent/60 text-accent bg-accent/10'
+                    : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
+                }`}
+              >
+                <CrossProjectIcon />
+                Cross-project
+                <span className="font-mono text-[10px] opacity-80">{externalCount}</span>
+              </button>
+              {showExternal && onAllowExternalEditsChange && (
+                <button
+                  type="button"
+                  onClick={() => onAllowExternalEditsChange(!allowExternalEdits)}
+                  aria-pressed={allowExternalEdits}
+                  title={
+                    allowExternalEdits
+                      ? 'External issues are editable — click to lock read-only'
+                      : 'External issues are read-only — click to enable inline editing'
+                  }
+                  className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
+                    allowExternalEdits
+                      ? 'border-amber-500/60 text-amber-500 bg-amber-500/10'
+                      : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
+                  }`}
+                >
+                  <LockIcon unlocked={allowExternalEdits} />
+                  {allowExternalEdits ? 'Editing external' : 'Edit external'}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* Active filter chips row */}
       {anyActiveChip && (
         <div
           ref={chipRowRef}
-          className="flex items-center gap-1.5 px-4 py-1.5 border-t border-border-primary/50 bg-bg-primary/40 flex-wrap"
+          className={`flex items-center gap-1.5 px-4 py-1.5 bg-bg-primary/40 flex-wrap ${
+            hasMainRow ? 'border-t border-border-primary/50' : ''
+          }`}
         >
           <span className="text-[10.5px] uppercase tracking-wider text-text-muted font-semibold mr-1">Filters</span>
           {hasSearch && (

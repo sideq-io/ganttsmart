@@ -35,15 +35,18 @@ describe('FilterBar', () => {
     showCompleted: true,
   };
 
-  it('renders search input without mobile Filter drawer or Plan vs Actual button', async () => {
+  it('renders filter-bar without standalone search input, mobile Filter drawer, or Plan vs Actual button', async () => {
     await act(async () => {
       root?.render(<FilterBar filters={baseFilters} onFiltersChange={vi.fn()} />);
     });
 
-    expect(container?.querySelector('input[placeholder="Search tasks…"]')).not.toBeNull();
+    const bar = container?.querySelector('[data-testid="filter-bar"]');
+    expect(bar).not.toBeNull();
+    expect(container?.querySelector('input')).toBeNull();
     const buttons = Array.from(container?.querySelectorAll('button') ?? []);
     expect(buttons.find((b) => b.textContent?.trim() === 'Filter')).toBeUndefined();
     expect(buttons.find((b) => b.textContent?.includes('Plan vs Actual'))).toBeUndefined();
+    expect(buttons).toHaveLength(0);
   });
 
   it('renders compact Completed toggle when status column is hidden', async () => {
@@ -117,19 +120,25 @@ describe('FilterBar', () => {
     expect(document.querySelector('[role="dialog"][aria-label="Chart legend"]')).toBeNull();
   });
 
-  it('uses custom searchPlaceholder when provided', async () => {
+  it('renders active search chip and clears search when chip clear button is clicked', async () => {
+    const onFiltersChange = vi.fn();
+
     await act(async () => {
-      root?.render(
-        <FilterBar
-          filters={baseFilters}
-          onFiltersChange={vi.fn()}
-          searchPlaceholder="Search initiatives, projects & issues…"
-        />,
-      );
+      root?.render(<FilterBar filters={{ ...baseFilters, search: 'valve' }} onFiltersChange={onFiltersChange} />);
     });
 
-    expect(container?.querySelector('input[placeholder="Search initiatives, projects & issues…"]')).not.toBeNull();
-    expect(container?.querySelector('input[placeholder="Search tasks…"]')).toBeNull();
+    expect(container?.textContent).toContain('"valve"');
+    const clearChipBtn = container?.querySelector('button[title="Clear filter"]') as HTMLButtonElement | null;
+    expect(clearChipBtn).not.toBeNull();
+
+    await act(async () => {
+      clearChipBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    expect(onFiltersChange).toHaveBeenCalledWith({
+      ...baseFilters,
+      search: '',
+    });
   });
 
   it('renders and triggers the Load all projects button when search/filter is active and unloaded projects exist', async () => {

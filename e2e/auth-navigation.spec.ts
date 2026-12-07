@@ -176,7 +176,7 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.getByRole('option')).toHaveCount(0);
 
     // Clear button restores all options
-    await page.getByRole('button', { name: 'Clear search' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Clear search' }).click();
     await expect(projectSearch).toHaveValue('');
     await expect(page.getByRole('option')).toHaveCount(6);
 

@@ -53,7 +53,7 @@ export default function ColumnPicker({ open, onOpenChange, visible, onChange }: 
   const optionalVisibleCount = COLUMN_DEFS.filter((d) => !d.required && visible.includes(d.key)).length;
 
   return (
-    <span className="inline-flex">
+    <span className="inline-flex shrink-0">
       <button
         ref={triggerRef}
         type="button"

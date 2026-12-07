@@ -532,9 +532,10 @@ function GanttView({
       }
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
-        if (e.key === 'Escape' && tag === 'INPUT') {
-          setFilters({ ...filters, search: '' });
-          target?.blur();
+        if (e.key === 'Escape' && tag === 'INPUT' && target?.dataset.searchInput === 'true') {
+          e.preventDefault();
+          if (filters.search) setFilters({ ...filters, search: '' });
+          target.blur();
         }
         return;
       }
@@ -600,7 +601,6 @@ function GanttView({
         unloadedProjectCount={activeScope.kind !== 'project' ? unloadedProjectIds.length : 0}
         loadingAllProjects={loadingAllProjects}
         onLoadAllProjects={loadAllScopeProjects}
-        searchPlaceholder={activeScope.kind === 'project' ? 'Search tasks…' : 'Search items…'}
       />
 
       <div className="flex-1 min-h-0 overflow-hidden print:overflow-visible">

@@ -245,7 +245,7 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
     expect(projectIssueFetches).toEqual(['proj-ops-mvp']);
 
     // 1) Search "OPS" (matches OPS-1 & OPS-2): all 3 auto-expanded levels lock with container-aware tooltips
-    const searchInput = page.getByPlaceholder('Search items…');
+    const searchInput = page.locator('th[data-column-key="task"]').getByRole('searchbox', { name: 'Search items…' });
     await searchInput.fill('OPS');
 
     const initToggle = page.locator('[data-collapse-toggle="init:init-ops"]');
