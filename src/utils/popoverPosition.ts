@@ -127,7 +127,8 @@ export function computePopoverPosition(
 
   if (isBelow) {
     top = anchorBottom + gap;
-    top = Math.max(margin, top);
+    const maxTop = Math.max(margin, vpHeight - popHeight - margin);
+    top = Math.max(margin, Math.min(top, maxTop));
   } else {
     top = anchorTop - gap - popHeight;
     top = Math.max(margin, top);

@@ -69,12 +69,14 @@ export const SCHEDULE_STATE_LABELS: Record<ScheduleState, string> = {
  * to begin. Dates are compared as calendar days in the viewer's timezone.
  */
 export function scheduleState(
-  task: Pick<Task, 'statusType' | 'completedAt' | 'due' | 'startDate'>,
+  task: Pick<Task, 'statusType' | 'completedAt' | 'due' | 'startDate'> & { isDuePlaceholder?: boolean },
   today: Date,
 ): ScheduleState {
   if (isTaskDone(task)) return 'done';
-  // A task with an empty or missing due date cannot be overdue
-  if (task.due && daysBetween(today, new Date(task.due + 'T00:00:00')) < 0) return 'overdue';
+  // A task with an empty/missing due date, or an ongoing project/initiative without a target date, cannot be overdue
+  if (!task.isDuePlaceholder && task.due && daysBetween(today, new Date(task.due + 'T00:00:00')) < 0) {
+    return 'overdue';
+  }
   if (task.statusType === 'started') return 'in-progress';
   if (task.startDate && daysBetween(today, new Date(task.startDate + 'T00:00:00')) < 0) return 'late-start';
   return 'not-started';

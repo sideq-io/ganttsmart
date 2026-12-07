@@ -1962,3 +1962,152 @@ describe('GanttChart arrow deletion and connection-drag preview (IT-195)', () =>
     }
   });
 });
+
+describe('GanttChart milestone right-edge bounds & empty-state scope switch (IT-205)', () => {
+  it('excludes milestones at dayOffset === totalDays while keeping dayOffset === totalDays - 1', () => {
+    const task = makeTask({ id: 'ENG-1', uuid: 'u-1', startDate: '2026-05-01', due: '2026-05-10' });
+    // Explicit dateFrom..dateTo gives totalDays = 10 (May 1 .. May 10, dayOffsets 0..9)
+    // Wait: dateTo = '2026-05-11' -> daysBetween(May 1, May 11) = 10 days (offsets 0..9).
+    // A milestone on 2026-05-11 has dayOffset = 10 === totalDays (must be excluded!).
+    // A milestone on 2026-05-10 has dayOffset = 9 === totalDays - 1 (must be rendered!).
+    const inRangeMs: Milestone = {
+      id: 'ms-in',
+      name: 'In Bounds',
+      targetDate: '2026-05-10',
+    };
+    const rightEdgeMs: Milestone = {
+      id: 'ms-edge',
+      name: 'At Right Edge',
+      targetDate: '2026-05-11',
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(
+        GanttChart,
+        withRows({
+          tasks: [task],
+          unscheduledTasks: [],
+          milestones: [inRangeMs, rightEdgeMs],
+          dateFrom: '2026-05-01',
+          dateTo: '2026-05-11',
+          loading: false,
+          error: '',
+          dayWidth: 30,
+          timeScale: 'day',
+        }),
+      ),
+    );
+
+    expect(html).toContain('data-milestone-diamond="ms-in"');
+    expect(html).not.toContain('data-milestone-diamond="ms-edge"');
+
+    // Also verify grouped project milestone rows obey dayOffset < totalDays
+    const extTask = makeTask({
+      id: 'EXT-1',
+      uuid: 'u-ext-1',
+      isExternal: true,
+      projectId: 'proj-2',
+      projectName: 'Controls',
+      startDate: '2026-05-01',
+      due: '2026-05-10',
+    });
+    const groupedHtml = renderToStaticMarkup(
+      createElement(
+        GanttChart,
+        withRows({
+          tasks: [task, extTask],
+          unscheduledTasks: [],
+          milestones: [inRangeMs, rightEdgeMs],
+          projectId: 'proj-1',
+          projectName: 'Primary',
+          externalProjects: [
+            {
+              id: 'proj-2',
+              name: 'Controls',
+              startDate: '2026-05-01',
+              targetDate: '2026-05-11',
+              milestones: [
+                { id: 'ms-ext-in', name: 'Ext In', targetDate: '2026-05-10' },
+                { id: 'ms-ext-edge', name: 'Ext Edge', targetDate: '2026-05-11' },
+              ],
+            },
+          ],
+          dateFrom: '2026-05-01',
+          dateTo: '2026-05-11',
+          loading: false,
+          error: '',
+          dayWidth: 30,
+          timeScale: 'day',
+        }),
+      ),
+    );
+
+    expect(groupedHtml).toContain('data-milestone-diamond="ms-in"');
+    expect(groupedHtml).not.toContain('data-milestone-diamond="ms-edge"');
+    expect(groupedHtml).toContain('data-milestone-diamond="ms-ext-in"');
+    expect(groupedHtml).not.toContain('data-milestone-diamond="ms-ext-edge"');
+  });
+
+  it('renders Switch project/folder as an interactive button when onSwitchScope is provided and plain text otherwise', async () => {
+    const onSwitchScope = vi.fn();
+
+    // Without onSwitchScope -> plain text, no dead button-styled pill
+    const plainHtml = renderToStaticMarkup(
+      createElement(
+        GanttChart,
+        withRows({
+          tasks: [],
+          unscheduledTasks: [],
+          milestones: [],
+          loading: false,
+          error: '',
+          dayWidth: 30,
+        }),
+      ),
+    );
+    expect(plainHtml).toContain('or switch project above');
+    expect(plainHtml).not.toContain('>Switch project<');
+
+    // With onSwitchScope -> clickable button that invokes onSwitchScope
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            GanttChart,
+            withRows({
+              tasks: [],
+              unscheduledTasks: [],
+              milestones: [],
+              loading: false,
+              error: '',
+              dayWidth: 30,
+              activeScope: { kind: 'initiative', id: 'init-1' },
+              onSwitchScope,
+            }),
+          ),
+        );
+      });
+
+      const switchBtn = Array.from(host.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Switch folder',
+      );
+      expect(switchBtn).toBeDefined();
+
+      await act(async () => {
+        switchBtn!.click();
+      });
+      expect(onSwitchScope).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
+  });
+});

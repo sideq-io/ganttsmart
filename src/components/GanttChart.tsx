@@ -153,6 +153,8 @@ interface Props {
   unloadedProjectCount?: number;
   loadingAllProjects?: boolean;
   onLoadAllProjects?: () => void;
+  /** Opens the header scope/project picker from empty-state actions */
+  onSwitchScope?: () => void;
 }
 
 // Resize handle component
@@ -271,6 +273,7 @@ export default function GanttChart({
   unloadedProjectCount = 0,
   loadingAllProjects = false,
   onLoadAllProjects,
+  onSwitchScope,
 }: Props) {
   const [unscheduledVisible, setUnscheduledVisible] = useState(true);
   const [internalSelectedColumns, setInternalSelectedColumns] = useState<ColumnKey[]>(loadVisibleColumns);
@@ -1156,7 +1159,7 @@ export default function GanttChart({
           const dayOffset = daysBetween(chartStart, mDate);
           return { ...m, dayOffset };
         })
-        .filter((m) => m.dayOffset >= 0 && m.dayOffset <= totalDays),
+        .filter((m) => m.dayOffset >= 0 && m.dayOffset < totalDays),
     [scheduledMilestones, chartStart, totalDays],
   );
 
@@ -1611,9 +1614,17 @@ export default function GanttChart({
             ) : (
               <span className="px-2 py-1 bg-bg-hover rounded-md border border-border-primary">Clear filters</span>
             )}
-            <span className="px-2 py-1 bg-bg-hover rounded-md border border-border-primary">
-              {isProjectScope ? 'Switch project' : 'Switch folder'}
-            </span>
+            {onSwitchScope ? (
+              <button
+                type="button"
+                onClick={onSwitchScope}
+                className="px-2 py-1 bg-bg-hover hover:bg-bg-hover/80 text-text-primary rounded-md border border-border-primary cursor-pointer transition-colors"
+              >
+                {isProjectScope ? 'Switch project' : 'Switch folder'}
+              </button>
+            ) : (
+              <span>{isProjectScope ? 'or switch project above' : 'or switch folder above'}</span>
+            )}
           </div>
         </div>
       </div>
@@ -2242,7 +2253,7 @@ export default function GanttChart({
                         const dayOffset = daysBetween(chartStart, mDate);
                         return { ...m, dayOffset };
                       })
-                      .filter((m) => m.dayOffset >= 0 && m.dayOffset <= totalDays);
+                      .filter((m) => m.dayOffset >= 0 && m.dayOffset < totalDays);
                     const groupLanes = assignMilestoneLanes(groupMilestonesInRange, dayWidth, totalDays * dayWidth);
                     const groupVisibleRows = isGroupCollapsed
                       ? []
@@ -2478,7 +2489,7 @@ export default function GanttChart({
                     const dayOffset = daysBetween(chartStart, mDate);
                     return { ...m, dayOffset };
                   })
-                  .filter((m) => m.dayOffset >= 0 && m.dayOffset <= totalDays);
+                  .filter((m) => m.dayOffset >= 0 && m.dayOffset < totalDays);
                 const groupLanes = assignMilestoneLanes(groupMilestonesInRange, dayWidth, totalDays * dayWidth);
                 const groupTaskUuids = new Set(group.tasks.map((t) => t.uuid));
                 const groupVisibleRows = isGroupCollapsed ? [] : unifiedRows.filter((r) => groupTaskUuids.has(r.uuid));

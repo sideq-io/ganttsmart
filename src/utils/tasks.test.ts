@@ -189,6 +189,32 @@ describe('computeDepViolations', () => {
     const violations = computeDepViolations([extBlocker, localBlocked, unscheduledExtBlocker], today);
     expect(violations.get('ENG-2')).toEqual(['CTRL-1']);
   });
+
+  it('uses min(today, due) when !startDate so overdue undated blocked tasks catch real violations', () => {
+    // today is 2026-05-06. Blocker is due 2026-05-04. Blocked has no startDate and is overdue (due 2026-05-03).
+    // Effective start of blocked is min(2026-05-06, 2026-05-03) = 2026-05-03 <= 2026-05-04 -> violation!
+    const blocker = makeTask({ id: 'ENG-1', startDate: '2026-05-01', due: '2026-05-04', blocks: ['ENG-2'] });
+    const overdueUndatedBlocked = makeTask({
+      id: 'ENG-2',
+      startDate: null,
+      due: '2026-05-03',
+      blockedBy: ['ENG-1'],
+    });
+    const futureUndatedBlocked = makeTask({
+      id: 'ENG-3',
+      startDate: null,
+      due: '2026-05-12',
+      blockedBy: ['ENG-1'],
+    });
+    const blockerWithEmptyDue = makeTask({ id: 'ENG-4', startDate: null, due: '', blocks: ['ENG-2'] });
+
+    const violations = computeDepViolations(
+      [blocker, overdueUndatedBlocked, futureUndatedBlocked, blockerWithEmptyDue],
+      today,
+    );
+    expect(violations.get('ENG-2')).toEqual(['ENG-1']);
+    expect(violations.has('ENG-3')).toBe(false);
+  });
 });
 
 /** Task whose uuid mirrors its identifier ('ENG-1' -> 'u-ENG-1'), optionally under a parent */

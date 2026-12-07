@@ -138,27 +138,44 @@ describe('computePopoverPosition', () => {
       expect(pos.top).toBe(8); // Clamped to viewportMargin
     });
 
-    it('does not flip above when space above is less than space below', () => {
+    it('does not flip above when space above is less than space below and clamps bottom overflow', () => {
       // Anchor near top: top = 40, bottom = 70. Viewport height: 300.
       // Popover height: 280.
       // Space below: 300 - 70 - 8 = 222. Space above: 40 - 8 = 32.
-      // Space above < space below, so it stays below even if it overflows.
+      // Space above < space below, so it stays below, clamped to maxTop = 300 - 280 - 8 = 12.
       const viewport = { width: 500, height: 300 };
       const anchor = { top: 40, left: 100, bottom: 70, right: 180 };
       const popover = { width: 150, height: 280 };
       const pos = computePopoverPosition(anchor, popover, viewport, { gap: 4, viewportMargin: 8 });
 
       expect(pos.flipped).toBe(false);
-      expect(pos.top).toBe(74); // 70 + 4
+      expect(pos.actualPlacement).toBe('bottom');
+      expect(pos.top).toBe(12);
+      expect(pos.top + popover.height).toBeLessThanOrEqual(viewport.height - 8);
     });
 
-    it('respects flip: false to prevent flipping', () => {
+    it('clamps bottom overflow when isBelow is true on short viewports (< 650px)', () => {
+      const shortViewport = { width: 1280, height: 600 };
+      // Space below = 600 - 310 - 8 = 282; space above = 280 - 8 = 272 -> stays below
+      const anchor = { top: 280, left: 100, bottom: 310, right: 180 };
+      const popover = { width: 220, height: 340 };
+      const pos = computePopoverPosition(anchor, popover, shortViewport, { gap: 4, viewportMargin: 8 });
+
+      expect(pos.flipped).toBe(false);
+      expect(pos.actualPlacement).toBe('bottom');
+      // Ideal top 314 + 340 = 654 > 592; clamped to maxTop = 600 - 340 - 8 = 252
+      expect(pos.top).toBe(252);
+      expect(pos.top + popover.height).toBeLessThanOrEqual(shortViewport.height - 8);
+    });
+
+    it('respects flip: false to prevent flipping while still clamping inside viewport', () => {
       const anchor = { top: 750, left: 100, bottom: 780, right: 180 };
       const popover = { width: 150, height: 200 };
       const pos = computePopoverPosition(anchor, popover, defaultViewport, { flip: false, gap: 4 });
 
       expect(pos.flipped).toBe(false);
-      expect(pos.top).toBe(784);
+      expect(pos.actualPlacement).toBe('bottom');
+      expect(pos.top).toBe(592); // 800 - 200 - 8
     });
 
     it('supports minSpaceBelowToAvoidFlip threshold (e.g. 180px for CellMenu)', () => {

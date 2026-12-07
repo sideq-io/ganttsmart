@@ -159,6 +159,7 @@ function sameRowContent(a?: GanttRowItem, b?: GanttRowItem): boolean {
     a.due === b.due &&
     a.isStartImplicit === b.isStartImplicit &&
     a.isDueImplicit === b.isDueImplicit &&
+    a.isDuePlaceholder === b.isDuePlaceholder &&
     a.isUnscheduled === b.isUnscheduled &&
     a.status === b.status &&
     a.statusType === b.statusType &&
@@ -349,7 +350,7 @@ const GanttRow = memo(function GanttRow({
   const hasDueDate = Boolean(item.due);
   const dueDate = useMemo(() => (item.due ? new Date(item.due + 'T00:00:00') : null), [item.due]);
   const daysLeft = dueDate ? daysBetween(today, dueDate) : 0;
-  const overdue = dueDate ? daysLeft < 0 : false;
+  const overdue = dueDate && !item.isDuePlaceholder ? daysLeft < 0 : false;
 
   const hasStartDate = !!item.startDate;
   const itemStartDate = useMemo(
@@ -738,6 +739,8 @@ const GanttRow = memo(function GanttRow({
     barLabel = '✓ Done';
   } else if (item.totalChildren > 0) {
     barLabel = `${item.completedChildren}/${item.totalChildren}`;
+  } else if (item.isDuePlaceholder) {
+    barLabel = 'Ongoing';
   } else {
     barLabel = overdue ? `${Math.abs(daysLeft)}d late` : `${daysLeft}d`;
   }
@@ -1018,7 +1021,7 @@ const GanttRow = memo(function GanttRow({
         const dayOffset = daysBetween(chartStart, mDate);
         return { ...m, dayOffset };
       })
-      .filter((m) => m.dayOffset >= 0 && m.dayOffset <= totalDays);
+      .filter((m) => m.dayOffset >= 0 && m.dayOffset < totalDays);
   }, [
     showInlineMilestones,
     item.kind,
@@ -1085,15 +1088,16 @@ const GanttRow = memo(function GanttRow({
     );
   };
 
-  const dueColor = !hasDueDate
-    ? 'var(--color-text-muted)'
-    : isDone
-      ? 'var(--color-success)'
-      : overdue
-        ? 'var(--color-urgent)'
-        : daysLeft <= 7
-          ? 'var(--color-high)'
-          : 'var(--color-text-secondary)';
+  const dueColor =
+    !hasDueDate || item.isDuePlaceholder
+      ? 'var(--color-text-muted)'
+      : isDone
+        ? 'var(--color-success)'
+        : overdue
+          ? 'var(--color-urgent)'
+          : daysLeft <= 7
+            ? 'var(--color-high)'
+            : 'var(--color-text-secondary)';
 
   const renderIdCell = () => {
     if (item.kind === 'initiative') {
@@ -1475,14 +1479,15 @@ const GanttRow = memo(function GanttRow({
       }
 
       case 'due': {
-        const formattedDue = hasDueDate ? formatCompactIso(item.due) : '';
-        const dueTitle = hasDueDate
+        const hasRealDue = hasDueDate && !item.isDuePlaceholder;
+        const formattedDue = hasRealDue ? formatCompactIso(item.due) : '';
+        const dueTitle = hasRealDue
           ? (hasStartDate ? `${formatCompactIso(item.startDate!)} → ` : '') +
             formattedDue +
             (item.isDueImplicit ? (isIssueRow ? ' (from project target)' : ' (estimated from child dates)') : '') +
             (isDone ? ' · Completed' : overdue ? ` · ${Math.abs(daysLeft)}d late` : ` · ${daysLeft}d left`)
-          : 'Unscheduled — click to set date';
-        const dueLabel = !hasDueDate ? (
+          : 'No target date — click to set date';
+        const dueLabel = !hasRealDue ? (
           <span className="text-text-muted">—</span>
         ) : item.isDueImplicit ? (
           <span className="italic opacity-75">~{formattedDue}</span>
@@ -1493,7 +1498,7 @@ const GanttRow = memo(function GanttRow({
           return (
             <DueDatePicker
               taskId={cellAttrId}
-              value={item.due}
+              value={hasRealDue ? item.due : ''}
               title={dueTitle}
               color={dueColor}
               minDate={item.startDate}
@@ -1521,7 +1526,7 @@ const GanttRow = memo(function GanttRow({
       }
 
       case 'duration': {
-        if (item.isUnscheduledExternal || !hasDueDate) {
+        if (item.isUnscheduledExternal || !hasDueDate || item.isDuePlaceholder) {
           return (
             <span data-duration-cell={cellAttrId} className="text-[11.5px] text-text-muted">
               —

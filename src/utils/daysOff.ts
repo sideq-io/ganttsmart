@@ -85,9 +85,10 @@ export function buildNonWorkSpans(
   chartStart: Date,
   totalDays: number,
 ): NonWorkSpan[] {
+  const targetAssignee = (assignee ?? '').trim().toLowerCase();
   const spans: NonWorkSpan[] = [];
   for (const e of entries) {
-    if (e.assigneeName && e.assigneeName !== assignee) continue;
+    if (e.assigneeName && e.assigneeName.trim().toLowerCase() !== targetAssignee) continue;
     const first = daysBetween(chartStart, new Date(e.startDate + 'T00:00:00'));
     const last = daysBetween(chartStart, new Date(e.endDate + 'T00:00:00'));
     if (last < 0 || first >= totalDays) continue;

@@ -374,7 +374,7 @@ describe('DetailPanel', () => {
     const emptyDueTask = makeTask({
       id: 'ENG-EMPTY',
       due: '',
-      startDate: null,
+      startDate: '2026-06-01',
     });
 
     await act(async () => {
@@ -383,6 +383,7 @@ describe('DetailPanel', () => {
 
     expect(container?.textContent).toContain('No due date');
     expect(container?.textContent).not.toContain('Invalid Date');
+    expect(container?.textContent).not.toContain('NaNd');
   });
 
   it('provides dialog semantics, focus entry + return-focus on close, and stops Escape propagation', async () => {

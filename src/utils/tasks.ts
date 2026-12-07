@@ -47,6 +47,15 @@ export function filterTasks(tasks: Task[], filters: Filters): Task[] {
   });
 }
 
+function effectiveStartDate(task: Pick<Task, 'startDate' | 'due'>, today: Date): Date {
+  if (task.startDate) return new Date(task.startDate + 'T00:00:00');
+  if (task.due) {
+    const due = new Date(task.due + 'T00:00:00');
+    if (!Number.isNaN(due.getTime()) && due < today) return due;
+  }
+  return today;
+}
+
 /**
  * Detect dependency violations: an active blocked task starting on or before an active blocker's due date.
  * Completed tasks and completed blockers are never flagged as schedule violations.
@@ -66,16 +75,17 @@ export function computeDepViolations(tasks: Task[], today: Date): Map<string, st
 
     for (const blockerId of task.blockedBy) {
       const blocker = taskMap.get(blockerId);
-      if (!blocker || isTaskDone(blocker) || blocker.isUnscheduledExternal) continue;
-      const taskStart = task.startDate ? new Date(task.startDate + 'T00:00:00') : today;
+      if (!blocker || isTaskDone(blocker) || blocker.isUnscheduledExternal || !blocker.due) continue;
+      const taskStart = effectiveStartDate(task, today);
       const blockerDue = new Date(blocker.due + 'T00:00:00');
       if (taskStart <= blockerDue) addViolation(task.id, blockerId);
     }
 
     for (const blockedId of task.blocks) {
+      if (!task.due) continue;
       const blocked = taskMap.get(blockedId);
       if (!blocked || isTaskDone(blocked) || blocked.isUnscheduledExternal) continue;
-      const blockedStart = blocked.startDate ? new Date(blocked.startDate + 'T00:00:00') : today;
+      const blockedStart = effectiveStartDate(blocked, today);
       const blockerDue = new Date(task.due + 'T00:00:00');
       if (blockedStart <= blockerDue) addViolation(blockedId, task.id);
     }

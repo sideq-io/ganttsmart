@@ -83,6 +83,56 @@ describe('scheduleState', () => {
     expect(scheduleState(makeTask({ due: '' }), TODAY)).toBe('not-started');
   });
 
+  it('does not mark ongoing projects/initiatives with past startDate and isDuePlaceholder as overdue', () => {
+    expect(
+      scheduleState(
+        {
+          statusType: 'started',
+          startDate: '2026-01-01',
+          due: '2026-01-01',
+          isDuePlaceholder: true,
+        },
+        TODAY,
+      ),
+    ).toBe('in-progress');
+
+    expect(
+      scheduleState(
+        {
+          statusType: 'unstarted',
+          startDate: '2026-01-01',
+          due: '2026-01-01',
+          isDuePlaceholder: true,
+        },
+        TODAY,
+      ),
+    ).toBe('late-start');
+
+    expect(
+      scheduleState(
+        {
+          statusType: 'unstarted',
+          startDate: '2026-06-01',
+          due: '2026-06-01',
+          isDuePlaceholder: true,
+        },
+        TODAY,
+      ),
+    ).toBe('not-started');
+
+    expect(
+      scheduleState(
+        {
+          statusType: 'completed',
+          startDate: '2026-01-01',
+          due: '2026-01-01',
+          isDuePlaceholder: true,
+        },
+        TODAY,
+      ),
+    ).toBe('done');
+  });
+
   it('defines SCHEDULE_STATES in legend order', () => {
     expect(SCHEDULE_STATES).toEqual(['done', 'overdue', 'in-progress', 'late-start', 'not-started']);
   });

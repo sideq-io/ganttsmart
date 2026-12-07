@@ -267,10 +267,20 @@ function GanttView({
         .then((snapped) => {
           if (snapped.length === 0) toastSuccess(`Added ${added.label}`);
         })
-        .catch(() => {});
+        .catch((e: unknown) => {
+          const message = e instanceof Error ? e.message : String(e);
+          toastError(`Added ${added.label}, but failed to adjust tasks: ${message}`);
+        });
     },
     [daysOff, snapTasksToDaysOff],
   );
+
+  const handleSwitchScope = useCallback(() => {
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="folder-breadcrumb-trigger"]');
+    if (trigger && trigger.getAttribute('aria-expanded') !== 'true') {
+      trigger.click();
+    }
+  }, []);
 
   useEffect(() => {
     setDetailPanelDaysOff(daysOff.entries);
@@ -660,6 +670,7 @@ function GanttView({
           unloadedProjectCount={activeScope.kind !== 'project' ? unloadedProjectIds.length : 0}
           loadingAllProjects={loadingAllProjects}
           onLoadAllProjects={loadAllScopeProjects}
+          onSwitchScope={handleSwitchScope}
         />
       </div>
 

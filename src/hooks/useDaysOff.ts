@@ -1,8 +1,24 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { backend } from '@/backend';
 import { toastError } from '@/components/toastStore';
 import type { NewDayOff, DayOff } from '@/types';
 import { sortDaysOff } from '@/utils/daysOff';
+
+function sameDaysOff(a: readonly DayOff[], b: readonly DayOff[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].label !== b[i].label ||
+      a[i].startDate !== b[i].startDate ||
+      a[i].endDate !== b[i].endDate ||
+      a[i].assigneeName !== b[i].assigneeName
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * The team's shared days off calendar. Loaded once, then again whenever the tab becomes visible
@@ -11,14 +27,18 @@ import { sortDaysOff } from '@/utils/daysOff';
 export function useDaysOff() {
   const [entries, setEntries] = useState<DayOff[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
 
   useEffect(() => {
     let cancelled = false;
     let warned = false;
     const load = async () => {
       try {
-        const next = await backend.daysOff.list();
-        if (!cancelled) setEntries(sortDaysOff(next));
+        const next = sortDaysOff(await backend.daysOff.list());
+        if (!cancelled) {
+          setEntries((prev) => (sameDaysOff(prev, next) ? prev : next));
+        }
       } catch (e) {
         if (!cancelled && !warned) {
           warned = true;
@@ -48,16 +68,14 @@ export function useDaysOff() {
 
   /** Removes an entry right away, putting it back if the backend refuses. */
   const remove = useCallback(async (id: string): Promise<void> => {
-    let removed: DayOff | undefined;
-    setEntries((prev) => {
-      removed = prev.find((e) => e.id === id);
-      return prev.filter((e) => e.id !== id);
-    });
+    const removed = entriesRef.current.find((e) => e.id === id);
+    setEntries((prev) => prev.filter((e) => e.id !== id));
     try {
       await backend.daysOff.remove(id);
     } catch (e) {
-      const restore = removed;
-      if (restore) setEntries((prev) => sortDaysOff([...prev, restore]));
+      if (removed) {
+        setEntries((prev) => sortDaysOff([...prev.filter((item) => item.id !== removed.id), removed]));
+      }
       toastError(`Failed to remove entry: ${(e as Error).message}`);
     }
   }, []);

@@ -410,6 +410,21 @@ export default memo(function Header({
           </AnchoredPopover>
         )}
 
+        {exportingFormat && (
+          <span
+            role="status"
+            aria-live="polite"
+            data-testid="export-progress-indicator"
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-bg-hover text-xs text-text-secondary whitespace-nowrap shrink-0"
+          >
+            <span
+              className="inline-block w-3 h-3 border-2 border-text-muted border-t-accent rounded-full animate-spin shrink-0"
+              aria-hidden="true"
+            />
+            <span>Exporting {exportingFormat.toUpperCase()}…</span>
+          </span>
+        )}
+
         {/* Account menu */}
         <div className="relative" ref={accountRef}>
           <button

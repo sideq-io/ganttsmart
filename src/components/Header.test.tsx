@@ -229,8 +229,11 @@ describe('Header account menu export options (happy-dom)', () => {
 
     expect(exportAsPng).toHaveBeenCalledTimes(1);
 
-    // Starting export closes account menu
+    // Starting export closes account menu and shows inline header progress indicator
     expect(container!.querySelector('[role="group"][aria-label="Export options"]')).toBeNull();
+    const indicator = container!.querySelector('[data-testid="export-progress-indicator"]');
+    expect(indicator).not.toBeNull();
+    expect(indicator!.textContent).toContain('Exporting PNG…');
 
     // Reopen account menu while export is in progress
     await act(async () => {
@@ -286,7 +289,8 @@ describe('Header account menu export options (happy-dom)', () => {
       resolvePng!();
     });
 
-    // After completion, exportingFormat is cleared
+    // After completion, exportingFormat and inline header indicator are cleared
+    expect(container!.querySelector('[data-testid="export-progress-indicator"]')).toBeNull();
     expect(collapsedExportBtn.textContent).not.toContain('Exporting PNG…');
     expect(activePngBtn.querySelector('.animate-spin')).toBeNull();
     expect(activePngBtn.disabled).toBe(false);
@@ -325,6 +329,9 @@ describe('Header account menu export options (happy-dom)', () => {
     });
 
     expect(exportAsPdf).toHaveBeenCalledTimes(1);
+    expect(container!.querySelector('[data-testid="export-progress-indicator"]')?.textContent).toContain(
+      'Exporting PDF…',
+    );
 
     // Reopen menu
     await act(async () => {
@@ -341,6 +348,7 @@ describe('Header account menu export options (happy-dom)', () => {
       rejectPdf!(new Error('Canvas tainted'));
     });
 
+    expect(container!.querySelector('[data-testid="export-progress-indicator"]')).toBeNull();
     expect(exportRow.textContent).not.toContain('Exporting PDF…');
     expect(exportRow.querySelector('.animate-spin')).toBeNull();
   });

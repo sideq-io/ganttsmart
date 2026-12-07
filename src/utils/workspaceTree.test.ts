@@ -743,5 +743,68 @@ describe('workspaceTree', () => {
       expect(expandedInSubInit.hiddenInto.has('CORE-1')).toBe(false);
       expect(expandedInSubInit.hiddenInto.get('CORE-2')).toBe('init:init-ops/proj:proj-shared/CORE-1');
     });
+
+    it('marks ongoing projects and initiatives with past startDate and targetDate === null as isDuePlaceholder', () => {
+      const ongoingProj = makeProject({
+        id: 'proj-ongoing',
+        name: 'Ongoing Project',
+        startDate: '2025-01-01',
+        targetDate: null,
+        statusType: 'started',
+        initiativeIds: [],
+      });
+      const ongoingInit = makeInit({
+        id: 'init-ongoing',
+        name: 'Ongoing Initiative',
+        startDate: '2025-01-01',
+        targetDate: null,
+        statusType: 'started',
+      });
+      const initWithChildTarget = makeInit({
+        id: 'init-child-target',
+        name: 'Initiative With Child Target',
+        startDate: '2025-01-01',
+        targetDate: null,
+        statusType: 'started',
+      });
+      const childWithTarget = makeProject({
+        id: 'proj-child-target',
+        name: 'Child Target Project',
+        startDate: '2025-02-01',
+        targetDate: '2025-06-01',
+        initiativeIds: ['init-child-target'],
+      });
+
+      const res = buildWorkspaceTreeRows({
+        activeScope: { kind: 'workspace', id: '' },
+        initiativesById: new Map([
+          [ongoingInit.id, ongoingInit],
+          [initWithChildTarget.id, initWithChildTarget],
+        ]),
+        projectsById: new Map([
+          [ongoingProj.id, ongoingProj],
+          [childWithTarget.id, childWithTarget],
+        ]),
+        tasksByProjectId: new Map(),
+        expandedRowKeys: new Set(),
+        customOrder: [],
+        filters: defaultFilters,
+      });
+
+      const projRow = res.rows.find((r) => r.uuid === 'proj-ongoing');
+      expect(projRow?.isDuePlaceholder).toBe(true);
+      expect(projRow?.isDueImplicit).toBe(true);
+      expect(projRow?.due).toBe('2025-01-01');
+
+      const initRow = res.rows.find((r) => r.uuid === 'init-ongoing');
+      expect(initRow?.isDuePlaceholder).toBe(true);
+      expect(initRow?.isDueImplicit).toBe(true);
+      expect(initRow?.due).toBe('2025-01-01');
+
+      const childTargetInitRow = res.rows.find((r) => r.uuid === 'init-child-target');
+      expect(childTargetInitRow?.isDuePlaceholder).toBeUndefined();
+      expect(childTargetInitRow?.isDueImplicit).toBe(true);
+      expect(childTargetInitRow?.due).toBe('2025-06-01');
+    });
   });
 });

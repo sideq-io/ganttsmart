@@ -137,6 +137,8 @@ export interface GanttRowItem {
   due: string;
   isStartImplicit?: boolean;
   isDueImplicit?: boolean;
+  /** True when a project/initiative has no targetDate and `due` falls back to `startDate` solely to anchor its bar */
+  isDuePlaceholder?: boolean;
   isUnscheduled?: boolean;
   status: string;
   statusType: string;

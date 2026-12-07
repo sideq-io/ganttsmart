@@ -134,6 +134,21 @@ describe('buildNonWorkSpans', () => {
     ]);
   });
 
+  it('matches assigneeName case-insensitively with trimmed whitespace (matching entryAppliesTo)', () => {
+    const padded = [
+      entry({
+        id: 'p-case',
+        label: 'Alex Out',
+        startDate: '2026-11-24',
+        endDate: '2026-11-24',
+        assigneeName: ' Alex ',
+      }),
+    ];
+    expect(buildNonWorkSpans(padded, 'alex', chartStart, 14).map((s) => s.id)).toEqual(['p-case']);
+    expect(buildNonWorkSpans(padded, '  ALEX  ', chartStart, 14).map((s) => s.id)).toEqual(['p-case']);
+    expect(buildNonWorkSpans(padded, 'Sam', chartStart, 14)).toEqual([]);
+  });
+
   it('shows only company days with no assignee, and clamps to the chart end', () => {
     expect(buildNonWorkSpans(entries, undefined, chartStart, 14).map((s) => s.id)).toEqual(['h', 'span']);
     expect(buildNonWorkSpans(entries, 'Sam', chartStart, 3).map((s) => s.id)).toEqual(['span']);

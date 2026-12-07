@@ -338,9 +338,11 @@ function projectToRow(
   let startDate = project.startDate;
   let due = project.targetDate ?? '';
   let isDueImplicit = false;
+  let isDuePlaceholder = false;
   if (!due && startDate) {
     due = startDate;
     isDueImplicit = true;
+    isDuePlaceholder = true;
   }
   if (startDate && due && startDate > due) {
     startDate = due;
@@ -356,6 +358,7 @@ function projectToRow(
     startDate,
     due,
     isDueImplicit: isDueImplicit || undefined,
+    isDuePlaceholder: isDuePlaceholder || undefined,
     isUnscheduled: !due || undefined,
     status: project.status,
     statusType: project.statusType,
@@ -397,10 +400,12 @@ function initiativeToRow(
   let due = init.targetDate ?? span.maxEnd ?? '';
   const isStartImplicit = !init.startDate && Boolean(startDate);
   let isDueImplicit = !init.targetDate && Boolean(due);
+  let isDuePlaceholder = false;
 
   if (!due && startDate) {
     due = startDate;
     isDueImplicit = true;
+    isDuePlaceholder = true;
   }
   if (startDate && due && startDate > due) {
     startDate = due;
@@ -419,6 +424,7 @@ function initiativeToRow(
     due,
     isStartImplicit: isStartImplicit || undefined,
     isDueImplicit: isDueImplicit || undefined,
+    isDuePlaceholder: isDuePlaceholder || undefined,
     isUnscheduled: !due || undefined,
     status: init.status,
     statusType: init.statusType,

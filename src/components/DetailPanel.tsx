@@ -242,12 +242,13 @@ export default function DetailPanel() {
     const currentTask = getDetailPanelTask(taskData.id) ?? taskData;
     const { allowExternalEdits, onToggleExternalEdits } = getDetailPanelExternalEditState();
 
-    const dueDate = new Date(currentTask.due + 'T00:00:00');
+    const parsedDue = currentTask.due ? new Date(currentTask.due + 'T00:00:00') : null;
+    const dueDate = parsedDue && !Number.isNaN(parsedDue.getTime()) ? parsedDue : null;
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    const daysLeft = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
+    const daysLeft = dueDate ? Math.round((dueDate.getTime() - today.getTime()) / 86400000) : 0;
     const isDone = isTaskDone(currentTask);
-    const hasNoDueDate = Boolean(currentTask.isUnscheduledExternal || currentTask.isUnscheduled || !currentTask.due);
+    const hasNoDueDate = Boolean(currentTask.isUnscheduledExternal || currentTask.isUnscheduled || !dueDate);
     const overdue = !isDone && !hasNoDueDate && daysLeft < 0;
     const desc = currentTask.description ? stripMarkdown(currentTask.description) : '';
     const statusDotColor = statusDotColorFor(currentTask.statusType);
@@ -394,6 +395,7 @@ export default function DetailPanel() {
               </div>
               {currentTask.startDate &&
                 !hasNoDueDate &&
+                dueDate &&
                 (() => {
                   const workdays = countWorkdaysInclusive(
                     new Date(currentTask.startDate + 'T00:00:00'),
