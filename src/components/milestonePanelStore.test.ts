@@ -1,10 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Milestone, Task } from '@/types';
 import {
+  cancelPendingMilestoneToDetailTimer,
   closeMilestonePanel,
+  getMilestonePanelEntry,
+  getMilestonePanelExternalEditState,
+  getMilestonePanelIssues,
   mountMilestonePanelHost,
   openMilestonePanel,
+  registerMilestoneDetailTimerCancel,
   registerMilestonePanelHandlers,
+  resetMilestonePanelHost,
+  setMilestonePanelExternalEditState,
+  setMilestonePanelHostErrorHandler,
+  setMilestonePanelMilestoneMap,
+  setMilestonePanelTasks,
+  subscribeMilestonePanelContext,
 } from './milestonePanelStore';
 
 function makeMilestone(id: string): Milestone {
@@ -50,6 +61,12 @@ describe('milestonePanelStore', () => {
 
   afterEach(() => {
     registerMilestonePanelHandlers(null, null);
+    registerMilestoneDetailTimerCancel(null);
+    setMilestonePanelHostErrorHandler(null);
+    setMilestonePanelMilestoneMap([]);
+    setMilestonePanelTasks(null);
+    setMilestonePanelExternalEditState(false);
+    resetMilestonePanelHost();
     closeMilestonePanel();
     while (cleanups.length > 0) {
       cleanups.pop()?.();
@@ -172,5 +189,45 @@ describe('milestonePanelStore', () => {
     expect(open).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledWith(milestone, issues);
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets hostCount and pending item on resetMilestonePanelHost({ failed: true }) and notifies on subsequent opens', () => {
+    trackHost();
+    const errorHandler = vi.fn();
+    setMilestonePanelHostErrorHandler(errorHandler);
+
+    openMilestonePanel(makeMilestone('ms-fail-1'), [makeTask('ENG-1')]);
+    resetMilestonePanelHost({ failed: true });
+
+    const open = vi.fn();
+    registerMilestonePanelHandlers(open, vi.fn());
+    expect(open).not.toHaveBeenCalled();
+
+    resetMilestonePanelHost({ failed: true });
+    openMilestonePanel(makeMilestone('ms-fail-2'), []);
+    expect(errorHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('notifies context subscribers on live milestone, task, and external-edit updates and cancels detail timers', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeMilestonePanelContext(listener);
+    const ms = makeMilestone('ms-live');
+    const task = { ...makeTask('ENG-LIVE'), milestoneId: 'ms-live' };
+
+    setMilestonePanelMilestoneMap([{ milestone: ms, isExternal: true }]);
+    setMilestonePanelTasks([task]);
+    setMilestonePanelExternalEditState(true);
+
+    expect(listener).toHaveBeenCalledTimes(3);
+    expect(getMilestonePanelEntry('ms-live')).toEqual({ milestone: ms, isExternal: true });
+    expect(getMilestonePanelIssues('ms-live')).toEqual([task]);
+    expect(getMilestonePanelExternalEditState()).toEqual({ allowExternalEdits: true });
+
+    const cancelSpy = vi.fn();
+    registerMilestoneDetailTimerCancel(cancelSpy);
+    cancelPendingMilestoneToDetailTimer();
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
   });
 });

@@ -9,7 +9,7 @@ import ErrorBoundary from './ErrorBoundary';
 import FolderBreadcrumb from './FolderBreadcrumb';
 import Legend from './Legend';
 import Logo from './Logo';
-import { toastError, toastSuccess } from './toastStore';
+import { toastError, toastReload, toastSuccess } from './toastStore';
 
 const FeedbackDialog = lazy(() => import('./FeedbackDialog'));
 
@@ -387,7 +387,13 @@ export default memo(function Header({
         </button>
 
         {showFeedbackDialog && (
-          <ErrorBoundary fallback={null}>
+          <ErrorBoundary
+            fallback={null}
+            onError={() => {
+              setShowFeedbackDialog(false);
+              toastReload('Failed to load feedback dialog — reload to get the latest version.');
+            }}
+          >
             <Suspense fallback={null}>
               <FeedbackDialog
                 initialType="feature"

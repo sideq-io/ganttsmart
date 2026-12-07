@@ -342,4 +342,92 @@ describe('DetailPanel', () => {
     expect(container?.textContent).toContain('Child Rollup');
     expect(container?.textContent).toContain('1 of 2 completed (50%)');
   });
+
+  it('shows "No due date" instead of today placeholder for local undated issues (isUnscheduled or empty due)', async () => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const localUnscheduled = makeTask({
+      id: 'ENG-UNSCHED',
+      due: todayStr,
+      startDate: null,
+      isDueImplicit: true,
+      isUnscheduled: true,
+    });
+
+    await act(async () => {
+      openDetailPanel(localUnscheduled);
+    });
+
+    expect(container?.textContent).toContain('No due date');
+    expect(container?.textContent).not.toContain('0d left');
+
+    const emptyDueTask = makeTask({
+      id: 'ENG-EMPTY',
+      due: '',
+      startDate: null,
+    });
+
+    await act(async () => {
+      openDetailPanel(emptyDueTask);
+    });
+
+    expect(container?.textContent).toContain('No due date');
+    expect(container?.textContent).not.toContain('Invalid Date');
+  });
+
+  it('provides dialog semantics, focus entry + return-focus on close, and stops Escape propagation', async () => {
+    const triggerBtn = document.createElement('button');
+    triggerBtn.textContent = 'Trigger';
+    document.body.appendChild(triggerBtn);
+    triggerBtn.focus();
+    expect(document.activeElement).toBe(triggerBtn);
+
+    const parentEscapeSpy = vi.fn();
+    document.addEventListener('keydown', parentEscapeSpy);
+
+    try {
+      await act(async () => {
+        openDetailPanel(makeTask({ id: 'ENG-A11Y' }));
+      });
+
+      const dialog = container?.querySelector('[role="dialog"]') as HTMLElement | null;
+      expect(dialog).not.toBeNull();
+      expect(dialog?.getAttribute('aria-modal')).toBe('true');
+      expect(dialog?.getAttribute('aria-labelledby')).toBe('detail-panel-title');
+      expect(document.activeElement).toBe(dialog);
+
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+
+      // Escape is stopped before bubbling to document bubble listeners (App.tsx)
+      expect(parentEscapeSpy).not.toHaveBeenCalled();
+      // Focus returns to the trigger button
+      expect(document.activeElement).toBe(triggerBtn);
+
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(container?.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      document.removeEventListener('keydown', parentEscapeSpy);
+      triggerBtn.remove();
+    }
+  });
+
+  it('cancels pending requestAnimationFrame on close and unmount', async () => {
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame');
+
+    await act(async () => {
+      openDetailPanel(makeTask({ id: 'ENG-RAF' }));
+    });
+    expect(cancelSpy).not.toHaveBeenCalled();
+
+    // Close before animation frame fires
+    await act(async () => {
+      const closeBtn = container?.querySelector('button[aria-label="Close"]') as HTMLButtonElement | null;
+      closeBtn?.click();
+    });
+    expect(cancelSpy).toHaveBeenCalled();
+    cancelSpy.mockRestore();
+  });
 });

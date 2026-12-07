@@ -30,3 +30,10 @@ export function toastError(message: string, retry?: () => void): void {
 export function toastSuccess(message: string, action?: ToastItem['action']): void {
   toast(message, 'success', action);
 }
+
+export function toastReload(message = 'Failed to load view — a new version may be available.'): void {
+  toast(message, 'error', {
+    label: 'Reload',
+    onClick: () => window.location.reload(),
+  });
+}

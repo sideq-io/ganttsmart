@@ -5,6 +5,8 @@ import {
   mountDetailPanelHost,
   openDetailPanel,
   registerDetailPanelHandlers,
+  resetDetailPanelHost,
+  setDetailPanelHostErrorHandler,
 } from './detailPanelStore';
 import {
   closeMilestonePanel,
@@ -91,6 +93,8 @@ describe('detailPanelStore', () => {
   afterEach(() => {
     registerDetailPanelHandlers(null, null);
     registerMilestonePanelHandlers(null, null);
+    setDetailPanelHostErrorHandler(null);
+    resetDetailPanelHost();
     closeDetailPanel();
     closeMilestonePanel();
     while (cleanups.length > 0) {
@@ -240,5 +244,24 @@ describe('detailPanelStore', () => {
     const openDetail3 = vi.fn();
     registerDetailPanelHandlers(openDetail3, vi.fn());
     expect(openDetail3).not.toHaveBeenCalled();
+  });
+
+  it('resets hostCount and pending item on resetDetailPanelHost({ failed: true }) and notifies on subsequent opens', () => {
+    trackHost();
+    const errorHandler = vi.fn();
+    setDetailPanelHostErrorHandler(errorHandler);
+
+    openDetailPanel(makeTask('ENG-FAIL-1'));
+    resetDetailPanelHost({ failed: true });
+
+    // Buffered item was cleared so registering later does not replay it
+    const open = vi.fn();
+    registerDetailPanelHandlers(open, vi.fn());
+    expect(open).not.toHaveBeenCalled();
+
+    // Mark failed again and verify subsequent openDetailPanel invokes error handler instead of going silently dead
+    resetDetailPanelHost({ failed: true });
+    openDetailPanel(makeTask('ENG-FAIL-2'));
+    expect(errorHandler).toHaveBeenCalledTimes(1);
   });
 });

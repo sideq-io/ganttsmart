@@ -1570,6 +1570,10 @@ describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187
       );
       const taskDateInput = host.querySelector('input[type="date"]') as HTMLInputElement | null;
       expect(taskDateInput?.disabled).toBe(true);
+      const scheduleBtn = Array.from(host.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Schedule',
+      ) as HTMLButtonElement | undefined;
+      expect(scheduleBtn?.disabled).toBe(true);
     } finally {
       await act(async () => {
         root.unmount();
@@ -1577,5 +1581,73 @@ describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187
       host.remove();
       (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
     }
+  });
+
+  it('disables external unscheduled Schedule button in non-project scope when allowExternalEdits is false', () => {
+    const extUnsched = makeTask({
+      id: 'EXT-INIT-U1',
+      uuid: 'u-ext-init-u1',
+      title: 'External initiative unscheduled task',
+      due: '',
+      startDate: null,
+      isExternal: true,
+      isUnscheduledExternal: true,
+      projectId: 'proj-ext',
+      projectName: 'Controls',
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, {
+        tasks: [],
+        unscheduledTasks: [],
+        externalUnscheduledTasks: [extUnsched],
+        milestones: [],
+        loading: false,
+        error: '',
+        dayWidth: 2,
+        timeScale: 'month',
+        activeScope: { kind: 'initiative', id: 'init-1' },
+        allowExternalEdits: false,
+        onReschedule: vi.fn(),
+        onRescheduleRow: vi.fn(),
+        rows: [
+          {
+            rowKey: 'proj:p-1',
+            kind: 'project',
+            id: 'PROJ',
+            uuid: 'p-1',
+            title: 'Alpha Project',
+            description: '',
+            startDate: '2026-05-01',
+            due: '2026-06-01',
+            status: 'Active',
+            statusType: 'started',
+            priorityVal: 1,
+            priority: 'Urgent',
+            assignee: 'Alice',
+            assigneeId: 'u-1',
+            url: '',
+            depth: 0,
+            childCount: 0,
+            isExpandable: false,
+            isExpanded: false,
+            teamId: '',
+            projectId: 'p-1',
+            projectName: 'Alpha Project',
+            blocks: [],
+            blockedBy: [],
+            progress: 0,
+            totalChildren: 0,
+            completedChildren: 0,
+          },
+        ],
+        unscheduledRows: [],
+      }),
+    );
+
+    expect(html).toContain('EXT-INIT-U1');
+    const scheduleBtnMatch = html.match(/<button[^>]*title="Set due date"[^>]*>/);
+    expect(scheduleBtnMatch).not.toBeNull();
+    expect(scheduleBtnMatch![0]).toContain('disabled=""');
   });
 });

@@ -92,7 +92,7 @@ interface Props {
   ) => Promise<{ added: string[]; failed: Array<{ id: string; reason: string }> }>;
   onRemoveRelation?: (sourceTaskId: string, targetTaskId: string) => Promise<void>;
   onReorder?: (draggedUuid: string, targetUuid: string, placeAfter: boolean) => void;
-  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<void>;
+  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<boolean | void>;
   dateFrom?: string;
   dateTo?: string;
   externalTasksForViolations?: Task[];
@@ -818,6 +818,8 @@ export default function GanttChart({
     : unscheduledProjectGroups.length === 1
       ? unscheduledProjectGroups[0].unscheduledMilestones
       : unscheduledMilestones;
+  const ungroupedIsExternalMilestone =
+    isProjectScope && unscheduledProjectGroups.length === 1 && !unscheduledProjectGroups[0].isPrimary;
   const canEditSingleUngroupedExternal =
     !isProjectScope ||
     unscheduledProjectGroups.length !== 1 ||
@@ -1066,8 +1068,10 @@ export default function GanttChart({
   // Issues per milestone — powers the drawer's progress bar and issue list
   const issuesByMilestone = useMemo(() => {
     const map = new Map<string, Task[]>();
+    const seen = new Set<string>();
     for (const t of [...(milestoneTasks ?? tasks), ...allUnscheduledTasks]) {
-      if (!t.milestoneId) continue;
+      if (!t.milestoneId || seen.has(t.uuid)) continue;
+      seen.add(t.uuid);
       if (!map.has(t.milestoneId)) map.set(t.milestoneId, []);
       map.get(t.milestoneId)!.push(t);
     }
@@ -1100,7 +1104,12 @@ export default function GanttChart({
 
   // Drag a milestone horizontally to reschedule it; a click without movement opens the drawer.
   const handleMilestoneMouseDown = useCallback(
-    (e: React.MouseEvent, milestone: ClassifiedMilestone & { dayOffset: number }, allowDrag = true) => {
+    (
+      e: React.MouseEvent,
+      milestone: ClassifiedMilestone & { dayOffset: number },
+      allowDrag = true,
+      isExternal = false,
+    ) => {
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
@@ -1109,7 +1118,7 @@ export default function GanttChart({
 
       // Read-only (no update handler or non-editable external milestone): click still opens the drawer, no dragging.
       if (!onUpdateMilestoneDate || !allowDrag) {
-        openMilestonePanel(milestone, issues);
+        openMilestonePanel(milestone, issues, { isExternal });
         return;
       }
 
@@ -1137,7 +1146,7 @@ export default function GanttChart({
 
         // No movement → treat as a click and open the drawer
         if (!ref.didDrag) {
-          openMilestonePanel(milestone, issues);
+          openMilestonePanel(milestone, issues, { isExternal });
           return;
         }
 
@@ -1158,8 +1167,8 @@ export default function GanttChart({
   );
 
   const handleMilestoneClick = useCallback(
-    (milestone: ClassifiedMilestone) => {
-      openMilestonePanel(milestone, issuesByMilestone.get(milestone.id) || []);
+    (milestone: ClassifiedMilestone, isExternal = false) => {
+      openMilestonePanel(milestone, issuesByMilestone.get(milestone.id) || [], { isExternal });
     },
     [issuesByMilestone],
   );
@@ -1388,6 +1397,7 @@ export default function GanttChart({
                         onUpdateMilestoneDate={
                           group.isPrimary || allowExternalEdits ? onUpdateMilestoneDate : undefined
                         }
+                        isExternal={!group.isPrimary}
                         expanded
                       />
                     </div>
@@ -1407,6 +1417,7 @@ export default function GanttChart({
                     rows={unifiedUnscheduledRows}
                     onReschedule={ungroupedTaskRescheduleHandler}
                     onRescheduleRow={onRescheduleRow}
+                    allowExternalEdits={allowExternalEdits}
                     expanded
                   />
                 </div>
@@ -1419,6 +1430,7 @@ export default function GanttChart({
                   <UnscheduledMilestoneList
                     milestones={ungroupedUnscheduledMilestones}
                     onUpdateMilestoneDate={ungroupedMilestoneDateHandler}
+                    isExternal={ungroupedIsExternalMilestone}
                     expanded
                   />
                 </div>
@@ -1434,6 +1446,7 @@ export default function GanttChart({
     items: Array<ClassifiedMilestone & { dayOffset: number }>,
     lanes: Map<string, 0 | 1>,
     canDrag: boolean,
+    isExternal = false,
   ) =>
     items.map((m) => {
       const dragging = milestoneDrag?.id === m.id;
@@ -1473,11 +1486,11 @@ export default function GanttChart({
             className={`absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-accent rounded ${
               canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
             }`}
-            onMouseDown={(e) => handleMilestoneMouseDown(e, m, canDrag)}
+            onMouseDown={(e) => handleMilestoneMouseDown(e, m, canDrag, isExternal)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                openMilestonePanel(m, issuesByMilestone.get(m.id) || []);
+                openMilestonePanel(m, issuesByMilestone.get(m.id) || [], { isExternal });
               }
             }}
             title={tooltip}
@@ -1505,7 +1518,7 @@ export default function GanttChart({
                   ? 'font-normal italic text-text-secondary hover:text-accent transition-colors'
                   : 'font-medium text-text-primary hover:text-accent transition-colors'
             }`}
-            onMouseDown={(e) => handleMilestoneMouseDown(e, m, canDrag)}
+            onMouseDown={(e) => handleMilestoneMouseDown(e, m, canDrag, isExternal)}
             title={tooltip}
           >
             {labelText}
@@ -1677,6 +1690,7 @@ export default function GanttChart({
                           onUpdateMilestoneDate={
                             group.isPrimary || allowExternalEdits ? onUpdateMilestoneDate : undefined
                           }
+                          isExternal={!group.isPrimary}
                         />
                       </div>
                     )}
@@ -1694,6 +1708,7 @@ export default function GanttChart({
                         rows={unifiedUnscheduledRows}
                         onReschedule={ungroupedTaskRescheduleHandler}
                         onRescheduleRow={onRescheduleRow}
+                        allowExternalEdits={allowExternalEdits}
                       />
                     </div>
                   )}
@@ -1705,6 +1720,7 @@ export default function GanttChart({
                       <UnscheduledMilestoneList
                         milestones={ungroupedUnscheduledMilestones}
                         onUpdateMilestoneDate={ungroupedMilestoneDateHandler}
+                        isExternal={ungroupedIsExternalMilestone}
                       />
                     </div>
                   )}
@@ -2005,6 +2021,7 @@ export default function GanttChart({
                                 groupMilestonesInRange,
                                 groupLanes,
                                 Boolean(onUpdateMilestoneDate) && allowExternalEdits,
+                                true,
                               )}
                             </div>
                           </td>
@@ -2280,6 +2297,7 @@ export default function GanttChart({
                             groupMilestonesInRange,
                             groupLanes,
                             Boolean(onUpdateMilestoneDate) && (group.isPrimary || allowExternalEdits),
+                            !group.isPrimary,
                           )}
                         </div>
                       </td>
@@ -2379,12 +2397,14 @@ function UnscheduledList({
   rows,
   onReschedule,
   onRescheduleRow,
+  allowExternalEdits = false,
   expanded,
 }: {
   tasks: Task[];
   rows?: GanttRowItem[];
   onReschedule?: (taskUuid: string, newDueDate: string) => Promise<void>;
   onRescheduleRow?: (row: GanttRowItem, newDueDate: string) => Promise<void>;
+  allowExternalEdits?: boolean;
   expanded?: boolean;
 }) {
   const todayStr = (() => {
@@ -2402,6 +2422,7 @@ function UnscheduledList({
     priority: string;
     priorityVal: number;
     kindLabel?: string;
+    isExternal?: boolean;
     row?: GanttRowItem;
   }> = [
     ...(rows ?? []).map((r) => ({
@@ -2414,6 +2435,7 @@ function UnscheduledList({
       priority: r.priority,
       priorityVal: r.priorityVal,
       kindLabel: r.kind === 'initiative' ? 'Initiative' : r.kind === 'project' ? 'Project' : undefined,
+      isExternal: r.isExternal,
       row: r,
     })),
     ...tasks.map((t) => ({
@@ -2425,25 +2447,31 @@ function UnscheduledList({
       status: t.status,
       priority: t.priority,
       priorityVal: t.priorityVal,
+      isExternal: t.isExternal,
     })),
   ];
 
   return (
     <div className={`grid gap-2 ${expanded ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'}`}>
-      {items.map((item) => (
-        <UnscheduledRow
-          key={item.key}
-          item={item}
-          todayStr={todayStr}
-          onSchedule={
-            item.row && onRescheduleRow
-              ? (date) => onRescheduleRow(item.row!, date)
-              : onReschedule
-                ? (date) => onReschedule(item.uuid, date)
-                : undefined
-          }
-        />
-      ))}
+      {items.map((item) => {
+        const isLockedExternal = Boolean(item.isExternal && !allowExternalEdits);
+        return (
+          <UnscheduledRow
+            key={item.key}
+            item={item}
+            todayStr={todayStr}
+            onSchedule={
+              isLockedExternal
+                ? undefined
+                : item.row && onRescheduleRow
+                  ? (date) => onRescheduleRow(item.row!, date)
+                  : onReschedule
+                    ? (date) => onReschedule(item.uuid, date)
+                    : undefined
+            }
+          />
+        );
+      })}
     </div>
   );
 }
@@ -2530,10 +2558,12 @@ function UnscheduledRow({
 function UnscheduledMilestoneList({
   milestones,
   onUpdateMilestoneDate,
+  isExternal = false,
   expanded,
 }: {
   milestones: Milestone[];
-  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<void>;
+  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<boolean | void>;
+  isExternal?: boolean;
   expanded?: boolean;
 }) {
   const todayStr = (() => {
@@ -2549,6 +2579,7 @@ function UnscheduledMilestoneList({
           milestone={m}
           todayStr={todayStr}
           onUpdateMilestoneDate={onUpdateMilestoneDate}
+          isExternal={isExternal}
         />
       ))}
     </div>
@@ -2559,10 +2590,12 @@ function UnscheduledMilestoneRow({
   milestone,
   todayStr,
   onUpdateMilestoneDate,
+  isExternal = false,
 }: {
   milestone: Milestone;
   todayStr: string;
-  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<void>;
+  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<boolean | void>;
+  isExternal?: boolean;
 }) {
   const [date, setDate] = useState(todayStr);
   const [busy, setBusy] = useState(false);
@@ -2591,7 +2624,7 @@ function UnscheduledMilestoneRow({
       />
       <button
         type="button"
-        onClick={() => openMilestonePanel(milestone, [])}
+        onClick={() => openMilestonePanel(milestone, [], { isExternal })}
         className="min-w-0 flex-1 text-left cursor-pointer group"
         title="Open milestone details"
       >

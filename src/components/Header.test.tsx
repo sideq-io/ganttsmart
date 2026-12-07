@@ -5,10 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InitiativeNode, ProjectNode } from '@/types';
 import Header from './Header';
 import { exportAsPng, exportAsPdf } from '@/utils/export';
+import { registerToastHandler } from './toastStore';
+
+let failFeedbackDialogLoad = false;
 
 vi.mock('@/utils/export', () => ({
   exportAsPng: vi.fn(),
   exportAsPdf: vi.fn(),
+}));
+
+vi.mock('./FeedbackDialog', () => ({
+  default: function MockFeedbackDialog() {
+    if (failFeedbackDialogLoad) {
+      throw new Error('Failed to fetch dynamically imported module');
+    }
+    return <div data-testid="mock-feedback-dialog">Feedback Dialog</div>;
+  },
 }));
 
 const sampleInitiatives: InitiativeNode[] = [
@@ -535,6 +547,48 @@ describe('Header scope and FolderBreadcrumb integration (IT-185)', () => {
     });
 
     expect(container!.querySelector('button[aria-label="Add to Linear"]')).toBeNull();
+  });
+
+  it('recovers from lazy FeedbackDialog errors by resetting open state and firing a reload toast', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const toasts: Array<{ message: string; type: string; actionLabel?: string }> = [];
+    registerToastHandler((t) => {
+      toasts.push({ message: t.message, type: t.type, actionLabel: t.action?.label });
+    });
+    failFeedbackDialogLoad = true;
+
+    try {
+      await act(async () => {
+        root!.render(<Header {...headerProps} />);
+      });
+
+      const feedbackBtn = container!.querySelector<HTMLButtonElement>('button[aria-label="Feedback"]')!;
+      expect(feedbackBtn).not.toBeNull();
+
+      // First click triggers chunk/render failure -> toast shown, showFeedbackDialog reset to false
+      await act(async () => {
+        feedbackBtn.click();
+        await Promise.resolve();
+      });
+
+      expect(toasts).toHaveLength(1);
+      expect(toasts[0].type).toBe('error');
+      expect(toasts[0].actionLabel).toBe('Reload');
+      expect(container!.querySelector('[data-testid="mock-feedback-dialog"]')).toBeNull();
+
+      // Second click retries instead of staying silently dead
+      failFeedbackDialogLoad = false;
+      await act(async () => {
+        feedbackBtn.click();
+        await Promise.resolve();
+      });
+
+      expect(container!.querySelector('[data-testid="mock-feedback-dialog"]')).not.toBeNull();
+    } finally {
+      failFeedbackDialogLoad = false;
+      registerToastHandler(null);
+      consoleErrorSpy.mockRestore();
+    }
   });
 });
 

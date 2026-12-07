@@ -32,6 +32,8 @@ export interface Task {
   projectName?: string | null;
   /** True when rendered as a cross-project dependency ghost row */
   isExternal?: boolean;
+  /** True when a local issue has neither an explicit due date nor a project targetDate */
+  isUnscheduled?: boolean;
   /** True when an external dependency has no explicit due date or project targetDate */
   isUnscheduledExternal?: boolean;
 }

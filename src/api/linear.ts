@@ -1587,10 +1587,10 @@ export async function fetchIssues(
       tasks.push(mapNode(n, eff.date, eff.isImplicit));
     } else {
       // No date — show as unscheduled with a placeholder due date (today) so consumers
-      // that need `due` can render. UI treats these specially via isDueImplicit.
+      // that need `due` can render. UI treats these specially via isDueImplicit & isUnscheduled.
       const today = new Date();
       const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-      unscheduledTasks.push(mapNode(n, todayStr, true));
+      unscheduledTasks.push({ ...mapNode(n, todayStr, true), isUnscheduled: true });
     }
   }
 
@@ -1797,6 +1797,7 @@ export async function fetchIssueByIdentifier(
   const projectTargetDate = node.project?.targetDate ?? null;
   const due = schedule.dueDate || projectTargetDate || todayStr;
   const isDueImplicit = !schedule.dueDate;
+  const isUnscheduled = isLocal && !schedule.dueDate && !projectTargetDate;
   const isUnscheduledExternal = !isLocal && !schedule.dueDate && !projectTargetDate;
   const priorityVal = typeof node.priority === 'number' ? node.priority : 0;
 
@@ -1827,6 +1828,7 @@ export async function fetchIssueByIdentifier(
     projectId: node.project?.id ?? null,
     projectName: node.project?.name || (isLocal ? '' : 'No Project'),
     isExternal: isLocal ? undefined : true,
+    ...(isUnscheduled ? { isUnscheduled: true } : {}),
     isUnscheduledExternal: isUnscheduledExternal || undefined,
   };
 

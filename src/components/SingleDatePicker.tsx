@@ -16,6 +16,9 @@ interface Props {
   maxDate?: string | null;
   /** Disables dates strictly before this YYYY-MM-DD */
   minDate?: string | null;
+  disabled?: boolean;
+  ariaLabel?: string;
+  popoverLabel?: string;
   onChange: (isoDate: string) => void;
   onClear?: () => void;
   children: ReactNode;
@@ -38,6 +41,9 @@ export default function SingleDatePicker({
   color,
   maxDate,
   minDate,
+  disabled = false,
+  ariaLabel,
+  popoverLabel: popoverLabelOverride,
   onChange,
   onClear,
   children,
@@ -63,12 +69,13 @@ export default function SingleDatePicker({
   const isDue = kind === 'due';
   const attrKind = cellAttr ?? kind;
   const triggerLabel =
-    cellAttr === 'duration'
+    ariaLabel ??
+    (cellAttr === 'duration'
       ? `Set start date to calculate duration for ${taskId}`
       : isDue
         ? `Edit due date for ${taskId}`
-        : `Edit start date for ${taskId}`;
-  const popoverLabel = isDue ? `Due date for ${taskId}` : `Start date for ${taskId}`;
+        : `Edit start date for ${taskId}`);
+  const popoverLabel = popoverLabelOverride ?? (isDue ? `Due date for ${taskId}` : `Start date for ${taskId}`);
   const popoverKind = isDue ? 'due-date' : 'start-date';
   const triggerTitle = title.includes('click to')
     ? title
@@ -81,6 +88,7 @@ export default function SingleDatePicker({
       <button
         ref={triggerRef}
         type="button"
+        disabled={disabled}
         data-due-cell={attrKind === 'due' ? taskId : undefined}
         data-start-cell={attrKind === 'start' ? taskId : undefined}
         data-duration-cell={attrKind === 'duration' ? taskId : undefined}
@@ -91,12 +99,13 @@ export default function SingleDatePicker({
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();
+          if (disabled) return;
           setOpen((o) => !o);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
         }}
-        className="-mx-1.5 px-1.5 py-0.5 rounded text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap bg-transparent border-0 cursor-pointer hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="-mx-1.5 px-1.5 py-0.5 rounded text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap bg-transparent border-0 cursor-pointer hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 disabled:cursor-not-allowed"
         style={color ? { color } : undefined}
       >
         {children}

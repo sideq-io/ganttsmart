@@ -8,13 +8,15 @@ import LinearConnect from '@/components/LinearConnect';
 import Onboarding from '@/components/Onboarding';
 import SessionExpired from '@/components/SessionExpired';
 import ToastContainer from '@/components/Toast';
-import { toastError, toastSuccess } from '@/components/toastStore';
+import { toastError, toastReload, toastSuccess } from '@/components/toastStore';
 import {
   closeDetailPanel,
   mountDetailPanelHost,
   openDetailPanel,
+  resetDetailPanelHost,
   setDetailPanelExternalEditState,
   setDetailPanelDaysOff,
+  setDetailPanelHostErrorHandler,
   setDetailPanelInitiativeMap,
   setDetailPanelProjectMap,
   setDetailPanelProjectSelectHandler,
@@ -25,7 +27,12 @@ import {
 import {
   closeMilestonePanel,
   mountMilestonePanelHost,
+  resetMilestonePanelHost,
   setMilestoneDateHandler,
+  setMilestonePanelExternalEditState,
+  setMilestonePanelHostErrorHandler,
+  setMilestonePanelMilestoneMap,
+  setMilestonePanelTasks,
 } from '@/components/milestonePanelStore';
 import { classifyMilestones } from '@/utils/milestones';
 import { fetchViewer } from '@/api/linear';
@@ -110,6 +117,7 @@ function GanttView({
     rows,
     unscheduledRows,
     hiddenInto,
+    memberProjectIds,
     unloadedProjectIds,
     loadedPrimaryTasks,
     loadingAllProjects,
@@ -365,6 +373,18 @@ function GanttView({
   // Register host mounts for lazy DetailPanel and MilestonePanel so clicks before chunk load are buffered
   useEffect(() => mountDetailPanelHost(), []);
   useEffect(() => mountMilestonePanelHost(), []);
+  useEffect(() => {
+    setDetailPanelHostErrorHandler(() =>
+      toastReload('Failed to load detail panel — reload to get the latest version.'),
+    );
+    setMilestonePanelHostErrorHandler(() =>
+      toastReload('Failed to load milestone panel — reload to get the latest version.'),
+    );
+    return () => {
+      setDetailPanelHostErrorHandler(null);
+      setMilestonePanelHostErrorHandler(null);
+    };
+  }, []);
 
   // Register the remove handler for DetailPanel's × buttons
   useEffect(() => {
@@ -401,6 +421,67 @@ function GanttView({
     [milestones, tasks, unscheduledTasks, projectTargetDate],
   );
 
+  const milestoneTasks = useMemo(
+    () => (externalTasks.length > 0 ? [...tasks, ...externalTasks] : tasks),
+    [tasks, externalTasks],
+  );
+
+  useEffect(() => {
+    setMilestonePanelTasks(allKnownTasks);
+    return () => setMilestonePanelTasks(null);
+  }, [allKnownTasks]);
+
+  useEffect(() => {
+    const entries: Array<{ milestone: (typeof milestones)[number]; isExternal: boolean }> = [];
+    for (const proj of projectNodes) {
+      const isExternal = activeScope.kind === 'project' ? proj.id !== activeScope.id : !memberProjectIds.has(proj.id);
+      if (proj.milestones.length === 0) continue;
+      const projTasks = allKnownTasks.filter(
+        (t) => !t.isUnscheduled && !t.isUnscheduledExternal && t.projectId === proj.id,
+      );
+      const projUnscheduled = allKnownTasks.filter(
+        (t) => (t.isUnscheduled || t.isUnscheduledExternal) && t.projectId === proj.id,
+      );
+      const classified = classifyMilestones({
+        milestones: proj.milestones,
+        tasks: projTasks,
+        unscheduledTasks: projUnscheduled,
+        projectTargetDate: proj.targetDate,
+      });
+      for (const m of classified.scheduled) entries.push({ milestone: m, isExternal });
+      for (const m of classified.unscheduled) entries.push({ milestone: m, isExternal });
+    }
+    for (const ep of externalProjects) {
+      if (ep.milestones.length === 0) continue;
+      const epTasks = externalTasks.filter((t) => t.projectId === ep.id);
+      const epUnscheduled = externalUnscheduledTasks.filter((t) => t.projectId === ep.id);
+      const classified = classifyMilestones({
+        milestones: ep.milestones,
+        tasks: epTasks,
+        unscheduledTasks: epUnscheduled,
+        projectTargetDate: ep.targetDate,
+      });
+      for (const m of classified.scheduled) entries.push({ milestone: m, isExternal: true });
+      for (const m of classified.unscheduled) entries.push({ milestone: m, isExternal: true });
+    }
+    if (activeScope.kind === 'project') {
+      for (const m of classifiedMilestones.scheduled) entries.push({ milestone: m, isExternal: false });
+      for (const m of classifiedMilestones.unscheduled) entries.push({ milestone: m, isExternal: false });
+    }
+    setMilestonePanelMilestoneMap(entries);
+    return () => setMilestonePanelMilestoneMap([]);
+  }, [
+    projectNodes,
+    activeScope.kind,
+    activeScope.id,
+    memberProjectIds,
+    allKnownTasks,
+    externalProjects,
+    externalTasks,
+    externalUnscheduledTasks,
+    classifiedMilestones,
+  ]);
+
   const statusTypeByStatus = useMemo(() => {
     const map = new Map<string, string>();
     for (const t of allKnownTasks) {
@@ -432,7 +513,11 @@ function GanttView({
 
   useEffect(() => {
     setDetailPanelExternalEditState(allowExternalEdits, setAllowExternalEdits);
-    return () => setDetailPanelExternalEditState(false, null);
+    setMilestonePanelExternalEditState(allowExternalEdits);
+    return () => {
+      setDetailPanelExternalEditState(false, null);
+      setMilestonePanelExternalEditState(false);
+    };
   }, [allowExternalEdits, setAllowExternalEdits]);
 
   // Keyboard shortcuts
@@ -523,7 +608,7 @@ function GanttView({
           tasks={ganttTasks}
           unscheduledTasks={unscheduledTasks}
           milestones={milestones}
-          milestoneTasks={tasks}
+          milestoneTasks={milestoneTasks}
           projectId={selectedProjectId}
           projectName={projectName}
           projectStartDate={projectStartDate}
@@ -575,18 +660,36 @@ function GanttView({
         />
       </div>
 
-      <ErrorBoundary fallback={null}>
+      <ErrorBoundary
+        fallback={null}
+        onError={() => {
+          resetDetailPanelHost({ failed: true });
+          toastReload('Failed to load detail panel — reload to get the latest version.');
+        }}
+      >
         <Suspense fallback={null}>
           <DetailPanel />
         </Suspense>
       </ErrorBoundary>
-      <ErrorBoundary fallback={null}>
+      <ErrorBoundary
+        fallback={null}
+        onError={() => {
+          resetMilestonePanelHost({ failed: true });
+          toastReload('Failed to load milestone panel — reload to get the latest version.');
+        }}
+      >
         <Suspense fallback={null}>
           <MilestonePanel />
         </Suspense>
       </ErrorBoundary>
       {showDaysOff && (
-        <ErrorBoundary fallback={null}>
+        <ErrorBoundary
+          fallback={null}
+          onError={() => {
+            setShowDaysOff(false);
+            toastReload('Failed to load Days Off dialog — reload to get the latest version.');
+          }}
+        >
           <Suspense fallback={null}>
             <DaysOffDialog
               entries={daysOff.entries}

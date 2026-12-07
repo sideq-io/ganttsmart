@@ -1,11 +1,13 @@
 import type { ActiveScope, DayOff, DetailPanelItem, InitiativeNode, ProjectNode, Task } from '@/types';
-import { clearPendingMilestonePanelOpen } from './milestonePanelStore';
+import { cancelPendingMilestoneToDetailTimer, clearPendingMilestonePanelOpen } from './milestonePanelStore';
 
 export type { DetailPanelItem };
 
 let globalOpenPanel: ((item: DetailPanelItem) => void) | null = null;
 let globalClosePanel: (() => void) | null = null;
 let hostCount = 0;
+let hostFailed = false;
+let globalHostErrorHandler: (() => void) | null = null;
 let pendingOpenItem: DetailPanelItem | null = null;
 let globalRemoveRelation: ((sourceId: string, targetId: string) => Promise<void>) | null = null;
 let globalTaskMap: Map<string, Task> = new Map();
@@ -29,6 +31,7 @@ export function subscribeDetailPanelContext(listener: () => void): () => void {
 
 export function mountDetailPanelHost(): () => void {
   hostCount += 1;
+  hostFailed = false;
   let mounted = true;
   return () => {
     if (!mounted) return;
@@ -40,12 +43,27 @@ export function mountDetailPanelHost(): () => void {
   };
 }
 
+export function resetDetailPanelHost(options?: { failed?: boolean }): void {
+  hostCount = 0;
+  pendingOpenItem = null;
+  globalOpenPanel = null;
+  globalClosePanel = null;
+  hostFailed = Boolean(options?.failed);
+}
+
+export function setDetailPanelHostErrorHandler(handler: (() => void) | null): void {
+  globalHostErrorHandler = handler;
+}
+
 export function registerDetailPanelHandlers(
   open: ((item: DetailPanelItem) => void) | null,
   close: (() => void) | null,
 ): void {
   globalOpenPanel = open;
   globalClosePanel = close;
+  if (open) {
+    hostFailed = false;
+  }
   if (open && pendingOpenItem) {
     const queued = pendingOpenItem;
     pendingOpenItem = null;
@@ -154,10 +172,13 @@ export function clearPendingDetailPanelOpen(): void {
 export function openDetailPanel(target: Task | DetailPanelItem): void {
   const item: DetailPanelItem = 'kind' in target && 'data' in target ? target : { kind: 'issue', data: target };
   clearPendingMilestonePanelOpen();
+  cancelPendingMilestoneToDetailTimer();
   if (globalOpenPanel) {
     globalOpenPanel(item);
   } else if (hostCount > 0) {
     pendingOpenItem = item;
+  } else if (hostFailed) {
+    globalHostErrorHandler?.();
   }
 }
 

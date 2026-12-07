@@ -411,6 +411,8 @@ export function useLinearData(
   );
 
   const activeLoaded = selectedProjectId ? tasksByProjectId.get(selectedProjectId) : undefined;
+  const memberProjectIdsRef = useRef(treeResult.memberProjectIds);
+  memberProjectIdsRef.current = treeResult.memberProjectIds;
 
   const externalProjects = useMemo(() => {
     if (activeScope.kind === 'project') {
@@ -1635,7 +1637,7 @@ export function useLinearData(
           let nextUnscheduled = loaded.unscheduledTasks;
           if (promoteUnscheduled && loaded.unscheduledTasks.some((t) => t.uuid === taskUuid)) {
             const orig = loaded.unscheduledTasks.find((t) => t.uuid === taskUuid)!;
-            const promoted = { ...apply(orig) };
+            const promoted = { ...apply(orig), isUnscheduled: undefined };
             nextUnscheduled = loaded.unscheduledTasks.filter((t) => t.uuid !== taskUuid);
             if (!nextTasks.some((t) => t.uuid === taskUuid)) {
               nextTasks = [...nextTasks, promoted];
@@ -2407,11 +2409,11 @@ export function useLinearData(
     [updateAllCachedTasks, pushUndoCommand, executeUndo],
   );
 
-  // Optimistic milestone move (works across single-project and multi-project initiative views)
+  // Optimistic milestone move (works across primary and external projects)
   const updateMilestoneDate = useCallback(
-    async (milestoneId: string, newTargetDate: string) => {
+    async (milestoneId: string, newTargetDate: string): Promise<boolean> => {
       const token = linearTokenRef.current;
-      if (!token) return;
+      if (!token) return false;
 
       let ownerProjectId: string | null = null;
       let milestone: Milestone | undefined;
@@ -2423,7 +2425,28 @@ export function useLinearData(
           break;
         }
       }
-      if (!ownerProjectId || !milestone) return;
+      if (!ownerProjectId || !milestone) {
+        for (const loaded of tasksByProjectIdRef.current.values()) {
+          for (const ep of loaded.externalProjects ?? []) {
+            const m = ep.milestones.find((item) => item.id === milestoneId);
+            if (m) {
+              ownerProjectId = ep.id;
+              milestone = m;
+              break;
+            }
+          }
+          if (ownerProjectId && milestone) break;
+        }
+      }
+      if (!ownerProjectId || !milestone) return false;
+
+      const scope = activeScopeRef.current;
+      const isExternalMilestone =
+        scope.kind === 'project' ? ownerProjectId !== scope.id : !memberProjectIdsRef.current.has(ownerProjectId);
+      if (isExternalMilestone && !allowExternalEdits) {
+        toast('Unlock "Edit external" to modify cross-project milestones', 'info');
+        return false;
+      }
 
       const existingBase = pendingMilestoneBasesRef.current.get(milestoneId);
       const prevTargetDate = existingBase ? existingBase.prevTargetDate : milestone.targetDate;
@@ -2432,13 +2455,30 @@ export function useLinearData(
       const setLocalMilestone = (targetDate: string | null) => {
         setProjectsById((prev) => {
           const cur = prev.get(ownerProjectId!);
-          if (!cur) return prev;
+          if (!cur || !cur.milestones.some((m) => m.id === milestoneId)) return prev;
           const next = new Map(prev);
           next.set(ownerProjectId!, {
             ...cur,
             milestones: cur.milestones.map((m) => (m.id === milestoneId ? { ...m, targetDate } : m)),
           });
           return next;
+        });
+        updateAllCachedTasks((loaded) => {
+          const extProjs = loaded.externalProjects;
+          if (!extProjs || !extProjs.some((ep) => ep.milestones.some((m) => m.id === milestoneId))) {
+            return loaded;
+          }
+          return {
+            ...loaded,
+            externalProjects: extProjs.map((ep) =>
+              ep.milestones.some((m) => m.id === milestoneId)
+                ? {
+                    ...ep,
+                    milestones: ep.milestones.map((m) => (m.id === milestoneId ? { ...m, targetDate } : m)),
+                  }
+                : ep,
+            ),
+          };
         });
       };
 
@@ -2452,7 +2492,7 @@ export function useLinearData(
         if (pendingMilestoneBasesRef.current.get(milestoneId)?.token === opToken) {
           pendingMilestoneBasesRef.current.delete(milestoneId);
         }
-        if (scopeKeyString(activeScopeRef.current) !== originScopeKey) return;
+        if (scopeKeyString(activeScopeRef.current) !== originScopeKey) return false;
         const undoId = nextUndoId();
         pushUndoCommand({
           id: undoId,
@@ -2466,8 +2506,9 @@ export function useLinearData(
           label: 'Undo',
           onClick: () => void executeUndo(undoId),
         });
+        return true;
       } catch (e) {
-        if (e instanceof DebounceCancelled) return;
+        if (e instanceof DebounceCancelled) return false;
         if (pendingMilestoneBasesRef.current.get(milestoneId)?.token === opToken) {
           pendingMilestoneBasesRef.current.delete(milestoneId);
         }
@@ -2477,13 +2518,16 @@ export function useLinearData(
           toastError('Linear session expired. Reconnecting...');
           onAuthErrorRef.current?.();
         } else {
-          toastError(`Failed to move milestone: ${msg}`, () => updateMilestoneDate(milestoneId, newTargetDate));
+          toastError(`Failed to move milestone: ${msg}`, () => {
+            void updateMilestoneDate(milestoneId, newTargetDate);
+          });
         }
+        return false;
       } finally {
         pendingMutations.current--;
       }
     },
-    [pushUndoCommand, executeUndo],
+    [allowExternalEdits, updateAllCachedTasks, pushUndoCommand, executeUndo],
   );
 
   const editTaskField = useCallback(

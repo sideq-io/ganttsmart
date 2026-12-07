@@ -3487,6 +3487,79 @@ describe('useLinearData initiatives, lazy loading, and project/initiative mutati
     });
     expect(result.current.loading).toBe(false);
   });
+
+  it('updateMilestoneDate returns Promise<boolean>, enforces allowExternalEdits on external project milestones, and updates externalProjects when unlocked', async () => {
+    mockLinear.fetchInitiatives.mockResolvedValue([]);
+    mockLinear.fetchProjectDirectory.mockResolvedValue([
+      {
+        id: 'proj-local',
+        name: 'Local Project',
+        description: '',
+        url: '',
+        startDate: '2026-03-01',
+        startDateResolution: null,
+        targetDate: '2026-06-30',
+        targetDateResolution: null,
+        status: 'Planned',
+        statusId: 'ps-1',
+        statusType: 'unstarted',
+        priorityVal: 0,
+        priority: 'None',
+        leadName: 'Bob',
+        leadId: 'u-2',
+        initiativeIds: [],
+        milestones: [{ id: 'ms-local', name: 'Local MS', targetDate: '2026-05-01' }],
+      },
+    ]);
+    mockLinear.fetchIssues.mockResolvedValue({
+      tasks: [makeTask({ id: 'LOC-1', uuid: 'u-loc-1', projectId: 'proj-local' })],
+      unscheduledTasks: [],
+      externalTasks: [],
+      externalUnscheduledTasks: [],
+      projectName: 'Local Project',
+      milestones: [{ id: 'ms-local', name: 'Local MS', targetDate: '2026-05-01' }],
+      externalProjects: [
+        {
+          id: 'proj-ext',
+          name: 'External Project',
+          startDate: null,
+          targetDate: null,
+          milestones: [{ id: 'ms-ext', name: 'External MS', targetDate: '2026-05-15' }],
+        },
+      ],
+    });
+    mockLinear.updateMilestoneTargetDate.mockResolvedValue(undefined);
+
+    const { result } = await renderHook(() => useLinearData('token-123', undefined, 'proj-local'));
+
+    // Locked external milestone: returns false without calling API
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.updateMilestoneDate('ms-ext', '2026-05-20');
+    });
+    expect(ok).toBe(false);
+    expect(mockLinear.updateMilestoneTargetDate).not.toHaveBeenCalled();
+    expect(result.current.externalProjects[0].milestones[0].targetDate).toBe('2026-05-15');
+
+    // Unlock external edits -> succeeds and returns true
+    act(() => {
+      result.current.setAllowExternalEdits(true);
+    });
+    await act(async () => {
+      ok = await result.current.updateMilestoneDate('ms-ext', '2026-05-20');
+    });
+    expect(ok).toBe(true);
+    expect(mockLinear.updateMilestoneTargetDate).toHaveBeenCalledWith('token-123', 'ms-ext', '2026-05-20');
+    expect(result.current.externalProjects[0].milestones[0].targetDate).toBe('2026-05-20');
+
+    // API rejection -> returns false and rolls back local milestone date
+    mockLinear.updateMilestoneTargetDate.mockRejectedValueOnce(new Error('Linear 500'));
+    await act(async () => {
+      ok = await result.current.updateMilestoneDate('ms-local', '2026-05-10');
+    });
+    expect(ok).toBe(false);
+    expect(result.current.milestones.find((m) => m.id === 'ms-local')?.targetDate).toBe('2026-05-01');
+  });
 });
 
 describe('IT-196 useLinearData hardening', () => {
@@ -3700,8 +3773,8 @@ describe('IT-196 useLinearData hardening', () => {
       )
       .mockRejectedValueOnce(new Error('500 Down'));
 
-    let msP1!: Promise<void>;
-    let msP2!: Promise<void>;
+    let msP1!: Promise<boolean>;
+    let msP2!: Promise<boolean>;
     await act(async () => {
       msP1 = result.current.updateMilestoneDate('m-1', '2026-04-20');
       await Promise.resolve();

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface Props {
   onComplete: () => void;
@@ -38,12 +38,42 @@ const steps = [
 
 export default function Onboarding({ onComplete }: Props) {
   const [step, setStep] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const current = steps[step];
   const isLast = step === steps.length - 1;
 
+  useEffect(() => {
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.focus();
+    return () => {
+      if (previouslyFocused && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopPropagation();
+        onComplete();
+      }
+    };
+    document.addEventListener('keydown', handler, true);
+    return () => document.removeEventListener('keydown', handler, true);
+  }, [onComplete]);
+
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[300] p-4">
-      <div className="bg-bg-card border border-border-secondary rounded-lg p-8 max-w-md w-full shadow-xl">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="onboarding-dialog-title"
+        tabIndex={-1}
+        className="bg-bg-card border border-border-secondary rounded-lg p-8 max-w-md w-full shadow-xl outline-none"
+      >
         {/* Progress dots */}
         <div className="flex justify-center gap-2 mb-6">
           {steps.map((_, i) => (
@@ -57,7 +87,9 @@ export default function Onboarding({ onComplete }: Props) {
         </div>
 
         {/* Content */}
-        <h2 className="text-lg font-bold text-text-primary mb-3 text-center">{current.title}</h2>
+        <h2 id="onboarding-dialog-title" className="text-lg font-bold text-text-primary mb-3 text-center">
+          {current.title}
+        </h2>
         <p className="text-sm text-text-secondary leading-relaxed text-center mb-4">{current.description}</p>
 
         {current.tip && (

@@ -120,20 +120,51 @@ export default function DetailPanel() {
   const [, setContextVersion] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const isOpenRef = useRef(false);
+
+  const restoreFocus = () => {
+    const prev = previousFocusRef.current;
+    previousFocusRef.current = null;
+    if (!prev || !prev.isConnected) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || panelRef.current?.contains(active)) {
+      prev.focus();
+    }
+  };
 
   useEffect(() => {
+    const cancelRaf = () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+
     registerDetailPanelHandlers(
       (nextItem: DetailPanelItem) => {
         if (closeTimerRef.current) {
           clearTimeout(closeTimerRef.current);
           closeTimerRef.current = null;
         }
+        cancelRaf();
+        if (!isOpenRef.current) {
+          previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          isOpenRef.current = true;
+        }
         setItem(nextItem);
         // Trigger animation on next frame
-        requestAnimationFrame(() => setVisible(true));
+        rafRef.current = requestAnimationFrame(() => {
+          rafRef.current = null;
+          setVisible(true);
+        });
       },
       () => {
+        cancelRaf();
+        isOpenRef.current = false;
         setVisible(false);
+        restoreFocus();
         if (closeTimerRef.current) {
           clearTimeout(closeTimerRef.current);
         }
@@ -145,23 +176,42 @@ export default function DetailPanel() {
     );
     const unsubscribe = subscribeDetailPanelContext(() => setContextVersion((v) => v + 1));
     return () => {
+      cancelRaf();
       if (closeTimerRef.current) {
         clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
+      }
+      if (isOpenRef.current) {
+        isOpenRef.current = false;
+        restoreFocus();
       }
       unsubscribe();
       registerDetailPanelHandlers(null, null);
     };
   }, []);
 
-  // Close on Escape
+  const isOpen = Boolean(item);
+
+  // Move focus into the panel when opened
+  useEffect(() => {
+    if (!isOpen) return;
+    if (!panelRef.current?.contains(document.activeElement)) {
+      panelRef.current?.focus();
+    }
+  }, [isOpen]);
+
+  // Close on Escape (capture so global shortcuts / search-clear in App never see it while open)
   useEffect(() => {
     if (!item) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeDetailPanel();
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeDetailPanel();
+      }
     };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
+    document.addEventListener('keydown', handler, true);
+    return () => document.removeEventListener('keydown', handler, true);
   }, [item]);
 
   // Close on click outside
@@ -197,7 +247,8 @@ export default function DetailPanel() {
     today.setHours(0, 0, 0, 0);
     const daysLeft = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
     const isDone = isTaskDone(currentTask);
-    const overdue = !isDone && !currentTask.isUnscheduledExternal && daysLeft < 0;
+    const hasNoDueDate = Boolean(currentTask.isUnscheduledExternal || currentTask.isUnscheduled || !currentTask.due);
+    const overdue = !isDone && !hasNoDueDate && daysLeft < 0;
     const desc = currentTask.description ? stripMarkdown(currentTask.description) : '';
     const statusDotColor = statusDotColorFor(currentTask.statusType);
     const priorityColor = priorityColorFor(currentTask.priority);
@@ -272,7 +323,9 @@ export default function DetailPanel() {
 
           {/* Title section */}
           <div className="px-5 pt-5 pb-4">
-            <h2 className="text-base font-semibold text-text-primary leading-snug mb-4">{currentTask.title}</h2>
+            <h2 id="detail-panel-title" className="text-base font-semibold text-text-primary leading-snug mb-4">
+              {currentTask.title}
+            </h2>
 
             {/* Metadata */}
             <div className="space-y-3">
@@ -318,7 +371,7 @@ export default function DetailPanel() {
               )}
               <div className="flex items-center justify-between">
                 <span className="text-xs text-text-muted">Due Date</span>
-                {currentTask.isUnscheduledExternal ? (
+                {hasNoDueDate ? (
                   <span className="text-xs font-medium text-text-muted italic">No due date</span>
                 ) : (
                   <span
@@ -341,7 +394,7 @@ export default function DetailPanel() {
                 )}
               </div>
               {currentTask.startDate &&
-                !currentTask.isUnscheduledExternal &&
+                !hasNoDueDate &&
                 (() => {
                   const workdays = countWorkdaysInclusive(
                     new Date(currentTask.startDate + 'T00:00:00'),
@@ -399,7 +452,7 @@ export default function DetailPanel() {
                       key={`by-${blockerId}`}
                       title={
                         dep
-                          ? `${dep.title}${dep.isExternal ? ` (${dep.projectName || 'External'})` : ''} · ${dep.isUnscheduledExternal ? 'No due date' : formatDateShort(dep.due)}`
+                          ? `${dep.title}${dep.isExternal ? ` (${dep.projectName || 'External'})` : ''} · ${dep.isUnscheduledExternal || dep.isUnscheduled || !dep.due ? 'No due date' : formatDateShort(dep.due)}`
                           : undefined
                       }
                       className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md bg-urgent/10 text-urgent border border-urgent/20 font-medium"
@@ -458,7 +511,7 @@ export default function DetailPanel() {
                       key={`blocks-${blockedId}`}
                       title={
                         dep
-                          ? `${dep.title}${dep.isExternal ? ` (${dep.projectName || 'External'})` : ''} · ${dep.isUnscheduledExternal ? 'No due date' : formatDateShort(dep.due)}`
+                          ? `${dep.title}${dep.isExternal ? ` (${dep.projectName || 'External'})` : ''} · ${dep.isUnscheduledExternal || dep.isUnscheduled || !dep.due ? 'No due date' : formatDateShort(dep.due)}`
                           : undefined
                       }
                       className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md bg-high/10 text-high border border-high/20 font-medium"
@@ -564,7 +617,9 @@ export default function DetailPanel() {
         {/* Content — scrollable */}
         <div className="flex-1 overflow-y-auto">
           <div className="px-5 pt-5 pb-4">
-            <h2 className="text-base font-semibold text-text-primary leading-snug mb-3">{proj.name}</h2>
+            <h2 id="detail-panel-title" className="text-base font-semibold text-text-primary leading-snug mb-3">
+              {proj.name}
+            </h2>
 
             {jumpToProject && (
               <div className="mb-4">
@@ -775,7 +830,9 @@ export default function DetailPanel() {
         {/* Content — scrollable */}
         <div className="flex-1 overflow-y-auto">
           <div className="px-5 pt-5 pb-4">
-            <h2 className="text-base font-semibold text-text-primary leading-snug mb-3">{init.name}</h2>
+            <h2 id="detail-panel-title" className="text-base font-semibold text-text-primary leading-snug mb-3">
+              {init.name}
+            </h2>
 
             {selectScope && (
               <div className="mb-4">
@@ -902,7 +959,11 @@ export default function DetailPanel() {
       {/* Panel — bottom sheet on mobile, side panel on desktop */}
       <div
         ref={panelRef}
-        className={`fixed z-[151] bg-bg-card shadow-2xl flex flex-col transition-transform duration-250 ease-out print:hidden
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="detail-panel-title"
+        tabIndex={-1}
+        className={`fixed z-[151] bg-bg-card shadow-2xl flex flex-col transition-transform duration-250 ease-out print:hidden outline-none
           inset-x-0 bottom-0 max-h-[75vh] rounded-t-lg border-t border-border-secondary
           md:inset-x-auto md:right-0 md:top-0 md:bottom-0 md:max-h-none md:rounded-none md:border-t-0 md:border-l md:w-[420px] md:max-w-[90vw]
           ${visible ? 'translate-y-0 md:translate-x-0' : 'translate-y-full md:translate-y-0 md:translate-x-full'}`}

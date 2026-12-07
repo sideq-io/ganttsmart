@@ -4,30 +4,86 @@ import { formatDateShort } from '@/utils/date';
 import { stripMarkdown } from '@/utils/markdown';
 import { priorityColorFor } from '@/utils/colors';
 import { isTaskDone } from '@/utils/tasks';
+import SingleDatePicker from './SingleDatePicker';
 import { openDetailPanel } from './detailPanelStore';
-import { closeMilestonePanel, getMilestoneDateHandler, registerMilestonePanelHandlers } from './milestonePanelStore';
+import {
+  closeMilestonePanel,
+  getMilestoneDateHandler,
+  getMilestonePanelEntry,
+  getMilestonePanelExternalEditState,
+  getMilestonePanelIssues,
+  registerMilestoneDetailTimerCancel,
+  registerMilestonePanelHandlers,
+  subscribeMilestonePanelContext,
+  type OpenMilestonePanelOptions,
+} from './milestonePanelStore';
 
 export default function MilestonePanel() {
   const [milestone, setMilestone] = useState<Milestone | null>(null);
   const [issues, setIssues] = useState<Task[]>([]);
+  const [openIsExternal, setOpenIsExternal] = useState(false);
   const [visible, setVisible] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [savingMilestoneId, setSavingMilestoneId] = useState<string | null>(null);
+  const [, setContextVersion] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const detailOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const isOpenRef = useRef(false);
+
+  const restoreFocus = () => {
+    const prev = previousFocusRef.current;
+    previousFocusRef.current = null;
+    if (!prev || !prev.isConnected) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || panelRef.current?.contains(active)) {
+      prev.focus();
+    }
+  };
 
   useEffect(() => {
+    const clearDetailOpenTimer = () => {
+      if (detailOpenTimerRef.current) {
+        clearTimeout(detailOpenTimerRef.current);
+        detailOpenTimerRef.current = null;
+      }
+    };
+    const cancelRaf = () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+
+    registerMilestoneDetailTimerCancel(clearDetailOpenTimer);
     registerMilestonePanelHandlers(
-      (m: Milestone, list: Task[]) => {
+      (m: Milestone, list: Task[], options?: OpenMilestonePanelOptions) => {
         if (closeTimerRef.current) {
           clearTimeout(closeTimerRef.current);
           closeTimerRef.current = null;
         }
+        clearDetailOpenTimer();
+        cancelRaf();
+        if (!isOpenRef.current) {
+          previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          isOpenRef.current = true;
+        }
         setMilestone(m);
         setIssues(list);
-        requestAnimationFrame(() => setVisible(true));
+        setOpenIsExternal(Boolean(options?.isExternal));
+        setSavingMilestoneId(null);
+        rafRef.current = requestAnimationFrame(() => {
+          rafRef.current = null;
+          setVisible(true);
+        });
       },
       () => {
+        clearDetailOpenTimer();
+        cancelRaf();
+        isOpenRef.current = false;
         setVisible(false);
+        restoreFocus();
         if (closeTimerRef.current) {
           clearTimeout(closeTimerRef.current);
         }
@@ -37,30 +93,56 @@ export default function MilestonePanel() {
         }, 250); // wait for slide-out
       },
     );
+    const unsubscribe = subscribeMilestonePanelContext(() => setContextVersion((v) => v + 1));
     return () => {
+      clearDetailOpenTimer();
+      cancelRaf();
       if (closeTimerRef.current) {
         clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
       }
+      if (isOpenRef.current) {
+        isOpenRef.current = false;
+        restoreFocus();
+      }
+      unsubscribe();
+      registerMilestoneDetailTimerCancel(null);
       registerMilestonePanelHandlers(null, null);
     };
   }, []);
 
-  // Close on Escape
+  const isOpen = Boolean(milestone);
+
+  // Move focus into the panel when opened
+  useEffect(() => {
+    if (!isOpen) return;
+    if (!panelRef.current?.contains(document.activeElement)) {
+      panelRef.current?.focus();
+    }
+  }, [isOpen]);
+
+  // Close on Escape (capture so global shortcuts / search-clear in App never see it while open)
   useEffect(() => {
     if (!milestone) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeMilestonePanel();
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeMilestonePanel();
+      }
     };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
+    document.addEventListener('keydown', handler, true);
+    return () => document.removeEventListener('keydown', handler, true);
   }, [milestone]);
 
-  // Close on click outside
+  // Close on click outside (ignoring portalled popovers such as SingleDatePicker)
   useEffect(() => {
     if (!milestone) return;
     const handler = (e: MouseEvent) => {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
+      const target = e.target as Node | null;
+      const targetEl = target instanceof Element ? target : target?.parentElement;
+      if (targetEl?.closest('[data-popover]')) return;
+      if (panelRef.current && !panelRef.current.contains(target)) {
         closeMilestonePanel();
       }
     };
@@ -73,28 +155,55 @@ export default function MilestonePanel() {
 
   if (!milestone) return null;
 
-  const resolvedDateStr = milestone.targetDate ?? milestone.effectiveTargetDate ?? null;
+  const liveEntry = getMilestonePanelEntry(milestone.id);
+  const currentMilestone: Milestone = liveEntry
+    ? {
+        ...milestone,
+        ...liveEntry.milestone,
+        effectiveTargetDate:
+          liveEntry.milestone.effectiveTargetDate ?? liveEntry.milestone.targetDate ?? milestone.effectiveTargetDate,
+        isTargetImplicit:
+          liveEntry.milestone.isTargetImplicit ?? (liveEntry.milestone.targetDate ? false : milestone.isTargetImplicit),
+        derivedIssueCount: liveEntry.milestone.derivedIssueCount ?? milestone.derivedIssueCount,
+      }
+    : milestone;
+
+  const currentIssues = getMilestonePanelIssues(currentMilestone.id) ?? issues;
+  const { allowExternalEdits } = getMilestonePanelExternalEditState();
+  const isExternal = liveEntry?.isExternal ?? openIsExternal;
+  const isLockedExternal = isExternal && !allowExternalEdits;
+  const dateHandler = getMilestoneDateHandler();
+  const canEditDate = Boolean(dateHandler) && !isLockedExternal;
+  const saving = savingMilestoneId === currentMilestone.id;
+
+  const resolvedDateStr = currentMilestone.targetDate ?? currentMilestone.effectiveTargetDate ?? null;
   const targetDate = resolvedDateStr ? new Date(resolvedDateStr + 'T00:00:00') : null;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const daysLeft = targetDate ? Math.round((targetDate.getTime() - today.getTime()) / 86400000) : null;
   const overdue = daysLeft !== null && daysLeft < 0;
-  const desc = milestone.description ? stripMarkdown(milestone.description) : '';
+  const desc = currentMilestone.description ? stripMarkdown(currentMilestone.description) : '';
 
-  const completed = issues.filter((t) => isTaskDone(t)).length;
-  const progress = issues.length > 0 ? Math.round((completed / issues.length) * 100) : 0;
+  const completed = currentIssues.filter((t) => isTaskDone(t)).length;
+  const progress = currentIssues.length > 0 ? Math.round((completed / currentIssues.length) * 100) : 0;
 
+  const targetId = currentMilestone.id;
   const handleDateChange = async (value: string) => {
     const updateDate = getMilestoneDateHandler();
-    if (!value || !updateDate) return;
-    setSaving(true);
+    if (!value || !updateDate || isLockedExternal) return;
+    setSavingMilestoneId(targetId);
     try {
-      await updateDate(milestone.id, value);
+      const ok = await updateDate(targetId, value);
+      if (ok === false) return;
       setMilestone((prev) =>
-        prev ? { ...prev, targetDate: value, isTargetImplicit: false, effectiveTargetDate: value } : prev,
+        prev && prev.id === targetId
+          ? { ...prev, targetDate: value, isTargetImplicit: false, effectiveTargetDate: value }
+          : prev,
       );
+    } catch {
+      // Handler rejected; keep previous confirmed state
     } finally {
-      setSaving(false);
+      setSavingMilestoneId((prev) => (prev === targetId ? null : prev));
     }
   };
 
@@ -109,7 +218,11 @@ export default function MilestonePanel() {
       {/* Panel — bottom sheet on mobile, side panel on desktop */}
       <div
         ref={panelRef}
-        className={`fixed z-[151] bg-bg-card shadow-2xl flex flex-col transition-transform duration-250 ease-out print:hidden
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="milestone-panel-title"
+        tabIndex={-1}
+        className={`fixed z-[151] bg-bg-card shadow-2xl flex flex-col transition-transform duration-250 ease-out print:hidden outline-none
           inset-x-0 bottom-0 max-h-[75vh] rounded-t-lg border-t border-border-secondary
           md:inset-x-auto md:right-0 md:top-0 md:bottom-0 md:max-h-none md:rounded-none md:border-t-0 md:border-l md:w-[420px] md:max-w-[90vw]
           ${visible ? 'translate-y-0 md:translate-x-0' : 'translate-y-full md:translate-y-0 md:translate-x-full'}`}
@@ -119,9 +232,16 @@ export default function MilestonePanel() {
           <div className="flex items-center gap-2 min-w-0">
             <span className="w-3 h-3 rotate-45 rounded-[2px] border-2 border-amber-500 bg-amber-500/30 shrink-0" />
             <span className="text-[10px] font-bold uppercase tracking-wider text-amber-500">Milestone</span>
+            {isLockedExternal && (
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-[4px] bg-bg-hover text-text-muted">
+                Read-only
+              </span>
+            )}
           </div>
           <button
+            type="button"
             onClick={() => closeMilestonePanel()}
+            aria-label="Close"
             className="p-1.5 rounded-md hover:bg-bg-hover text-text-muted hover:text-text-primary transition-colors cursor-pointer"
           >
             <svg
@@ -142,38 +262,62 @@ export default function MilestonePanel() {
         {/* Content — scrollable */}
         <div className="flex-1 overflow-y-auto">
           <div className="px-5 pt-5 pb-4">
-            <h2 className="text-base font-semibold text-text-primary leading-snug mb-4">{milestone.name}</h2>
+            <h2 id="milestone-panel-title" className="text-base font-semibold text-text-primary leading-snug mb-4">
+              {currentMilestone.name}
+            </h2>
 
             <div className="space-y-3">
-              {/* Target date — editable when a handler is registered */}
+              {/* Target date — editable when a handler is registered and external edits are allowed */}
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs text-text-muted shrink-0">Target Date</span>
-                {getMilestoneDateHandler() ? (
-                  <input
-                    type="date"
-                    value={milestone.targetDate ?? ''}
+                {canEditDate ? (
+                  <SingleDatePicker
+                    taskId={currentMilestone.id}
+                    kind="due"
+                    value={currentMilestone.targetDate}
+                    title={
+                      currentMilestone.targetDate
+                        ? formatDateShort(currentMilestone.targetDate)
+                        : currentMilestone.isTargetImplicit && currentMilestone.effectiveTargetDate
+                          ? `Estimated ~${formatDateShort(currentMilestone.effectiveTargetDate)}`
+                          : 'Not set'
+                    }
                     disabled={saving}
-                    onChange={(e) => handleDateChange(e.target.value)}
-                    className="bg-bg-primary border border-border-primary rounded-md text-text-primary text-xs px-2 py-1 outline-none hover:border-border-secondary focus:border-accent disabled:opacity-50 tabular-nums"
-                  />
+                    ariaLabel={`Edit target date for ${currentMilestone.name}`}
+                    popoverLabel={`Target date for ${currentMilestone.name}`}
+                    onChange={(iso) => {
+                      if (iso === currentMilestone.targetDate) return;
+                      void handleDateChange(iso);
+                    }}
+                  >
+                    {currentMilestone.targetDate ? (
+                      formatDateShort(currentMilestone.targetDate)
+                    ) : currentMilestone.isTargetImplicit && currentMilestone.effectiveTargetDate ? (
+                      <span className="italic opacity-75">
+                        ~{formatDateShort(currentMilestone.effectiveTargetDate)}
+                      </span>
+                    ) : (
+                      <span className="text-text-muted">Not set</span>
+                    )}
+                  </SingleDatePicker>
                 ) : (
                   <span className="text-xs font-medium text-text-primary tabular-nums">
-                    {milestone.targetDate
-                      ? formatDateShort(milestone.targetDate)
-                      : milestone.isTargetImplicit && milestone.effectiveTargetDate
-                        ? `~${formatDateShort(milestone.effectiveTargetDate)}`
+                    {currentMilestone.targetDate
+                      ? formatDateShort(currentMilestone.targetDate)
+                      : currentMilestone.isTargetImplicit && currentMilestone.effectiveTargetDate
+                        ? `~${formatDateShort(currentMilestone.effectiveTargetDate)}`
                         : 'Not set'}
                   </span>
                 )}
               </div>
 
-              {milestone.isTargetImplicit && milestone.effectiveTargetDate && (
+              {currentMilestone.isTargetImplicit && currentMilestone.effectiveTargetDate && (
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-xs text-text-muted shrink-0">Estimated</span>
                   <span className="text-xs text-text-secondary tabular-nums" data-testid="milestone-estimated-date">
-                    ~{formatDateShort(milestone.effectiveTargetDate)} (from{' '}
-                    {milestone.derivedIssueCount ?? issues.length}{' '}
-                    {(milestone.derivedIssueCount ?? issues.length) === 1 ? 'issue' : 'issues'})
+                    ~{formatDateShort(currentMilestone.effectiveTargetDate)} (from{' '}
+                    {currentMilestone.derivedIssueCount ?? currentIssues.length}{' '}
+                    {(currentMilestone.derivedIssueCount ?? currentIssues.length) === 1 ? 'issue' : 'issues'})
                   </span>
                 </div>
               )}
@@ -200,11 +344,11 @@ export default function MilestonePanel() {
                 </div>
               )}
 
-              {milestone.updatedAt && (
+              {currentMilestone.updatedAt && (
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-text-muted">Last updated</span>
                   <span className="text-xs text-text-secondary tabular-nums">
-                    {new Date(milestone.updatedAt).toLocaleDateString('en-US', {
+                    {new Date(currentMilestone.updatedAt).toLocaleDateString('en-US', {
                       month: 'short',
                       day: 'numeric',
                       year: 'numeric',
@@ -216,13 +360,13 @@ export default function MilestonePanel() {
           </div>
 
           {/* Progress across linked issues */}
-          {issues.length > 0 && (
+          {currentIssues.length > 0 && (
             <div className="px-5 pb-4">
               <div className="p-3 rounded-lg bg-bg-primary border border-border-primary">
                 <div className="flex items-center justify-between text-[11px] mb-2">
                   <span className="text-text-muted font-medium">Issue Progress</span>
                   <span className="text-text-secondary font-semibold">
-                    {completed}/{issues.length} ({progress}%)
+                    {completed}/{currentIssues.length} ({progress}%)
                   </span>
                 </div>
                 <div className="h-2 rounded-full bg-border-primary overflow-hidden">
@@ -251,21 +395,30 @@ export default function MilestonePanel() {
           </div>
 
           {/* Linked issues */}
-          {issues.length > 0 && (
+          {currentIssues.length > 0 && (
             <>
               <div className="mx-5 border-t border-border-primary" />
               <div className="px-5 py-4">
-                <div className="text-[11px] font-medium text-text-muted mb-2.5">Issues ({issues.length})</div>
+                <div className="text-[11px] font-medium text-text-muted mb-2.5">Issues ({currentIssues.length})</div>
                 <div className="space-y-1.5">
-                  {issues.map((t) => {
+                  {currentIssues.map((t) => {
                     const color = priorityColorFor(t.priority);
                     const done = isTaskDone(t);
+                    const hasNoDueDate = Boolean(t.isUnscheduledExternal || t.isUnscheduled || !t.due);
                     return (
                       <button
                         key={t.id}
+                        type="button"
                         onClick={() => {
+                          if (detailOpenTimerRef.current) {
+                            clearTimeout(detailOpenTimerRef.current);
+                            detailOpenTimerRef.current = null;
+                          }
                           closeMilestonePanel();
-                          setTimeout(() => openDetailPanel(t), 260);
+                          detailOpenTimerRef.current = setTimeout(() => {
+                            detailOpenTimerRef.current = null;
+                            openDetailPanel(t);
+                          }, 260);
                         }}
                         className="w-full flex items-center gap-2 p-2 rounded-md border border-border-primary hover:border-border-secondary hover:bg-bg-hover transition-colors cursor-pointer text-left"
                       >
@@ -278,7 +431,7 @@ export default function MilestonePanel() {
                           {t.title}
                         </span>
                         <span className="text-[10px] text-text-muted tabular-nums shrink-0">
-                          {formatDateShort(t.due)}
+                          {hasNoDueDate ? 'No due date' : formatDateShort(t.due)}
                         </span>
                       </button>
                     );
