@@ -1,0 +1,7 @@
+# Sensitive build, deployment, server, and CI/governance paths require maintainer review.
+/server/ @andrew-blue @john-paul-bluecore
+/.github/ @andrew-blue @john-paul-bluecore
+/Dockerfile @andrew-blue @john-paul-bluecore
+/cloudbuild.yaml @andrew-blue @john-paul-bluecore
+/package.json @andrew-blue @john-paul-bluecore
+/package-lock.json @andrew-blue @john-paul-bluecore

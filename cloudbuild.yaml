@@ -8,22 +8,27 @@
 steps:
   - id: build
     name: gcr.io/cloud-builders/docker
-    args: ['build', '-t', 'us-west2-docker.pkg.dev/$PROJECT_ID/ganttsmart/app:$SHORT_SHA', '.']
+    script: |
+      set -eu
+      docker build -t "us-west2-docker.pkg.dev/${PROJECT_ID}/ganttsmart/app:${SHORT_SHA:-$BUILD_ID}" .
 
   - id: push
     name: gcr.io/cloud-builders/docker
-    args: ['push', 'us-west2-docker.pkg.dev/$PROJECT_ID/ganttsmart/app:$SHORT_SHA']
+    script: |
+      set -eu
+      docker push "us-west2-docker.pkg.dev/${PROJECT_ID}/ganttsmart/app:${SHORT_SHA:-$BUILD_ID}"
 
   - id: deploy
     name: gcr.io/google.com/cloudsdktool/cloud-sdk
-    entrypoint: gcloud
-    args:
-      - run
-      - deploy
-      - ganttsmart
-      - --image=us-west2-docker.pkg.dev/$PROJECT_ID/ganttsmart/app:$SHORT_SHA
-      - --region=us-west2
+    script: |
+      set -eu
+      gcloud run deploy ganttsmart \
+        --image="us-west2-docker.pkg.dev/${PROJECT_ID}/ganttsmart/app:${SHORT_SHA:-$BUILD_ID}" \
+        --region=us-west2
 
 options:
+  # Map $PROJECT_ID, $SHORT_SHA, and $BUILD_ID as env vars so ${SHORT_SHA:-$BUILD_ID}
+  # works for both triggered builds and manual `gcloud builds submit` runs.
+  automapSubstitutions: true
   # Required when the trigger runs as a user-managed service account (ganttsmart-build).
   logging: CLOUD_LOGGING_ONLY

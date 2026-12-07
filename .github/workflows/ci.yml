@@ -19,20 +19,48 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
       - run: npm ci
+      - run: npm audit --audit-level=high
       - run: npm run format:check
       - run: npm run lint
       - run: npm run build
       - run: npm run build:server
+      - run: npm run typecheck:server
       - run: npm test
       - run: docker build -t ganttsmart-ci .
+      - name: Docker container smoke test
+        run: |
+          trap 'docker rm -f ganttsmart-smoke >/dev/null 2>&1 || true' EXIT
+          docker run -d --name ganttsmart-smoke -p 127.0.0.1:8080:8080 \
+            -e NODE_ENV=development \
+            -e DEV_USER_EMAIL=smoke@bluecore.energy \
+            -e APP_ORIGIN=http://127.0.0.1:8080 \
+            -e LINEAR_CLIENT_ID=test \
+            -e LINEAR_CLIENT_SECRET=test \
+            -e LINEAR_REDIRECT_URI=http://127.0.0.1:8080/api/linear/callback \
+            ganttsmart-ci
+          for _ in $(seq 1 30); do
+            if body=$(curl -sf --max-time 5 http://127.0.0.1:8080/api/me); then
+              echo "Smoke response: $body"
+              if echo "$body" | grep -q '"smoke@bluecore.energy"'; then
+                exit 0
+              fi
+              echo "Unexpected /api/me payload: $body"
+              docker logs ganttsmart-smoke || true
+              exit 1
+            fi
+            sleep 1
+          done
+          echo "Container failed to respond on /api/me"
+          docker logs ganttsmart-smoke || true
+          exit 1
 
   prepare:
     name: prepare
@@ -41,7 +69,7 @@ jobs:
     outputs:
       playwright_version: ${{ steps.playwright-version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: playwright-version
@@ -54,10 +82,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -73,7 +101,7 @@ jobs:
       - run: npm run build:vite
       - run: npm run build:server
       - run: npx playwright test --project=chrome
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: playwright-report-chrome
@@ -93,10 +121,10 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -111,7 +139,7 @@ jobs:
       - env:
           HOME: /root
         run: npx playwright test --project=firefox --shard=${{ matrix.shard }}/2
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: playwright-report-firefox-${{ matrix.shard }}
@@ -145,10 +173,10 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -163,7 +191,7 @@ jobs:
       - env:
           HOME: /root
         run: npx playwright test --project=webkit --shard=${{ matrix.shard }}/2
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
           name: playwright-report-webkit-${{ matrix.shard }}
