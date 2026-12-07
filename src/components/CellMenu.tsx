@@ -51,6 +51,7 @@ export default function CellMenu({
   const [highlightedIndex, setHighlightedIndex] = useState(() => getInitialHighlightIndex(options, value, false));
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const listboxRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const previousFocusRef = useRef<HTMLElement | null>(
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
@@ -62,6 +63,7 @@ export default function CellMenu({
     [searchable, options, query],
   );
   const activeIndex = highlightedIndex >= filtered.length ? (filtered.length > 0 ? 0 : -1) : highlightedIndex;
+  const activeDescendantId = activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined;
 
   const close = useCallback(
     (returnFocus?: boolean) => {
@@ -112,7 +114,7 @@ export default function CellMenu({
       minSpaceBelowToAvoidFlip={180}
       onPlaced={() => {
         if (searchable) searchRef.current?.focus();
-        else menuRef.current?.focus();
+        else listboxRef.current?.focus();
       }}
       data-inline-menu={ariaLabel}
       tabIndex={-1}
@@ -133,7 +135,7 @@ export default function CellMenu({
             aria-expanded="true"
             aria-controls={listboxId}
             aria-autocomplete="list"
-            aria-activedescendant={activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined}
+            aria-activedescendant={activeDescendantId}
             aria-label={searchPlaceholder}
             value={query}
             onChange={(e) => {
@@ -145,7 +147,15 @@ export default function CellMenu({
           />
         </div>
       )}
-      <div id={listboxId} role="listbox" aria-label={ariaLabel} className="overflow-y-auto py-1 flex-1">
+      <div
+        ref={listboxRef}
+        id={listboxId}
+        role="listbox"
+        tabIndex={searchable ? undefined : -1}
+        aria-label={ariaLabel}
+        aria-activedescendant={!searchable ? activeDescendantId : undefined}
+        className="overflow-y-auto py-1 flex-1 outline-none"
+      >
         {loading ? (
           <div className="px-3 py-4 text-center text-xs text-text-muted">Loading…</div>
         ) : error ? (

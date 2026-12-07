@@ -298,4 +298,205 @@ describe('ColumnFilterPopover', () => {
 
     expect(onClose).toHaveBeenCalledWith(true);
   });
+
+  it('supports ArrowUp, ArrowDown, and Enter keyboard selection in Assignee listbox', async () => {
+    const onFiltersChange = vi.fn();
+    const onClose = vi.fn();
+
+    await act(async () => {
+      root?.render(
+        <ColumnFilterPopover
+          columnKey="assignee"
+          anchorRef={{ current: anchorEl }}
+          onClose={onClose}
+          filters={baseFilters}
+          onFiltersChange={onFiltersChange}
+          assignees={['Alice Smith', 'Bob Jones']}
+          statuses={[]}
+        />,
+      );
+    });
+
+    const listbox = document.querySelector('[data-popover="filter-assignee"] [role="listbox"]') as HTMLElement;
+    expect(listbox).not.toBeNull();
+    const options = Array.from(listbox.querySelectorAll<HTMLButtonElement>('button[role="option"]'));
+    expect(document.activeElement).toBe(options[0]); // All assignees
+
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(options[1]); // Alice Smith
+
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(options[2]); // Bob Jones
+
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(options[1]); // Alice Smith
+
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onFiltersChange).toHaveBeenCalledWith({
+      ...baseFilters,
+      assignee: 'Alice Smith',
+    });
+    expect(onClose).toHaveBeenCalledWith(true);
+  });
+
+  it('supports ArrowDown from Assignee search input and ArrowUp/Enter in Status listbox', async () => {
+    const onFiltersChange = vi.fn();
+    const onClose = vi.fn();
+
+    await act(async () => {
+      root?.render(
+        <ColumnFilterPopover
+          columnKey="assignee"
+          anchorRef={{ current: anchorEl }}
+          onClose={onClose}
+          filters={baseFilters}
+          onFiltersChange={onFiltersChange}
+          assignees={['A', 'B', 'C', 'D', 'E', 'F']}
+          statuses={[]}
+        />,
+      );
+    });
+
+    const searchInput = document.querySelector('input[aria-label="Search assignees"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(searchInput);
+
+    await act(async () => {
+      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    const assigneeOpts = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[data-popover="filter-assignee"] button[role="option"]'),
+    );
+    expect(document.activeElement).toBe(assigneeOpts[0]);
+
+    // Status listbox ArrowDown + Enter
+    await act(async () => {
+      root?.render(
+        <ColumnFilterPopover
+          columnKey="status"
+          anchorRef={{ current: anchorEl }}
+          onClose={onClose}
+          filters={baseFilters}
+          onFiltersChange={onFiltersChange}
+          assignees={[]}
+          statuses={['In Progress', 'Done']}
+        />,
+      );
+    });
+
+    const statusOpts = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[data-popover="filter-status"] button[role="option"]'),
+    );
+    expect(document.activeElement).toBe(statusOpts[0]);
+
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(statusOpts[1]);
+
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onFiltersChange).toHaveBeenCalledWith({
+      ...baseFilters,
+      status: 'In Progress',
+    });
+  });
+
+  it('initializes DayPicker defaultMonth from active range, shows year when multi-year, supports open-ended ranges, and labels Clear', async () => {
+    const onFiltersChange = vi.fn();
+    const onClose = vi.fn();
+
+    // Multi-year active range starting in August 2025
+    await act(async () => {
+      root?.render(
+        <ColumnFilterPopover
+          columnKey="due"
+          anchorRef={{ current: anchorEl }}
+          onClose={onClose}
+          filters={{ ...baseFilters, dateFrom: '2025-08-10', dateTo: '2026-01-15' }}
+          onFiltersChange={onFiltersChange}
+          assignees={[]}
+          statuses={[]}
+        />,
+      );
+    });
+
+    const popover = document.querySelector('[data-popover="date-range"]')!;
+    expect(popover.textContent).toContain('August 2025');
+    expect(popover.textContent).toContain('Aug 10, 2025 – Jan 15, 2026');
+    const clearBtn = popover.querySelector('button[aria-label="Clear date range filter"]');
+    expect(clearBtn).not.toBeNull();
+
+    // Open-ended from-only range can be applied
+    await act(async () => {
+      root?.render(
+        <ColumnFilterPopover
+          key="open-from"
+          columnKey="start"
+          anchorRef={{ current: anchorEl }}
+          onClose={onClose}
+          filters={{ ...baseFilters, dateFrom: '2026-09-01', dateTo: '' }}
+          onFiltersChange={onFiltersChange}
+          assignees={[]}
+          statuses={[]}
+        />,
+      );
+    });
+
+    const fromPopover = document.querySelector('[data-popover="date-range"]')!;
+    expect(fromPopover.textContent).toContain('September 2026');
+    expect(fromPopover.textContent).toContain('From Sep 1');
+    const applyFromBtn = Array.from(fromPopover.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Apply',
+    ) as HTMLButtonElement;
+    expect(applyFromBtn.disabled).toBe(false);
+    await act(async () => {
+      applyFromBtn.click();
+    });
+    expect(onFiltersChange).toHaveBeenCalledWith({
+      ...baseFilters,
+      dateFrom: '2026-09-01',
+      dateTo: '',
+    });
+
+    // Open-ended to-only range can be applied
+    await act(async () => {
+      root?.render(
+        <ColumnFilterPopover
+          key="open-to"
+          columnKey="due"
+          anchorRef={{ current: anchorEl }}
+          onClose={onClose}
+          filters={{ ...baseFilters, dateFrom: '', dateTo: '2026-10-20' }}
+          onFiltersChange={onFiltersChange}
+          assignees={[]}
+          statuses={[]}
+        />,
+      );
+    });
+
+    const toPopover = document.querySelector('[data-popover="date-range"]')!;
+    expect(toPopover.textContent).toContain('October 2026');
+    expect(toPopover.textContent).toContain('Until Oct 20');
+    const applyToBtn = Array.from(toPopover.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Apply',
+    ) as HTMLButtonElement;
+    expect(applyToBtn.disabled).toBe(false);
+    await act(async () => {
+      applyToBtn.click();
+    });
+    expect(onFiltersChange).toHaveBeenCalledWith({
+      ...baseFilters,
+      dateFrom: '',
+      dateTo: '2026-10-20',
+    });
+  });
 });

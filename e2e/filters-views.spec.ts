@@ -593,13 +593,15 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.getByText('Unscheduled active task')).toBeVisible();
     await expect(page.getByRole('button', { name: /Unscheduled\s*1\s*issue\s*0\s*milestones/ })).toBeVisible();
 
-    // Escape inside an unscheduled due-date input does not clear header search
+    // Escape inside an unscheduled due-date picker does not clear header search
     const taskHeader = page.locator('th[data-column-key="task"]');
     const headerSearch = taskHeader.getByRole('searchbox', { name: 'Search tasks…' });
     await headerSearch.fill('ENG-10');
-    const unschedDateInput = unscheduledSection.locator('input[type="date"]').first();
-    await unschedDateInput.focus();
+    const unschedDateTrigger = unscheduledSection.locator('button[aria-label^="Select due date for "]').first();
+    await unschedDateTrigger.click();
+    await expect(page.getByRole('dialog', { name: /Due date for/ })).toBeVisible();
     await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: /Due date for/ })).toHaveCount(0);
     await expect(headerSearch).toHaveValue('ENG-10');
     await taskHeader.getByRole('button', { name: 'Clear search' }).click();
     await expect(headerSearch).toHaveValue('');

@@ -877,6 +877,20 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
     expect(initHtml).toContain('title="Matching items stay expanded while filtering"');
     expect(initHtml).toContain('disabled=""');
   });
+
+  it('adds role="img" and aria-label on dependency-violation warning triangle', () => {
+    const row = makeIssueRow({ blockedBy: ['ENG-10'] });
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row,
+        depViolation: ['ENG-10'],
+      }),
+    );
+
+    expect(html).toContain('role="img"');
+    expect(html).toContain('aria-label="Starts before ENG-10 is due — dependency may be violated"');
+  });
 });
 
 describe('GanttRow - Bar drag Escape cancel, unmount cleanup, and left-edge clamping (IT-204)', () => {

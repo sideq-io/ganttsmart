@@ -128,7 +128,9 @@ describe('FilterBar', () => {
     });
 
     expect(container?.textContent).toContain('"valve"');
-    const clearChipBtn = container?.querySelector('button[title="Clear filter"]') as HTMLButtonElement | null;
+    const clearChipBtn = container?.querySelector(
+      'button[aria-label="Clear search filter"]',
+    ) as HTMLButtonElement | null;
     expect(clearChipBtn).not.toBeNull();
 
     await act(async () => {
@@ -205,5 +207,52 @@ describe('FilterBar', () => {
       );
     });
     expect(container?.querySelector('[data-testid="load-all-projects-btn"]')).toBeNull();
+  });
+
+  it('gives each active filter chip a distinct Clear <field> filter aria-label and clears only that field', async () => {
+    const onFiltersChange = vi.fn();
+    const activeFilters: Filters = {
+      search: 'valve',
+      assignee: 'Alice',
+      status: 'Done',
+      dateFrom: '2026-05-01',
+      dateTo: '2026-05-15',
+      showCompleted: false,
+    };
+
+    await act(async () => {
+      root?.render(<FilterBar filters={activeFilters} onFiltersChange={onFiltersChange} />);
+    });
+
+    const clearSearch = container?.querySelector<HTMLButtonElement>('button[aria-label="Clear search filter"]');
+    const clearAssignee = container?.querySelector<HTMLButtonElement>('button[aria-label="Clear assignee filter"]');
+    const clearStatus = container?.querySelector<HTMLButtonElement>('button[aria-label="Clear status filter"]');
+    const clearDate = container?.querySelector<HTMLButtonElement>('button[aria-label="Clear date range filter"]');
+    const clearCompleted = container?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear completed tasks filter"]',
+    );
+
+    expect(clearSearch).not.toBeNull();
+    expect(clearAssignee).not.toBeNull();
+    expect(clearStatus).not.toBeNull();
+    expect(clearDate).not.toBeNull();
+    expect(clearCompleted).not.toBeNull();
+
+    await act(async () => {
+      clearAssignee!.click();
+    });
+    expect(onFiltersChange).toHaveBeenCalledWith({
+      ...activeFilters,
+      assignee: '',
+    });
+
+    await act(async () => {
+      clearDate!.click();
+    });
+    expect(onFiltersChange).toHaveBeenCalledWith({
+      ...activeFilters,
+      dateFrom: '',
+      dateTo: '',
+    });
   });
 });

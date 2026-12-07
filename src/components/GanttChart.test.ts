@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import GanttChart from './GanttChart';
 import { registerMilestonePanelHandlers } from './milestonePanelStore';
+import { registerDetailPanelHandlers } from './detailPanelStore';
+import { MAX_COLUMN_WIDTH } from '@/utils/scheduleColumns';
 import type { InlineEditHandlers, Milestone, Task, Filters } from '@/types';
 
 function makeTask(overrides: Partial<Task> = {}): Task {
@@ -1678,8 +1680,11 @@ describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187
       expect(host.querySelector('[data-unscheduled-milestone="ext-ms-empty"]')?.textContent).toContain(
         'No target date',
       );
-      const taskDateInput = host.querySelector('input[type="date"]') as HTMLInputElement | null;
-      expect(taskDateInput?.disabled).toBe(true);
+      expect(host.querySelector('input[type="date"]')).toBeNull();
+      const taskDateBtn = host.querySelector(
+        'button[aria-label="Select due date for EXT-U2"]',
+      ) as HTMLButtonElement | null;
+      expect(taskDateBtn?.disabled).toBe(true);
       const scheduleBtn = Array.from(host.querySelectorAll('button')).find(
         (b) => b.textContent?.trim() === 'Schedule',
       ) as HTMLButtonElement | undefined;
@@ -2332,6 +2337,293 @@ describe('GanttChart drag/resize Escape & unmount cleanup and Escape defaultPrev
     } finally {
       document.body.style.cursor = '';
       globalThis.ResizeObserver = prevResizeObserver;
+      host.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
+  });
+});
+
+describe('GanttChart keyboard & accessibility parity (IT-202)', () => {
+  it('renders clickable Retry button in error state and aria-expanded on Unscheduled toggle', async () => {
+    const onRetry = vi.fn();
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(GanttChart, {
+            tasks: [],
+            milestones: [],
+            loading: false,
+            error: 'Network timeout',
+            onRetry,
+            dayWidth: 20,
+          }),
+        );
+      });
+
+      const retryBtn = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Retry');
+      expect(retryBtn).toBeDefined();
+      await act(async () => {
+        retryBtn!.click();
+      });
+      expect(onRetry).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        root.render(
+          createElement(
+            GanttChart,
+            withRows({
+              tasks: [makeTask()],
+              unscheduledTasks: [makeUnscheduledTask('ENG-99', 'u-99', 'Unsched item')],
+              milestones: [],
+              loading: false,
+              error: '',
+              dayWidth: 20,
+              onReschedule: vi.fn().mockResolvedValue(undefined),
+            }),
+          ),
+        );
+      });
+
+      const unscheduledToggle = host.querySelector('[data-testid="unscheduled-section"] > button') as HTMLButtonElement;
+      expect(unscheduledToggle.getAttribute('aria-expanded')).toBe('true');
+
+      await act(async () => {
+        unscheduledToggle.click();
+      });
+      expect(unscheduledToggle.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
+  });
+
+  it('replaces native date input in Unscheduled cards with SingleDatePicker, adds distinct Schedule labels, and opens DetailPanel on Enter/i', async () => {
+    const openDetailSpy = vi.fn();
+    registerDetailPanelHandlers(openDetailSpy, null);
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    try {
+      const u1 = makeUnscheduledTask('ENG-101', 'u-101', 'First unscheduled');
+      const u2 = makeUnscheduledTask('ENG-102', 'u-102', 'Second unscheduled');
+      await act(async () => {
+        root.render(
+          createElement(
+            GanttChart,
+            withRows({
+              tasks: [makeTask()],
+              unscheduledTasks: [u1, u2],
+              milestones: [],
+              loading: false,
+              error: '',
+              dayWidth: 20,
+              onReschedule: vi.fn().mockResolvedValue(undefined),
+            }),
+          ),
+        );
+      });
+
+      // No native date inputs in Unscheduled issue cards
+      expect(host.querySelectorAll('[data-testid="unscheduled-issues-group"] input[type="date"]').length).toBe(0);
+      expect(host.querySelector('button[aria-label="Select due date for ENG-101"]')).not.toBeNull();
+      expect(host.querySelector('button[aria-label="Schedule ENG-101"]')).not.toBeNull();
+      expect(host.querySelector('button[aria-label="Schedule ENG-102"]')).not.toBeNull();
+
+      const card = host.querySelector('[data-unscheduled-card="ENG-101"]') as HTMLElement;
+      expect(card).not.toBeNull();
+
+      await act(async () => {
+        card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      expect(openDetailSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        card.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }));
+      });
+      expect(openDetailSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      registerDetailPanelHandlers(null, null);
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
+  });
+
+  it('supports keyboard rescheduling with ArrowLeft/ArrowRight on milestone diamonds and separator resize handles with MAX_COLUMN_WIDTH', async () => {
+    const onUpdateMilestoneDate = vi.fn().mockResolvedValue(true);
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            GanttChart,
+            withRows({
+              tasks: [makeTask()],
+              unscheduledTasks: [],
+              milestones: [baseMilestone],
+              loading: false,
+              error: '',
+              dayWidth: 20,
+              onUpdateMilestoneDate,
+            }),
+          ),
+        );
+      });
+
+      const diamond = host.querySelector('[data-milestone-diamond="ms-1"]') as HTMLElement;
+      expect(diamond).not.toBeNull();
+
+      await act(async () => {
+        diamond.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      });
+      expect(onUpdateMilestoneDate).toHaveBeenCalledWith('ms-1', '2026-05-11');
+
+      await act(async () => {
+        diamond.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      });
+      expect(onUpdateMilestoneDate).toHaveBeenCalledWith('ms-1', '2026-05-09');
+
+      // Column resize separator attributes & keyboard resize
+      const separator = host.querySelector('th[data-column-key="id"] [role="separator"]') as HTMLElement;
+      expect(separator).not.toBeNull();
+      expect(separator.getAttribute('tabindex')).toBe('0');
+      expect(separator.getAttribute('aria-orientation')).toBe('vertical');
+      expect(separator.getAttribute('aria-label')).toBe('Resize ID column');
+      expect(separator.getAttribute('aria-valuemax')).toBe(String(MAX_COLUMN_WIDTH));
+
+      const initialVal = Number(separator.getAttribute('aria-valuenow'));
+      await act(async () => {
+        separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      });
+      expect(Number(separator.getAttribute('aria-valuenow'))).toBe(initialVal + 12);
+
+      // Enforces MAX_COLUMN_WIDTH upper bound
+      for (let i = 0; i < 60; i++) {
+        await act(async () => {
+          separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
+        });
+      }
+      expect(Number(separator.getAttribute('aria-valuenow'))).toBe(MAX_COLUMN_WIDTH);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
+  });
+
+  it('adds onKeyDown, aria-label, and companyNonWorkSpans shading on unified-tree external group headers', async () => {
+    const extTask = makeTask({
+      id: 'EXT-1',
+      uuid: 'u-ext-1',
+      title: 'External work',
+      isExternal: true,
+      projectId: 'proj-ext',
+      projectName: 'Controls',
+      startDate: '2026-05-03',
+      due: '2026-05-12',
+    });
+
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(GanttChart, {
+            tasks: [extTask],
+            unscheduledTasks: [],
+            milestones: [],
+            loading: false,
+            error: '',
+            dayWidth: 20,
+            activeScope: { kind: 'initiative', id: 'init-1' },
+            externalProjects: [{ id: 'proj-ext', name: 'Controls', startDate: null, targetDate: null, milestones: [] }],
+            daysOff: [
+              {
+                id: 'hol-1',
+                label: 'Company Holiday',
+                startDate: '2026-05-05',
+                endDate: '2026-05-05',
+                assigneeName: null,
+              },
+            ],
+            rows: [
+              {
+                rowKey: 'proj:p-1',
+                kind: 'project',
+                id: 'PROJ',
+                uuid: 'p-1',
+                title: 'Primary Project',
+                description: '',
+                startDate: '2026-05-01',
+                due: '2026-05-20',
+                status: 'Active',
+                statusType: 'started',
+                priorityVal: 1,
+                priority: 'Urgent',
+                assignee: 'Alice',
+                assigneeId: 'u-1',
+                url: '',
+                depth: 0,
+                childCount: 0,
+                isExpandable: false,
+                isExpanded: false,
+                teamId: '',
+                projectId: 'p-1',
+                projectName: 'Primary Project',
+                blocks: [],
+                blockedBy: [],
+                progress: 0,
+                totalChildren: 0,
+                completedChildren: 0,
+              },
+            ],
+            unscheduledRows: [],
+          }),
+        );
+      });
+
+      const extGroupRow = host.querySelector('tr[data-project-group="proj-ext"]') as HTMLElement;
+      expect(extGroupRow).not.toBeNull();
+      expect(extGroupRow.querySelector('[data-day-off="Company Holiday"]')).not.toBeNull();
+
+      const toggleBtn = extGroupRow.querySelector('button[data-project-group-toggle="proj-ext"]') as HTMLButtonElement;
+      expect(toggleBtn.getAttribute('aria-label')).toBe('Collapse Controls (1 issue)');
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+
+      await act(async () => {
+        extGroupRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+      expect(toggleBtn.getAttribute('aria-label')).toBe('Expand Controls (1 issue)');
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
       host.remove();
       (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
     }

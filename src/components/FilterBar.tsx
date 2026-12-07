@@ -97,6 +97,7 @@ function XIcon() {
       stroke="currentColor"
       strokeWidth="1.5"
       strokeLinecap="round"
+      aria-hidden="true"
     >
       <line x1="18" y1="6" x2="6" y2="18" />
       <line x1="6" y1="6" x2="18" y2="18" />
@@ -245,24 +246,42 @@ export default function FilterBar({
         >
           <span className="text-[10.5px] uppercase tracking-wider text-text-muted font-semibold mr-1">Filters</span>
           {hasSearch && (
-            <ActiveChip label={`"${filters.search}"`} onClear={() => onFiltersChange({ ...filters, search: '' })} />
+            <ActiveChip
+              label={`"${filters.search}"`}
+              clearLabel="Clear search filter"
+              onClear={() => onFiltersChange({ ...filters, search: '' })}
+            />
           )}
           {hasAssignee && (
-            <ActiveChip label={filters.assignee} onClear={() => onFiltersChange({ ...filters, assignee: '' })} />
+            <ActiveChip
+              label={filters.assignee}
+              clearLabel="Clear assignee filter"
+              onClear={() => onFiltersChange({ ...filters, assignee: '' })}
+            />
           )}
           {hasStatus && (
-            <ActiveChip label={filters.status} onClear={() => onFiltersChange({ ...filters, status: '' })} />
+            <ActiveChip
+              label={filters.status}
+              clearLabel="Clear status filter"
+              onClear={() => onFiltersChange({ ...filters, status: '' })}
+            />
           )}
           {hasDateRange && (
             <ActiveChip
               label={`${filters.dateFrom || '…'} → ${filters.dateTo || '…'}`}
+              clearLabel="Clear date range filter"
               onClear={() => onFiltersChange({ ...filters, dateFrom: '', dateTo: '' })}
             />
           )}
           {hasHiddenCompleted && (
-            <ActiveChip label="Completed hidden" onClear={() => onFiltersChange({ ...filters, showCompleted: true })} />
+            <ActiveChip
+              label="Completed hidden"
+              clearLabel="Clear completed tasks filter"
+              onClear={() => onFiltersChange({ ...filters, showCompleted: true })}
+            />
           )}
           <button
+            type="button"
             onClick={clearAll}
             className="ml-1 text-[11px] text-text-muted hover:text-text-primary cursor-pointer underline underline-offset-2 decoration-dotted"
           >
@@ -274,14 +293,16 @@ export default function FilterBar({
   );
 }
 
-function ActiveChip({ label, onClear }: { label: string; onClear: () => void }) {
+function ActiveChip({ label, clearLabel, onClear }: { label: string; clearLabel: string; onClear: () => void }) {
   return (
     <span className="inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded-[5px] bg-accent/10 border border-accent/30 text-[11px] font-medium text-accent">
       <span className="truncate max-w-[180px]">{label}</span>
       <button
+        type="button"
         onClick={onClear}
         className="flex items-center justify-center w-4 h-4 rounded hover:bg-accent/20 cursor-pointer"
-        title="Clear filter"
+        aria-label={clearLabel}
+        title={clearLabel}
       >
         <XIcon />
       </button>

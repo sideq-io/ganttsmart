@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   ActiveScope,
   DayOff,
@@ -53,6 +53,7 @@ import {
   getColumnDef,
   loadColumnWidths,
   loadVisibleColumns,
+  MAX_COLUMN_WIDTH,
   normalizeVisibleColumns,
   reconcileFiltersWithVisibleColumns,
   saveColumnWidths,
@@ -74,8 +75,10 @@ import {
 import ColumnPicker from './ColumnPicker';
 import ColumnFilterPopover from './ColumnFilterPopover';
 import DependencyArrows, { type ActiveBarDrag } from './DependencyArrows';
+import { openDetailPanel } from './detailPanelStore';
 import GanttRow from './GanttRow';
 import { openMilestonePanel } from './milestonePanelStore';
+import SingleDatePicker from './SingleDatePicker';
 
 interface Props {
   tasks: Task[];
@@ -83,6 +86,7 @@ interface Props {
   milestones: Milestone[];
   loading: boolean;
   error: string;
+  onRetry?: () => void;
   dayWidth: number;
   timeScale?: TimeScale;
   /** Omit to render the timeline at a fixed zoom — e.g. exports and tests */
@@ -160,21 +164,30 @@ interface Props {
 // Resize handle component
 function ResizeHandle({
   col,
+  columnLabel,
+  width,
+  minWidth,
+  maxWidth,
   onResizeStart,
   onResize,
   onResizeEnd,
   onResizeCancel,
+  onStepResize,
 }: {
   col: ColumnKey;
+  columnLabel: string;
+  width: number;
+  minWidth: number;
+  maxWidth: number;
   onResizeStart: () => void;
   onResize: (col: ColumnKey, delta: number) => void;
   onResizeEnd: () => void;
   onResizeCancel: () => void;
+  onStepResize: (delta: number) => void;
 }) {
   const cleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => () => cleanupRef.current?.(), []);
-
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
@@ -219,13 +232,33 @@ function ResizeHandle({
     [col, onResizeStart, onResize, onResizeEnd, onResizeCancel],
   );
 
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        const step = e.shiftKey ? 32 : 12;
+        onStepResize(e.key === 'ArrowRight' ? step : -step);
+      }
+    },
+    [onStepResize],
+  );
+
   return (
     <div
       data-column-resize={col}
-      className="absolute right-0 top-0 bottom-0 w-[5px] cursor-col-resize z-10 group hover:bg-accent/30 transition-colors"
+      role="separator"
+      tabIndex={0}
+      aria-orientation="vertical"
+      aria-label={`Resize ${columnLabel} column`}
+      aria-valuenow={width}
+      aria-valuemin={minWidth}
+      aria-valuemax={maxWidth}
+      className="absolute right-0 top-0 bottom-0 w-[5px] cursor-col-resize z-10 group hover:bg-accent/30 focus-visible:bg-accent/40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent transition-colors"
       onMouseDown={handleMouseDown}
+      onKeyDown={handleKeyDown}
     >
-      <div className="absolute right-0 top-0 bottom-0 w-px bg-border-primary group-hover:bg-accent transition-colors" />
+      <div className="absolute right-0 top-0 bottom-0 w-px bg-border-primary group-hover:bg-accent group-focus-visible:bg-accent transition-colors" />
     </div>
   );
 }
@@ -266,6 +299,7 @@ export default function GanttChart({
   milestones,
   loading,
   error,
+  onRetry,
   dayWidth,
   timeScale = 'day',
   onDayWidthChange,
@@ -316,6 +350,7 @@ export default function GanttChart({
   onSwitchScope,
 }: Props) {
   const [unscheduledVisible, setUnscheduledVisible] = useState(true);
+  const unscheduledPanelId = useId();
   const [internalSelectedColumns, setInternalSelectedColumns] = useState<ColumnKey[]>(loadVisibleColumns);
   const selectedColumns = propSelectedColumns ?? internalSelectedColumns;
   const [openFilterKey, setOpenFilterKey] = useState<ColumnKey | null>(null);
@@ -758,7 +793,7 @@ export default function GanttChart({
     // the mouseup, and the persisted widths would then miss the last move.
     const next = {
       ...liveWidthsRef.current,
-      [col]: Math.max(baseWidthsRef.current[col] + delta, getColumnDef(col).minWidth),
+      [col]: Math.min(Math.max(baseWidthsRef.current[col] + delta, getColumnDef(col).minWidth), MAX_COLUMN_WIDTH),
     };
     liveWidthsRef.current = next;
     setSavedColWidths(next);
@@ -773,6 +808,20 @@ export default function GanttChart({
     liveWidthsRef.current = restored;
     setSavedColWidths(restored);
   }, []);
+
+  const makeKeyboardResizeHandler = useCallback(
+    (col: ColumnKey) => (delta: number) => {
+      const minW = getColumnDef(col).minWidth;
+      const currentW = liveWidthsRef.current[col];
+      const clamped = Math.min(Math.max(currentW + delta, minW), MAX_COLUMN_WIDTH);
+      if (clamped === currentW) return;
+      const next = { ...liveWidthsRef.current, [col]: clamped };
+      liveWidthsRef.current = next;
+      setSavedColWidths(next);
+      saveColumnWidths(next);
+    },
+    [],
+  );
 
   // All computation must happen before early returns to respect Rules of Hooks
   const todayKey = new Date().toDateString();
@@ -1036,15 +1085,14 @@ export default function GanttChart({
   const { chartStart, totalDays } = useMemo(() => {
     if (!hasScheduledContent) return { chartStart: today, totalDays: 0 };
 
-    // If user set explicit date range, use it
-    const hasDateRange = dateFrom && dateTo;
-
+    // If user set explicit date range, use it (supporting open-ended from-only or to-only ranges)
     let chartStart: Date;
     let chartEnd: Date;
 
-    if (hasDateRange) {
+    if (dateFrom && dateTo) {
       chartStart = new Date(dateFrom + 'T00:00:00');
       chartEnd = new Date(dateTo + 'T00:00:00');
+      if (chartEnd < chartStart) chartEnd = new Date(chartStart);
     } else {
       const allDates: number[] = [today.getTime()];
       tasks.forEach((t) => {
@@ -1076,10 +1124,19 @@ export default function GanttChart({
 
       const minDate = new Date(Math.min(...allDates));
       const maxDate = new Date(Math.max(...allDates));
-      chartStart = new Date(minDate);
-      chartStart.setDate(chartStart.getDate() - 2);
-      chartEnd = new Date(maxDate);
-      chartEnd.setDate(chartEnd.getDate() + 3);
+      if (dateFrom) {
+        chartStart = new Date(dateFrom + 'T00:00:00');
+      } else {
+        chartStart = new Date(minDate);
+        chartStart.setDate(chartStart.getDate() - 2);
+      }
+      if (dateTo) {
+        chartEnd = new Date(dateTo + 'T00:00:00');
+      } else {
+        chartEnd = new Date(maxDate);
+        chartEnd.setDate(chartEnd.getDate() + 3);
+      }
+      if (chartEnd < chartStart) chartEnd = new Date(chartStart);
     }
 
     // Snap the range to whole week/month/quarter columns so the timeline never starts or ends mid-cell
@@ -1338,6 +1395,18 @@ export default function GanttChart({
       openMilestonePanel(milestone, issuesByMilestone.get(milestone.id) || [], { isExternal });
     },
     [issuesByMilestone],
+  );
+
+  const handleMilestoneKeyReschedule = useCallback(
+    (milestone: ClassifiedMilestone, deltaDays: number) => {
+      if (!onUpdateMilestoneDate || deltaDays === 0) return;
+      const anchorDate = milestone.effectiveTargetDate ?? milestone.targetDate;
+      if (!anchorDate) return;
+      const nd = new Date(anchorDate + 'T00:00:00');
+      nd.setDate(nd.getDate() + deltaDays);
+      void onUpdateMilestoneDate(milestone.id, formatIsoDate(nd));
+    },
+    [onUpdateMilestoneDate],
   );
 
   const companyNonWorkSpans = useMemo(
@@ -1601,7 +1670,16 @@ export default function GanttChart({
           </div>
           <h3 className="text-base font-semibold text-text-primary mb-2">Something went wrong</h3>
           <p className="text-sm text-text-secondary mb-1 max-w-md mx-auto">{error}</p>
-          <p className="text-xs text-text-muted">
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="mt-3 px-3.5 py-1.5 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-light transition-colors cursor-pointer"
+            >
+              Retry
+            </button>
+          )}
+          <p className="text-xs text-text-muted mt-2">
             Press <kbd className="px-1.5 py-0.5 bg-bg-hover rounded border border-border-secondary text-[10px]">R</kbd>{' '}
             to retry
           </p>
@@ -1739,6 +1817,7 @@ export default function GanttChart({
                       <UnscheduledList
                         tasks={group.unscheduledTasks}
                         onReschedule={group.isPrimary || allowExternalEdits ? onReschedule : undefined}
+                        onOpenRowDetail={onOpenRowDetail}
                         expanded
                       />
                     </div>
@@ -1773,6 +1852,7 @@ export default function GanttChart({
                     rows={unifiedUnscheduledRows}
                     onReschedule={ungroupedTaskRescheduleHandler}
                     onRescheduleRow={onRescheduleRow}
+                    onOpenRowDetail={onOpenRowDetail}
                     allowExternalEdits={allowExternalEdits}
                     expanded
                   />
@@ -1819,7 +1899,7 @@ export default function GanttChart({
         ? `${m.name} — ${dateDisplay} · drag to reschedule, click for details`
         : `${m.name} — ${dateDisplay}`;
       const ariaLabel = canDrag
-        ? `${m.name}, milestone target date ${dateDisplay}. Drag to reschedule, click for details.`
+        ? `${m.name}, milestone target date ${dateDisplay}. Use Left/Right arrow keys or drag to reschedule, Enter for details.`
         : `${m.name}, milestone target date ${dateDisplay}`;
 
       return (
@@ -1847,6 +1927,10 @@ export default function GanttChart({
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 openMilestonePanel(m, issuesByMilestone.get(m.id) || [], { isExternal });
+              } else if (canDrag && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+                e.preventDefault();
+                e.stopPropagation();
+                handleMilestoneKeyReschedule(m, e.key === 'ArrowRight' ? 1 : -1);
               }
             }}
             title={tooltip}
@@ -1920,6 +2004,7 @@ export default function GanttChart({
         showInlineMilestones={!isProjectScope}
         onMilestoneMouseDown={handleMilestoneMouseDown}
         onMilestoneClick={handleMilestoneClick}
+        onMilestoneKeyReschedule={onUpdateMilestoneDate ? handleMilestoneKeyReschedule : undefined}
         activeMilestoneDrag={rowMilestoneDrag}
         onConnectStart={onCreateRelation && row.kind === 'issue' ? handleConnectStart : undefined}
         onCreateRelationsByIdentifiers={onCreateRelationsByIdentifiers}
@@ -1955,7 +2040,10 @@ export default function GanttChart({
           className="sticky left-0 border-b border-border-primary bg-bg-primary print:hidden"
         >
           <button
-            className="w-full flex items-center justify-between px-4 py-3 text-sm text-text-secondary hover:bg-bg-hover transition-colors"
+            type="button"
+            aria-expanded={unscheduledVisible}
+            aria-controls={unscheduledVisible ? unscheduledPanelId : undefined}
+            className="w-full flex items-center justify-between px-4 py-3 text-sm text-text-secondary hover:bg-bg-hover transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             onClick={() => setUnscheduledVisible((v) => !v)}
           >
             <div className="flex items-center gap-2">
@@ -2020,7 +2108,11 @@ export default function GanttChart({
           </button>
 
           {unscheduledVisible && (
-            <div data-testid="unscheduled-list-container" className="px-4 pb-4 max-h-[240px] overflow-y-auto space-y-3">
+            <div
+              id={unscheduledPanelId}
+              data-testid="unscheduled-list-container"
+              className="px-4 pb-4 max-h-[240px] overflow-y-auto space-y-3"
+            >
               {isUnscheduledGrouped ? (
                 unscheduledProjectGroups.map((group) => (
                   <div key={group.id} data-unscheduled-project-group={group.id} className="space-y-2">
@@ -2035,6 +2127,7 @@ export default function GanttChart({
                         <UnscheduledList
                           tasks={group.unscheduledTasks}
                           onReschedule={group.isPrimary || allowExternalEdits ? onReschedule : undefined}
+                          onOpenRowDetail={onOpenRowDetail}
                         />
                       </div>
                     )}
@@ -2066,6 +2159,7 @@ export default function GanttChart({
                         rows={unifiedUnscheduledRows}
                         onReschedule={ungroupedTaskRescheduleHandler}
                         onRescheduleRow={onRescheduleRow}
+                        onOpenRowDetail={onOpenRowDetail}
                         allowExternalEdits={allowExternalEdits}
                       />
                     </div>
@@ -2248,10 +2342,15 @@ export default function GanttChart({
                     </div>
                     <ResizeHandle
                       col={key}
+                      columnLabel={key === 'task' && !isProjectScope ? 'Item' : getColumnDef(key).label}
+                      width={colWidths[key]}
+                      minWidth={getColumnDef(key).minWidth}
+                      maxWidth={MAX_COLUMN_WIDTH}
                       onResizeStart={handleResizeStart}
                       onResize={handleResizeColumn}
                       onResizeEnd={handleResizeEnd}
                       onResizeCancel={handleResizeCancel}
+                      onStepResize={makeKeyboardResizeHandler(key)}
                     />
                   </th>
                 );
@@ -2341,6 +2440,19 @@ export default function GanttChart({
                           role="row"
                           tabIndex={0}
                           aria-label={`${group.name}, ${group.tasks.length} ${group.tasks.length === 1 ? 'issue' : 'issues'}`}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowDown') {
+                              e.preventDefault();
+                              (e.currentTarget.nextElementSibling as HTMLElement | null)?.focus();
+                            } else if (e.key === 'ArrowUp') {
+                              e.preventDefault();
+                              (e.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
+                            } else if (e.key === 'Enter' || e.key === ' ') {
+                              if ((e.target as HTMLElement).closest('button')) return;
+                              e.preventDefault();
+                              toggleProjectCollapsed(group.id);
+                            }
+                          }}
                           className="bg-bg-header/70 hover:bg-bg-hover/40 transition-colors"
                         >
                           {visibleColumns.map((key, i) => {
@@ -2376,11 +2488,13 @@ export default function GanttChart({
                                       type="button"
                                       data-project-group-toggle={group.id}
                                       aria-expanded={!isGroupCollapsed}
+                                      aria-label={`${isGroupCollapsed ? 'Expand' : 'Collapse'} ${group.name} (${group.tasks.length} ${group.tasks.length === 1 ? 'issue' : 'issues'})`}
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         toggleProjectCollapsed(group.id);
                                       }}
-                                      className="inline-flex items-center justify-center w-5 h-5 -ml-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer shrink-0"
+                                      onMouseDown={(e) => e.stopPropagation()}
+                                      className="inline-flex items-center justify-center w-5 h-5 -ml-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                     >
                                       <svg
                                         width="12"
@@ -2391,6 +2505,7 @@ export default function GanttChart({
                                         strokeWidth="1.5"
                                         strokeLinecap="round"
                                         strokeLinejoin="round"
+                                        className="transition-transform duration-150"
                                         style={{ transform: isGroupCollapsed ? 'rotate(0deg)' : 'rotate(90deg)' }}
                                       >
                                         <polyline points="9 18 15 12 9 6" />
@@ -2399,7 +2514,10 @@ export default function GanttChart({
                                     <span className="text-[12px] font-semibold text-text-primary truncate">
                                       {group.name}
                                     </span>
-                                    <span className="text-[10.5px] font-mono tabular-nums text-text-muted bg-bg-hover rounded-[4px] px-1.5 py-0.5 shrink-0">
+                                    <span
+                                      data-project-group-count={group.id}
+                                      className="text-[10.5px] font-mono tabular-nums text-text-muted bg-bg-hover rounded-[4px] px-1.5 py-0.5 shrink-0"
+                                    >
                                       {group.tasks.length}
                                     </span>
                                   </div>
@@ -2417,6 +2535,19 @@ export default function GanttChart({
                                 className="absolute inset-0 cursor-grab"
                                 style={timelineGridBackgroundStyle(chartStart, dayWidth, timeScale)}
                               />
+                              {companyNonWorkSpans.map((span) => {
+                                const entry = daysOff?.find((e) => e.id === span.id);
+                                return (
+                                  <div
+                                    key={span.id}
+                                    data-day-off={span.label}
+                                    data-day-off-scope={span.scope}
+                                    className={`absolute top-0 bottom-0 pointer-events-none ${span.scope === 'person' ? 'nonwork-person' : 'nonwork-company'}`}
+                                    style={{ left: span.offset * dayWidth, width: span.days * dayWidth }}
+                                    title={entry ? `${span.label} · ${formatDayOffRange(entry)}` : span.label}
+                                  />
+                                );
+                              })}
                               {timeScale === 'day' && todayOffset >= 0 && todayOffset < totalDays && (
                                 <div
                                   data-today-cell="true"
@@ -2439,7 +2570,9 @@ export default function GanttChart({
                                     e.stopPropagation();
                                     toggleProjectCollapsed(group.id);
                                   }}
-                                  className="absolute top-1/2 -translate-y-1/2 h-[22px] rounded-[4px] bg-bg-hover/90 border border-border-secondary/80 z-[2] cursor-pointer"
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                  title={`${group.name}: ${group.summaryStart} → ${group.summaryEnd}`}
+                                  className="absolute top-1/2 -translate-y-1/2 h-[22px] rounded-[4px] bg-bg-hover/90 border border-border-secondary/80 z-[2] cursor-pointer hover:border-accent/60 transition-colors"
                                   style={{ left: summaryLeft, width: summaryWidth }}
                                 />
                               )}
@@ -2817,6 +2950,7 @@ function UnscheduledList({
   rows,
   onReschedule,
   onRescheduleRow,
+  onOpenRowDetail,
   allowExternalEdits = false,
   expanded,
 }: {
@@ -2824,6 +2958,7 @@ function UnscheduledList({
   rows?: GanttRowItem[];
   onReschedule?: (taskUuid: string, newDueDate: string) => Promise<void>;
   onRescheduleRow?: (row: GanttRowItem, newDueDate: string) => Promise<void>;
+  onOpenRowDetail?: (row: GanttRowItem) => void;
   allowExternalEdits?: boolean;
   expanded?: boolean;
 }) {
@@ -2844,6 +2979,7 @@ function UnscheduledList({
     kindLabel?: string;
     isExternal?: boolean;
     row?: GanttRowItem;
+    task?: Task;
   }> = [
     ...(rows ?? []).map((r) => ({
       key: r.rowKey,
@@ -2868,6 +3004,7 @@ function UnscheduledList({
       priority: t.priority,
       priorityVal: t.priorityVal,
       isExternal: t.isExternal,
+      task: t,
     })),
   ];
 
@@ -2875,11 +3012,20 @@ function UnscheduledList({
     <div className={`grid gap-2 ${expanded ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'}`}>
       {items.map((item) => {
         const isLockedExternal = Boolean(item.isExternal && !allowExternalEdits);
+        const onOpenDetail =
+          item.row && onOpenRowDetail
+            ? () => onOpenRowDetail(item.row!)
+            : item.row && item.row.kind === 'issue'
+              ? () => openDetailPanel({ ...item.row! })
+              : item.task
+                ? () => openDetailPanel(item.task!)
+                : undefined;
         return (
           <UnscheduledRow
             key={item.key}
             item={item}
             todayStr={todayStr}
+            onOpenDetail={onOpenDetail}
             onSchedule={
               isLockedExternal
                 ? undefined
@@ -2899,6 +3045,7 @@ function UnscheduledList({
 function UnscheduledRow({
   item,
   todayStr,
+  onOpenDetail,
   onSchedule,
 }: {
   item: {
@@ -2912,6 +3059,7 @@ function UnscheduledRow({
     kindLabel?: string;
   };
   todayStr: string;
+  onOpenDetail?: () => void;
   onSchedule?: (newDueDate: string) => Promise<void>;
 }) {
   const [date, setDate] = useState(todayStr);
@@ -2933,9 +3081,33 @@ function UnscheduledRow({
   );
 
   return (
-    <div className="flex items-center gap-3 bg-bg-card border border-border-primary rounded-lg p-2.5 hover:border-border-secondary transition-colors">
+    <div
+      data-unscheduled-card={item.id}
+      tabIndex={0}
+      aria-label={`${item.id}: ${item.title}, ${item.priority} priority, ${item.status}, unscheduled`}
+      onKeyDown={(e) => {
+        const targetEl = e.target instanceof Element ? e.target : null;
+        if (targetEl && !e.currentTarget.contains(targetEl)) return;
+        if (targetEl?.closest('input, select, textarea')) return;
+        const isInteractiveChild = Boolean(
+          targetEl && targetEl !== e.currentTarget && targetEl.closest('button, a, input, select, textarea'),
+        );
+        if ((e.key === 'Enter' || e.key === ' ') && !isInteractiveChild && onOpenDetail) {
+          e.preventDefault();
+          onOpenDetail();
+        } else if (e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey && !e.altKey && onOpenDetail) {
+          e.preventDefault();
+          onOpenDetail();
+        }
+      }}
+      className="flex items-center gap-3 bg-bg-card border border-border-primary rounded-lg p-2.5 hover:border-border-secondary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    >
       <Avatar name={item.assignee} size="sm" />
-      <div className="min-w-0 flex-1">
+      <div
+        className={`min-w-0 flex-1 ${onOpenDetail ? 'cursor-pointer' : ''}`}
+        onClick={onOpenDetail ? () => onOpenDetail() : undefined}
+        title={onOpenDetail ? 'Open details (Enter / i)' : undefined}
+      >
         <div className="flex items-center gap-1.5 mb-0.5">
           <span className="font-mono tabular-nums text-[10px] tracking-[0.03em] shrink-0 px-1.5 py-0.5 rounded bg-bg-hover text-text-muted">
             {item.id}
@@ -2951,16 +3123,25 @@ function UnscheduledRow({
         <div className="text-[12.5px] font-medium text-text-primary leading-snug truncate">{item.title}</div>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
-        <input
-          type="date"
+        <SingleDatePicker
+          taskId={item.id}
+          kind="due"
+          cellAttr="none"
           value={date}
-          onChange={(e) => setDate(e.target.value)}
           disabled={busy || !onSchedule}
-          className="bg-bg-primary border border-border-primary rounded-md text-text-primary text-xs px-2 py-1 outline-none hover:border-border-secondary focus:border-accent disabled:opacity-50"
-        />
+          ariaLabel={`Select due date for ${item.id}`}
+          popoverLabel={`Due date for ${item.id}`}
+          title={`Due date: ${date}`}
+          onChange={(iso) => setDate(iso)}
+          className="bg-bg-primary border border-border-primary rounded-md text-text-primary text-xs font-mono tabular-nums px-2 py-1 outline-none hover:border-border-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {date}
+        </SingleDatePicker>
         <button
+          type="button"
           onClick={() => schedule(date)}
           disabled={busy || !onSchedule || !date}
+          aria-label={`Schedule ${item.id}`}
           className="px-2.5 py-1 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-light transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           title="Set due date"
         >
@@ -3057,6 +3238,7 @@ function UnscheduledMilestoneRow({
         <div className="flex items-center gap-1.5 shrink-0">
           <input
             type="date"
+            aria-label={`Target date for ${milestone.name}`}
             value={date}
             onChange={(e) => setDate(e.target.value)}
             disabled={busy}
@@ -3066,6 +3248,7 @@ function UnscheduledMilestoneRow({
             type="button"
             onClick={() => schedule(date)}
             disabled={busy || !date}
+            aria-label={`Schedule ${milestone.name}`}
             className="px-2.5 py-1 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-light transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             title="Set target date"
           >

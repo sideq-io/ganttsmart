@@ -85,6 +85,7 @@ interface Props {
     allowDrag: boolean,
   ) => void;
   onMilestoneClick?: (milestone: ClassifiedMilestone) => void;
+  onMilestoneKeyReschedule?: (milestone: ClassifiedMilestone, deltaDays: number) => void;
   activeMilestoneDrag?: { id: string; delta: number } | null;
   multiYear?: boolean;
   onConnectStart?: (taskId: string, direction: 'blocks' | 'blockedBy', e: React.MouseEvent) => void;
@@ -215,6 +216,7 @@ function areGanttRowPropsEqual(prev: Props, next: Props): boolean {
     prev.showInlineMilestones !== next.showInlineMilestones ||
     prev.onMilestoneMouseDown !== next.onMilestoneMouseDown ||
     prev.onMilestoneClick !== next.onMilestoneClick ||
+    prev.onMilestoneKeyReschedule !== next.onMilestoneKeyReschedule ||
     prev.activeMilestoneDrag?.id !== next.activeMilestoneDrag?.id ||
     prev.activeMilestoneDrag?.delta !== next.activeMilestoneDrag?.delta ||
     prev.multiYear !== next.multiYear ||
@@ -273,6 +275,7 @@ const GanttRow = memo(function GanttRow({
   showInlineMilestones = false,
   onMilestoneMouseDown,
   onMilestoneClick,
+  onMilestoneKeyReschedule,
   activeMilestoneDrag,
   multiYear,
   onConnectStart,
@@ -437,6 +440,7 @@ const GanttRow = memo(function GanttRow({
   const blocksAnchorRef = useRef<HTMLDivElement>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
+  const rowRef = useRef<HTMLTableRowElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const titleDoneRef = useRef(false);
   const isEditingTitle = editingTitle && canInlineEdit;
@@ -601,6 +605,11 @@ const GanttRow = memo(function GanttRow({
   const activeAssigneeId =
     item.assigneeId ?? (teamUsers?.find((u) => u.name === item.assignee && item.assignee !== 'Unassigned')?.id || '');
 
+  const triggerOpenDetail = useCallback(() => {
+    if (onOpenDetail) onOpenDetail(item);
+    else if (isIssueRow) openDetailPanel({ ...item });
+  }, [onOpenDetail, item, isIssueRow]);
+
   const startTitleEdit = () => {
     if (!canInlineEdit) return;
     setMenu(null);
@@ -609,10 +618,13 @@ const GanttRow = memo(function GanttRow({
     setEditingTitle(true);
   };
 
-  const finishTitleEdit = (save: boolean) => {
+  const finishTitleEdit = (save: boolean, restoreFocus = false) => {
     if (titleDoneRef.current) return;
     titleDoneRef.current = true;
     setEditingTitle(false);
+    if (restoreFocus) {
+      requestAnimationFrame(() => rowRef.current?.focus());
+    }
     const next = titleDraft.trim();
     if (save && next && next !== item.title) {
       if (rowInlineEdit) void rowInlineEdit.renameRow(item, next);
@@ -1345,16 +1357,24 @@ const GanttRow = memo(function GanttRow({
               {showTreeGutter && treeGutter}
               <div className="min-w-0 flex-1 flex items-center gap-1.5">
                 {/* Dependency violation warning steps aside while renaming to give the input room. */}
-                {!isEditingTitle && depViolation && depViolation.length > 0 && (
-                  <span
-                    className="inline-flex items-center gap-0.5 shrink-0 cursor-help text-high"
-                    title={`Starts before ${depViolation.length === 1 ? depViolation[0] + ' is' : depViolation.join(', ') + ' are'} due — dependency may be violated`}
-                  >
-                    <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor">
-                      <path d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 00.016 1.001c.184.31.524.5.893.5h13.906c.37 0 .709-.19.893-.5a.98.98 0 00.016-1.001L8.893 1.5zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 01-1.1 0L7.1 5.995A.905.905 0 018 5zm.002 6.5a.75.75 0 110 1.5.75.75 0 010-1.5z" />
-                    </svg>
-                  </span>
-                )}
+                {!isEditingTitle &&
+                  depViolation &&
+                  depViolation.length > 0 &&
+                  (() => {
+                    const depViolationMsg = `Starts before ${depViolation.length === 1 ? depViolation[0] + ' is' : depViolation.join(', ') + ' are'} due — dependency may be violated`;
+                    return (
+                      <span
+                        role="img"
+                        aria-label={depViolationMsg}
+                        className="inline-flex items-center gap-0.5 shrink-0 cursor-help text-high"
+                        title={depViolationMsg}
+                      >
+                        <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                          <path d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 00.016 1.001c.184.31.524.5.893.5h13.906c.37 0 .709-.19.893-.5a.98.98 0 00.016-1.001L8.893 1.5zM8 5c.535 0 .954.462.9.995l-.35 3.507a.552.552 0 01-1.1 0L7.1 5.995A.905.905 0 018 5zm.002 6.5a.75.75 0 110 1.5.75.75 0 010-1.5z" />
+                        </svg>
+                      </span>
+                    );
+                  })()}
                 {isEditingTitle ? (
                   <input
                     ref={titleInputRef}
@@ -1368,10 +1388,10 @@ const GanttRow = memo(function GanttRow({
                       e.stopPropagation();
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        finishTitleEdit(true);
+                        finishTitleEdit(true, true);
                       } else if (e.key === 'Escape') {
                         e.preventDefault();
-                        finishTitleEdit(false);
+                        finishTitleEdit(false, true);
                       }
                     }}
                     onMouseDown={(e) => e.stopPropagation()}
@@ -1903,6 +1923,7 @@ const GanttRow = memo(function GanttRow({
 
   return (
     <tr
+      ref={rowRef}
       data-row-kind={item.kind}
       data-row-key={item.rowKey}
       data-task-id={item.id}
@@ -1962,7 +1983,17 @@ const GanttRow = memo(function GanttRow({
         if (e.key === 'Enter' || e.key === ' ') {
           if (isInteractiveChild) return;
           e.preventDefault();
-          if (isSafeUrl(item.url)) window.open(item.url, '_blank', 'noopener,noreferrer');
+          triggerOpenDetail();
+        }
+        if (e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (targetEl?.closest('input, select, textarea')) return;
+          e.preventDefault();
+          triggerOpenDetail();
+        }
+        if (e.key === 'F2' && !e.ctrlKey && !e.metaKey && !e.altKey && canInlineEdit) {
+          if (targetEl?.closest('input, select, textarea')) return;
+          e.preventDefault();
+          startTitleEdit();
         }
         if (e.key === 's' && !e.ctrlKey && !e.metaKey && !e.altKey && canInlineEdit) {
           if (targetEl?.closest('input, select, textarea')) return;
@@ -2130,8 +2161,7 @@ const GanttRow = memo(function GanttRow({
                   const wasDrag = didDragRef.current;
                   didDragRef.current = false;
                   if (!wasDrag || (!canDragDue && !canDragStart)) {
-                    if (onOpenDetail) onOpenDetail(item);
-                    else if (isIssueRow) openDetailPanel({ ...item });
+                    triggerOpenDetail();
                   }
                 }}
                 onMouseDown={canDragDue || canDragStart ? handleMoveStart : undefined}
@@ -2293,7 +2323,11 @@ const GanttRow = memo(function GanttRow({
                     allowDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
                   }`}
                   title={tooltip}
-                  aria-label={`${m.name}, milestone target date ${dateDisplay}`}
+                  aria-label={
+                    allowDrag
+                      ? `${m.name}, milestone target date ${dateDisplay}. Use Left/Right arrow keys or drag to reschedule, Enter for details.`
+                      : `${m.name}, milestone target date ${dateDisplay}`
+                  }
                   onMouseDown={(e) => {
                     e.stopPropagation();
                     milestoneDragTrackRef.current = { startX: e.clientX, didDrag: false };
@@ -2318,6 +2352,14 @@ const GanttRow = memo(function GanttRow({
                       e.preventDefault();
                       e.stopPropagation();
                       onMilestoneClick?.(m);
+                    } else if (
+                      allowDrag &&
+                      onMilestoneKeyReschedule &&
+                      (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onMilestoneKeyReschedule(m, e.key === 'ArrowRight' ? 1 : -1);
                     }
                   }}
                 >

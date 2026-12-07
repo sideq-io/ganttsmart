@@ -484,6 +484,73 @@ describe('Header account menu export options (happy-dom)', () => {
     });
     expect(onThemeChange).toHaveBeenLastCalledWith('dark');
   });
+
+  it('requires confirmation before calling onDisconnectLinear and supports Cancel / Escape', async () => {
+    await act(async () => {
+      root!.render(<Header {...headerProps} />);
+    });
+
+    await openAccountMenu();
+
+    const disconnectBtn = Array.from(container!.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === 'Disconnect Linear',
+    );
+    expect(disconnectBtn).toBeDefined();
+
+    // First click reveals inline confirmation without disconnecting and focuses Cancel
+    await act(async () => {
+      disconnectBtn!.focus();
+      disconnectBtn!.click();
+    });
+    expect(headerProps.onDisconnectLinear).not.toHaveBeenCalled();
+
+    const confirmGroup = container!.querySelector('[role="group"][aria-label="Confirm disconnect Linear"]');
+    expect(confirmGroup).not.toBeNull();
+    expect(confirmGroup!.textContent).toContain('Disconnect Linear account?');
+    const initialCancelBtn = Array.from(confirmGroup!.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === 'Cancel',
+    ) as HTMLButtonElement;
+    expect(document.activeElement).toBe(initialCancelBtn);
+
+    // Escape cancels confirmation and keeps account menu open
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container!.querySelector('[role="group"][aria-label="Confirm disconnect Linear"]')).toBeNull();
+    expect(
+      Array.from(container!.querySelectorAll('button')).find((btn) => btn.textContent?.trim() === 'Disconnect Linear'),
+    ).toBeDefined();
+
+    // Open confirmation again, click Cancel
+    await act(async () => {
+      Array.from(container!.querySelectorAll('button'))
+        .find((btn) => btn.textContent?.trim() === 'Disconnect Linear')!
+        .click();
+    });
+    const cancelBtn = Array.from(container!.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === 'Cancel',
+    )!;
+    expect(document.activeElement).toBe(cancelBtn);
+    await act(async () => {
+      cancelBtn.click();
+    });
+    expect(headerProps.onDisconnectLinear).not.toHaveBeenCalled();
+    expect(container!.querySelector('[role="group"][aria-label="Confirm disconnect Linear"]')).toBeNull();
+
+    // Confirm disconnect
+    await act(async () => {
+      Array.from(container!.querySelectorAll('button'))
+        .find((btn) => btn.textContent?.trim() === 'Disconnect Linear')!
+        .click();
+    });
+    const confirmBtn = Array.from(
+      container!.querySelectorAll('[role="group"][aria-label="Confirm disconnect Linear"] button'),
+    ).find((btn) => btn.textContent?.trim() === 'Disconnect') as HTMLButtonElement;
+    await act(async () => {
+      confirmBtn.click();
+    });
+    expect(headerProps.onDisconnectLinear).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('Header scope and FolderBreadcrumb integration (IT-185)', () => {

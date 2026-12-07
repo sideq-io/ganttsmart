@@ -631,6 +631,7 @@ function GanttView({
           externalUnscheduledTasks={showExternal ? externalUnscheduledTasks : EMPTY_TASKS}
           loading={loading}
           error={error}
+          onRetry={refresh}
           dayWidth={dayWidth}
           onDayWidthChange={setDayWidth}
           timeScale={timeScale}

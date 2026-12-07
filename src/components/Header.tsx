@@ -208,12 +208,15 @@ export default memo(function Header({
 }: Props) {
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showExportSubmenu, setShowExportSubmenu] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [showFeedbackDialog, setShowFeedbackDialog] = useState(false);
   const [showLegend, setShowLegend] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<'png' | 'pdf' | null>(null);
   const accountRef = useRef<HTMLDivElement>(null);
   const accountBtnRef = useRef<HTMLButtonElement>(null);
   const exportBtnRef = useRef<HTMLButtonElement>(null);
+  const disconnectBtnRef = useRef<HTMLButtonElement>(null);
+  const cancelDisconnectBtnRef = useRef<HTMLButtonElement>(null);
   const legendBtnRef = useRef<HTMLButtonElement>(null);
   const exportSubmenuId = useId();
   const legendPanelId = useId();
@@ -221,6 +224,7 @@ export default memo(function Header({
   const closeAccountMenu = useCallback((opts?: { returnFocus?: boolean }) => {
     setShowAccountMenu(false);
     setShowExportSubmenu(false);
+    setConfirmDisconnect(false);
     if (opts?.returnFocus) {
       accountBtnRef.current?.focus();
     }
@@ -241,6 +245,9 @@ export default memo(function Header({
         if (showExportSubmenu) {
           setShowExportSubmenu(false);
           exportBtnRef.current?.focus();
+        } else if (confirmDisconnect) {
+          setConfirmDisconnect(false);
+          requestAnimationFrame(() => disconnectBtnRef.current?.focus());
         } else {
           closeAccountMenu({ returnFocus: true });
         }
@@ -252,7 +259,13 @@ export default memo(function Header({
       document.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [showAccountMenu, showExportSubmenu, closeAccountMenu]);
+  }, [showAccountMenu, showExportSubmenu, confirmDisconnect, closeAccountMenu]);
+
+  useEffect(() => {
+    if (confirmDisconnect) {
+      cancelDisconnectBtnRef.current?.focus();
+    }
+  }, [confirmDisconnect]);
 
   const handleExport = async (format: 'png' | 'pdf') => {
     if (exportingFormat !== null) return;
@@ -614,16 +627,47 @@ export default memo(function Header({
               <div className="border-t border-border-primary my-1" />
 
               {/* Account management */}
-              <button
-                type="button"
-                onClick={() => {
-                  closeAccountMenu();
-                  onDisconnectLinear();
-                }}
-                className="w-full text-left px-2.5 py-1.5 text-xs text-text-primary hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer"
-              >
-                Disconnect Linear
-              </button>
+              {!confirmDisconnect ? (
+                <button
+                  ref={disconnectBtnRef}
+                  type="button"
+                  onClick={() => setConfirmDisconnect(true)}
+                  className="w-full text-left px-2.5 py-1.5 text-xs text-text-primary hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer"
+                >
+                  Disconnect Linear
+                </button>
+              ) : (
+                <div
+                  role="group"
+                  aria-label="Confirm disconnect Linear"
+                  className="px-2.5 py-2 rounded-[5px] bg-bg-hover/40 border border-border-primary/60 flex flex-col gap-1.5"
+                >
+                  <span className="text-[11px] font-medium text-text-primary">Disconnect Linear account?</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeAccountMenu();
+                        onDisconnectLinear();
+                      }}
+                      className="flex-1 px-2 py-1 rounded bg-urgent text-white text-[11px] font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                    >
+                      Disconnect
+                    </button>
+                    <button
+                      ref={cancelDisconnectBtnRef}
+                      type="button"
+                      onClick={() => {
+                        setConfirmDisconnect(false);
+                        requestAnimationFrame(() => disconnectBtnRef.current?.focus());
+                      }}
+                      className="px-2 py-1 rounded text-[11px] font-medium text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="border-t border-border-primary my-1" />
               <button
                 type="button"

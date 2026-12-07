@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { format } from 'date-fns';
 import { DayPicker, type DateRange } from 'react-day-picker';
 import AnchoredPopover from '@/components/AnchoredPopover';
@@ -25,8 +25,45 @@ function formatYMD(d: Date): string {
   return format(d, 'yyyy-MM-dd');
 }
 
-function formatDisplay(d: Date): string {
-  return format(d, 'MMM d');
+function formatDisplay(d: Date, includeYear = false): string {
+  return format(d, includeYear ? 'MMM d, yyyy' : 'MMM d');
+}
+
+function handleListboxNavigation(e: React.KeyboardEvent, listboxEl: HTMLElement | null): boolean {
+  if (!listboxEl) return false;
+  const options = Array.from(listboxEl.querySelectorAll<HTMLButtonElement>('button[role="option"]'));
+  if (options.length === 0) return false;
+  const activeEl = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+  const currentIdx = activeEl ? options.indexOf(activeEl) : -1;
+
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % options.length;
+    options[nextIdx]?.focus();
+    return true;
+  }
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    const prevIdx = currentIdx < 0 ? options.length - 1 : (currentIdx - 1 + options.length) % options.length;
+    options[prevIdx]?.focus();
+    return true;
+  }
+  if (e.key === 'Home') {
+    e.preventDefault();
+    options[0]?.focus();
+    return true;
+  }
+  if (e.key === 'End') {
+    e.preventDefault();
+    options[options.length - 1]?.focus();
+    return true;
+  }
+  if (e.key === 'Enter' && currentIdx >= 0) {
+    e.preventDefault();
+    options[currentIdx]?.click();
+    return true;
+  }
+  return false;
 }
 
 const NAV_ROW_HEIGHT = 'h-7';
@@ -180,6 +217,7 @@ function AssigneeFilterPopover({
 }: AssigneePopoverProps) {
   const [search, setSearch] = useState('');
   const dialogId = useId();
+  const listboxRef = useRef<HTMLDivElement>(null);
 
   const filtered = useMemo(() => {
     if (!search.trim()) return assignees;
@@ -197,7 +235,9 @@ function AssigneeFilterPopover({
       gap={6}
       viewportMargin={VIEWPORT_MARGIN}
       onPlaced={(el) => {
-        el.querySelector<HTMLElement>('input, button[role="option"], button')?.focus();
+        el.querySelector<HTMLElement>(
+          'input, button[role="option"][aria-selected="true"], button[role="option"], button',
+        )?.focus();
       }}
       id={dialogId}
       role="dialog"
@@ -210,6 +250,7 @@ function AssigneeFilterPopover({
         {Boolean(selected) && (
           <button
             type="button"
+            aria-label="Clear assignee filter"
             onClick={() => {
               onClear();
               onClose(true);
@@ -228,15 +269,29 @@ function AssigneeFilterPopover({
           </span>
           <input
             type="text"
+            aria-label="Search assignees"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                handleListboxNavigation(e, listboxRef.current);
+              }
+            }}
             placeholder="Search assignees…"
             className="h-7 w-full pl-6 pr-2 bg-bg-hover/60 border border-border-primary rounded text-xs text-text-primary outline-none focus:border-accent placeholder:text-text-muted"
           />
         </div>
       )}
 
-      <div role="listbox" aria-label="Assignees" className="max-h-[220px] overflow-y-auto flex flex-col gap-0.5">
+      <div
+        ref={listboxRef}
+        role="listbox"
+        aria-label="Assignees"
+        onKeyDown={(e) => {
+          handleListboxNavigation(e, listboxRef.current);
+        }}
+        className="max-h-[220px] overflow-y-auto flex flex-col gap-0.5"
+      >
         <button
           type="button"
           role="option"
@@ -317,6 +372,7 @@ function StatusFilterPopover({
   onReset,
 }: StatusPopoverProps) {
   const dialogId = useId();
+  const listboxRef = useRef<HTMLDivElement>(null);
   const isFiltering = Boolean(selectedStatus) || !showCompleted;
 
   const resolveStatusType = (name: string): string => {
@@ -339,7 +395,9 @@ function StatusFilterPopover({
       gap={6}
       viewportMargin={VIEWPORT_MARGIN}
       onPlaced={(el) => {
-        el.querySelector<HTMLElement>('button[role="option"], button')?.focus();
+        el.querySelector<HTMLElement>(
+          'button[role="option"][aria-selected="true"], button[role="option"], button',
+        )?.focus();
       }}
       id={dialogId}
       role="dialog"
@@ -352,6 +410,7 @@ function StatusFilterPopover({
         {isFiltering && (
           <button
             type="button"
+            aria-label="Reset status filter"
             onClick={() => {
               onReset();
               onClose(true);
@@ -363,7 +422,15 @@ function StatusFilterPopover({
         )}
       </div>
 
-      <div role="listbox" aria-label="Statuses" className="max-h-[220px] overflow-y-auto flex flex-col gap-0.5">
+      <div
+        ref={listboxRef}
+        role="listbox"
+        aria-label="Statuses"
+        onKeyDown={(e) => {
+          handleListboxNavigation(e, listboxRef.current);
+        }}
+        className="max-h-[220px] overflow-y-auto flex flex-col gap-0.5"
+      >
         <button
           type="button"
           role="option"
@@ -484,6 +551,12 @@ function DateRangeFilterPopover({
       : undefined,
   );
 
+  const initialDefaultMonth = useMemo(() => {
+    if (dateFrom) return new Date(dateFrom + 'T00:00:00');
+    if (dateTo) return new Date(dateTo + 'T00:00:00');
+    return new Date();
+  }, [dateFrom, dateTo]);
+
   const handleApply = () => {
     const f = draft?.from ? formatYMD(draft.from) : '';
     const t = draft?.to ? formatYMD(draft.to) : '';
@@ -497,12 +570,20 @@ function DateRangeFilterPopover({
   };
 
   const hasRange = Boolean(dateFrom || dateTo);
-  const draftComplete = Boolean(draft?.from && draft?.to);
+  const canApply = Boolean(draft?.from || draft?.to);
+  const currentYear = new Date().getFullYear();
+  const includeYear = Boolean(
+    (draft?.from && draft?.to && draft.from.getFullYear() !== draft.to.getFullYear()) ||
+    (draft?.from && draft.from.getFullYear() !== currentYear) ||
+    (draft?.to && draft.to.getFullYear() !== currentYear),
+  );
   const draftLabel = draft?.from
     ? draft.to
-      ? `${formatDisplay(draft.from)} – ${formatDisplay(draft.to)}`
-      : `${formatDisplay(draft.from)} – select end date`
-    : 'Select start date';
+      ? `${formatDisplay(draft.from, includeYear)} – ${formatDisplay(draft.to, includeYear)}`
+      : `From ${formatDisplay(draft.from, includeYear)}`
+    : draft?.to
+      ? `Until ${formatDisplay(draft.to, includeYear)}`
+      : 'Select date range';
 
   return (
     <AnchoredPopover
@@ -528,6 +609,7 @@ function DateRangeFilterPopover({
           <button
             type="button"
             onClick={handleClear}
+            aria-label="Clear date range filter"
             className="text-[11px] text-text-muted hover:text-text-primary cursor-pointer underline underline-offset-2 decoration-dotted"
           >
             Clear
@@ -538,6 +620,7 @@ function DateRangeFilterPopover({
       <DayPicker
         mode="range"
         selected={draft}
+        defaultMonth={initialDefaultMonth}
         onSelect={setDraft}
         numberOfMonths={wideEnough ? 2 : 1}
         showOutsideDays
@@ -579,11 +662,9 @@ function DateRangeFilterPopover({
           <button
             type="button"
             onClick={handleApply}
-            disabled={!draftComplete}
+            disabled={!canApply}
             className={`px-3 py-1 rounded-md text-white text-xs font-medium transition-colors shadow-sm ${
-              draftComplete
-                ? 'bg-accent cursor-pointer hover:bg-accent/90'
-                : 'bg-accent/50 cursor-not-allowed opacity-60'
+              canApply ? 'bg-accent cursor-pointer hover:bg-accent/90' : 'bg-accent/50 cursor-not-allowed opacity-60'
             }`}
           >
             Apply

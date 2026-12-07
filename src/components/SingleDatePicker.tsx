@@ -7,7 +7,7 @@ import { formatIsoDate } from '@/utils/date';
 interface Props {
   taskId: string;
   kind: 'due' | 'start';
-  cellAttr?: 'due' | 'start' | 'duration';
+  cellAttr?: 'due' | 'start' | 'duration' | 'none';
   /** Current date, YYYY-MM-DD or null */
   value: string | null;
   title: string;
@@ -19,6 +19,7 @@ interface Props {
   disabled?: boolean;
   ariaLabel?: string;
   popoverLabel?: string;
+  className?: string;
   onChange: (isoDate: string) => void;
   onClear?: () => void;
   children: ReactNode;
@@ -44,6 +45,7 @@ export default function SingleDatePicker({
   disabled = false,
   ariaLabel,
   popoverLabel: popoverLabelOverride,
+  className,
   onChange,
   onClear,
   children,
@@ -105,7 +107,10 @@ export default function SingleDatePicker({
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
         }}
-        className="-mx-1.5 px-1.5 py-0.5 rounded text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap bg-transparent border-0 cursor-pointer hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 disabled:cursor-not-allowed"
+        className={
+          className ??
+          '-mx-1.5 px-1.5 py-0.5 rounded text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap bg-transparent border-0 cursor-pointer hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 disabled:cursor-not-allowed'
+        }
         style={color ? { color } : undefined}
       >
         {children}

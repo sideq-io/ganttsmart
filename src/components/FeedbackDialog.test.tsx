@@ -13,7 +13,7 @@ vi.mock('@/api/linear', () => ({
   FeedbackTargetNotFoundError: class FeedbackTargetNotFoundError extends Error {},
 }));
 
-describe('FeedbackDialog backdrop and unsaved text protection', () => {
+describe('FeedbackDialog backdrop, unsaved text protection, and tabs accessibility', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
 
@@ -167,5 +167,45 @@ describe('FeedbackDialog backdrop and unsaved text protection', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('wires aria-controls, role="tabpanel", and ArrowLeft/ArrowRight tab switching', async () => {
+    await act(async () => {
+      root!.render(<FeedbackDialog initialType="feature" linearToken="tok" projectName="Alpha" onClose={vi.fn()} />);
+    });
+
+    const tabs = Array.from(container!.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(tabs).toHaveLength(2);
+    const [featureTab, bugTab] = tabs;
+
+    const panel = container!.querySelector('[role="tabpanel"]') as HTMLElement;
+    expect(panel).not.toBeNull();
+    expect(featureTab.getAttribute('aria-controls')).toBe(panel.id);
+    expect(bugTab.getAttribute('aria-controls')).toBe(panel.id);
+    expect(panel.getAttribute('aria-labelledby')).toBe(featureTab.id);
+    expect(featureTab.getAttribute('aria-selected')).toBe('true');
+    expect(bugTab.getAttribute('aria-selected')).toBe('false');
+
+    // Focus tab and press ArrowRight -> switches to Bug Report and keeps focus on Bug tab
+    await act(async () => {
+      featureTab.focus();
+      featureTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+
+    expect(bugTab.getAttribute('aria-selected')).toBe('true');
+    expect(featureTab.getAttribute('aria-selected')).toBe('false');
+    expect(panel.getAttribute('aria-labelledby')).toBe(bugTab.id);
+    expect(document.activeElement).toBe(bugTab);
+    expect(container!.textContent).toContain('Submit Bug Report');
+
+    // Press ArrowLeft -> switches back to Feature Request and keeps focus on Feature tab
+    await act(async () => {
+      bugTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+
+    expect(featureTab.getAttribute('aria-selected')).toBe('true');
+    expect(panel.getAttribute('aria-labelledby')).toBe(featureTab.id);
+    expect(document.activeElement).toBe(featureTab);
+    expect(container!.textContent).toContain('Submit Feature Request');
   });
 });
