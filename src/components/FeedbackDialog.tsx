@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createFeedbackIssue, FeedbackTargetNotFoundError, type CreatedLinearIssue } from '@/api/linear';
 import { backend } from '@/backend';
 import {
@@ -40,9 +40,38 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
   const [validationError, setValidationError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<{ message: string; targetMissing: boolean } | null>(null);
   const [createdIssue, setCreatedIssue] = useState<CreatedLinearIssue | null>(null);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
+  const backdropMouseDownRef = useRef(false);
   const config = useMemo(() => getFeedbackConfig(), []);
+
+  const hasUnsavedChanges =
+    !createdIssue &&
+    [title, tryingToDo, gettingInTheWay, wouldHelp, whatHappened, stepsToReproduce, expectedBehavior].some(
+      (v) => v.trim().length > 0,
+    );
+
+  const requestClose = useCallback(() => {
+    if (hasUnsavedChanges) {
+      setConfirmingDiscard(true);
+      return;
+    }
+    onClose();
+  }, [hasUnsavedChanges, onClose]);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges && confirmingDiscard) {
+      setConfirmingDiscard(false);
+    }
+  }, [hasUnsavedChanges, confirmingDiscard]);
+
+  useEffect(() => {
+    if (confirmingDiscard) {
+      keepEditingRef.current?.focus();
+    }
+  }, [confirmingDiscard]);
 
   useEffect(() => {
     titleInputRef.current?.focus();
@@ -50,14 +79,19 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault();
-        onClose();
+        e.stopPropagation();
+        if (confirmingDiscard) {
+          setConfirmingDiscard(false);
+        } else {
+          requestClose();
+        }
       }
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [onClose]);
+  }, [confirmingDiscard, requestClose]);
 
   const buildDescription = (): string => {
     if (type === 'feature') {
@@ -123,6 +157,7 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
 
     setValidationError(null);
     setSubmitError(null);
+    setConfirmingDiscard(false);
 
     if (!linearToken) {
       setSubmitError({
@@ -160,8 +195,18 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
 
   return (
     <div
+      data-dialog-backdrop="feedback"
       className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        const startedOnBackdrop = backdropMouseDownRef.current;
+        backdropMouseDownRef.current = false;
+        if (startedOnBackdrop && e.target === e.currentTarget) {
+          requestClose();
+        }
+      }}
     >
       <div
         role="dialog"
@@ -182,7 +227,7 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             aria-label="Close feedback dialog"
             className="p-1.5 flex items-center justify-center rounded-md text-text-muted hover:text-text-primary hover:bg-bg-hover transition-colors cursor-pointer"
           >
@@ -201,6 +246,33 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
             </svg>
           </button>
         </div>
+
+        {confirmingDiscard && (
+          <div
+            role="alert"
+            data-testid="feedback-discard-confirm"
+            className="mx-6 mt-3 rounded-lg border border-high/40 bg-high/10 px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs shrink-0"
+          >
+            <span className="text-text-primary font-medium">Discard unsaved feedback?</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                ref={keepEditingRef}
+                type="button"
+                onClick={() => setConfirmingDiscard(false)}
+                className="px-2.5 py-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors cursor-pointer"
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-2.5 py-1 rounded-md bg-urgent text-white font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Mode toggle */}
         <div className="px-6 pt-4 shrink-0">
@@ -481,7 +553,7 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={requestClose}
                   className="px-3 py-2 rounded-md text-xs font-medium text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors cursor-pointer"
                 >
                   Cancel

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { isSafeUrl } from '@/utils/url';
 import { registerToastHandler, type ToastItem as ToastData, type ToastType } from './toastStore';
 
@@ -44,24 +44,47 @@ export default function ToastContainer() {
   return (
     <div className="fixed bottom-6 right-6 z-[250] flex flex-col gap-2 pointer-events-none print:hidden">
       {toasts.map((t) => (
-        <ToastItem key={t.id} toast={t} onDismiss={() => removeToast(t.id)} />
+        <ToastItem key={t.id} toast={t} onDismiss={removeToast} />
       ))}
     </div>
   );
 }
 
-function ToastItem({ toast: t, onDismiss }: { toast: ToastData; onDismiss: () => void }) {
+function ToastItem({ toast: t, onDismiss }: { toast: ToastData; onDismiss: (id: number) => void }) {
+  const duration = t.type === 'error' ? 8000 : 4000;
+  const remainingRef = useRef(duration);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const isPaused = hovered || focused;
+
   useEffect(() => {
-    const timer = setTimeout(onDismiss, t.type === 'error' ? 8000 : 4000);
-    return () => clearTimeout(timer);
-  }, [onDismiss, t.type]);
+    if (isPaused) return;
+    const startedAt = Date.now();
+    const timer = setTimeout(() => onDismiss(t.id), remainingRef.current);
+    return () => {
+      clearTimeout(timer);
+      remainingRef.current = Math.max(0, remainingRef.current - (Date.now() - startedAt));
+    };
+  }, [isPaused, onDismiss, t.id]);
 
   return (
     <div
+      role="status"
+      aria-live={t.type === 'error' ? 'assertive' : 'polite'}
+      aria-atomic="true"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setFocused(false);
+        }
+      }}
       className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg border bg-bg-card shadow-lg max-w-[380px] ${TYPE_CLASSES[t.type]}`}
       style={{ animation: 'slide-in 0.2s ease-out' }}
     >
       <span
+        aria-hidden="true"
         className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${ICON_CLASSES[t.type]}`}
       >
         {ICONS[t.type]}
@@ -73,16 +96,17 @@ function ToastItem({ toast: t, onDismiss }: { toast: ToastData; onDismiss: () =>
             href={t.action.href}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={onDismiss}
+            onClick={() => onDismiss(t.id)}
             className="text-[11px] font-semibold text-accent hover:text-accent/80 cursor-pointer shrink-0 whitespace-nowrap"
           >
             {t.action.label}
           </a>
         ) : (
           <button
+            type="button"
             onClick={() => {
               t.action!.onClick?.();
-              onDismiss();
+              onDismiss(t.id);
             }}
             className="text-[11px] font-semibold text-accent hover:text-accent/80 cursor-pointer shrink-0"
           >
@@ -91,7 +115,7 @@ function ToastItem({ toast: t, onDismiss }: { toast: ToastData; onDismiss: () =>
         ))}
       <button
         type="button"
-        onClick={onDismiss}
+        onClick={() => onDismiss(t.id)}
         aria-label="Dismiss notification"
         className="p-1 -mr-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer shrink-0 transition-colors"
       >

@@ -1,4 +1,6 @@
-import { createElement } from 'react';
+// @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { GanttRowItem, InlineEditHandlers, RowInlineEditHandlers, Task } from '@/types';
@@ -874,5 +876,198 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
     );
     expect(initHtml).toContain('title="Matching items stay expanded while filtering"');
     expect(initHtml).toContain('disabled=""');
+  });
+});
+
+describe('GanttRow - Bar drag Escape cancel, unmount cleanup, and left-edge clamping (IT-204)', () => {
+  function mountRow(props: Partial<React.ComponentProps<typeof GanttRow>> = {}) {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const table = document.createElement('table');
+    const tbody = document.createElement('tbody');
+    table.appendChild(tbody);
+    document.body.appendChild(table);
+    const root = createRoot(tbody);
+    const row = makeIssueRow({ startDate: '2026-05-05', due: '2026-05-10' });
+
+    const render = async (overrideProps: Partial<React.ComponentProps<typeof GanttRow>> = {}) => {
+      await act(async () => {
+        root.render(
+          createElement(GanttRow, {
+            ...defaultProps,
+            row,
+            onReschedule: vi.fn(async () => {}),
+            onRescheduleStart: vi.fn(async () => {}),
+            onRescheduleRange: vi.fn(async () => {}),
+            ...props,
+            ...overrideProps,
+          }),
+        );
+      });
+    };
+
+    const cleanup = async () => {
+      await act(async () => {
+        root.unmount();
+      });
+      table.remove();
+      document.body.style.cursor = '';
+    };
+
+    return { tbody, render, cleanup };
+  }
+
+  it('visually clamps left-edge (start) drag to <= dueDate in bar geometry and preview label', async () => {
+    // 2026-05-05 (day 4, left=80) to 2026-05-10 (day 9, right=200), barWidth=120px at dayWidth=20
+    const onRescheduleStart = vi.fn(async () => {});
+    const { tbody, render, cleanup } = mountRow({ onRescheduleStart });
+    try {
+      await render();
+      const startHandle = tbody.querySelector('[data-resize-edge="start"]') as HTMLElement;
+      const bar = tbody.querySelector('[data-task-bar="ENG-1"]') as HTMLElement;
+      const barWrapper = bar.parentElement as HTMLElement;
+
+      await act(async () => {
+        startHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 100 }));
+      });
+      expect(document.body.style.cursor).toBe('col-resize');
+
+      // Drag left edge far to the right (+200px = +10 days, past May 10 due date)
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 300 }));
+      });
+
+      // Clamped to 1 day ending on May 10: left = 80 + (120 - 20) = 180px, width = 20px
+      expect(barWrapper.style.left).toBe('180px');
+      expect(bar.style.width).toBe('20px');
+
+      // Release mouse -> onUp guards nextStart > item.due and does not reschedule
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 300 }));
+      });
+      expect(onRescheduleStart).not.toHaveBeenCalled();
+      expect(document.body.style.cursor).toBe('');
+
+      // Check clamping at dayWidth=30 (6-day bar: day 4..9 -> left=120, width=180, right=300)
+      await render({ dayWidth: 30 });
+      const wideHandle = tbody.querySelector('[data-resize-edge="start"]') as HTMLElement;
+      const wideBar = tbody.querySelector('[data-task-bar="ENG-1"]') as HTMLElement;
+      const wideWrapper = wideBar.parentElement as HTMLElement;
+      await act(async () => {
+        wideHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 100 }));
+      });
+      // Drag +4 days (+120px) -> May 9..May 10 (width=60 >= 54, label visible inside bar)
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 220 }));
+      });
+      expect(wideBar.textContent).toContain('May 9');
+      // Drag +10 days (+300px, past May 10) -> clamped to May 10 (left=270, width=30, never shows May 15)
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 400 }));
+      });
+      expect(wideWrapper.style.left).toBe('270px');
+      expect(wideBar.style.width).toBe('30px');
+      expect(wideBar.textContent).not.toContain('May 15');
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      expect(document.body.style.cursor).toBe('');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('cancels right-edge, left-edge, and move drags on Escape without calling reschedule handlers', async () => {
+    const onReschedule = vi.fn(async () => {});
+    const onRescheduleStart = vi.fn(async () => {});
+    const onRescheduleRange = vi.fn(async () => {});
+    const { tbody, render, cleanup } = mountRow({ onReschedule, onRescheduleStart, onRescheduleRange });
+
+    try {
+      await render();
+      const bar = tbody.querySelector('[data-task-bar="ENG-1"]') as HTMLElement;
+      const barWrapper = bar.parentElement as HTMLElement;
+      const startHandle = tbody.querySelector('[data-resize-edge="start"]') as HTMLElement;
+      const dueHandle = tbody.querySelector('[data-resize-edge="due"]') as HTMLElement;
+
+      // 1. Right-edge drag -> Escape
+      await act(async () => {
+        dueHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 200 }));
+      });
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 260 }));
+      });
+      expect(bar.style.width).toBe('180px');
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      expect(bar.style.width).toBe('120px');
+      expect(document.body.style.cursor).toBe('');
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 260 }));
+      });
+      expect(onReschedule).not.toHaveBeenCalled();
+
+      // 2. Left-edge drag -> Escape
+      await act(async () => {
+        startHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 80 }));
+      });
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 40 }));
+      });
+      expect(barWrapper.style.left).toBe('40px');
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      expect(barWrapper.style.left).toBe('80px');
+      expect(document.body.style.cursor).toBe('');
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 40 }));
+      });
+      expect(onRescheduleStart).not.toHaveBeenCalled();
+
+      // 3. Whole-bar move -> Escape
+      await act(async () => {
+        bar.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 120 }));
+      });
+      expect(document.body.style.cursor).toBe('grabbing');
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 180 }));
+      });
+      expect(barWrapper.style.left).toBe('140px');
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      expect(barWrapper.style.left).toBe('80px');
+      expect(document.body.style.cursor).toBe('');
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 180 }));
+      });
+      expect(onRescheduleRange).not.toHaveBeenCalled();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('cleans up active drag listeners and restores cursor when GanttRow unmounts mid-drag', async () => {
+    const onReschedule = vi.fn(async () => {});
+    const { tbody, render, cleanup } = mountRow({ onReschedule });
+
+    await render();
+    const dueHandle = tbody.querySelector('[data-resize-edge="due"]') as HTMLElement;
+
+    await act(async () => {
+      dueHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 200 }));
+    });
+    expect(document.body.style.cursor).toBe('col-resize');
+
+    await cleanup();
+    expect(document.body.style.cursor).toBe('');
+
+    // Subsequent mouseup after unmount must not trigger reschedule
+    await act(async () => {
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 260 }));
+    });
+    expect(onReschedule).not.toHaveBeenCalled();
   });
 });

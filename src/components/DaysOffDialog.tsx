@@ -27,6 +27,7 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const labelRef = useRef<HTMLInputElement>(null);
+  const backdropMouseDownRef = useRef(false);
   const ids = { label: useId(), start: useId(), end: useId(), scope: useId(), person: useId(), people: useId() };
 
   // Offer the people on the project plus anyone who already has time off listed
@@ -46,8 +47,9 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
@@ -92,8 +94,18 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
 
   return (
     <div
+      data-dialog-backdrop="days-off"
       className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        const startedOnBackdrop = backdropMouseDownRef.current;
+        backdropMouseDownRef.current = false;
+        if (startedOnBackdrop && e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
         role="dialog"

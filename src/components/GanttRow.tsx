@@ -405,6 +405,7 @@ const GanttRow = memo(function GanttRow({
   const [isMoving, setIsMoving] = useState(false);
   const moveRef = useRef<{ startX: number } | null>(null);
   const didDragRef = useRef(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const milestoneDragTrackRef = useRef<{ startX: number; didDrag: boolean } | null>(null);
   const dragRafRef = useRef<number | null>(null);
 
@@ -418,6 +419,8 @@ const GanttRow = memo(function GanttRow({
   }, []);
 
   const isAnyDrag = isDragging || isDraggingStart || isMoving;
+
+  useEffect(() => () => dragCleanupRef.current?.(), []);
 
   // Inline cell editing: status/assignee/dependency dropdowns (portaled menus), title rename, duration edit
   const [menu, setMenu] = useState<'status' | 'assignee' | 'priority' | 'blockedBy' | 'blocks' | null>(null);
@@ -686,8 +689,10 @@ const GanttRow = memo(function GanttRow({
       : null;
 
   // Apply due date drag (extends/shrinks right edge), start drag (moves left edge), or whole-bar move
-  let displayBarWidth = Math.max(barWidth + dragDelta - startDragDelta, dayWidth);
-  let displayBarLeft = barLeft + startDragDelta + moveDelta;
+  const maxStartDragPx = Math.max(0, barWidth - dayWidth);
+  const clampedStartDragDelta = Math.min(startDragDelta, maxStartDragPx);
+  let displayBarWidth = Math.max(barWidth + dragDelta - clampedStartDragDelta, dayWidth);
+  let displayBarLeft = barLeft + clampedStartDragDelta + moveDelta;
   if (movedPreview) {
     const rawLeft = daysBetween(chartStart, movedPreview.start) * dayWidth;
     const rawWidth = Math.max((daysBetween(movedPreview.start, movedPreview.due) + 1) * dayWidth, dayWidth);
@@ -701,7 +706,9 @@ const GanttRow = memo(function GanttRow({
   }
 
   // Calculate new dates from drag deltas
-  const dragDays = Math.round(dragDelta / dayWidth);
+  const minDragDays = itemStartDate && dueDate ? Math.min(0, -daysBetween(itemStartDate, dueDate)) : null;
+  const rawDragDays = Math.round(dragDelta / dayWidth);
+  const dragDays = minDragDays !== null ? Math.max(rawDragDays, minDragDays) : rawDragDays;
   const newDueDate =
     dueDate && dragDays !== 0
       ? (() => {
@@ -711,7 +718,9 @@ const GanttRow = memo(function GanttRow({
         })()
       : null;
 
-  const startDragDays = Math.round(startDragDelta / dayWidth);
+  const maxStartDragDays = dueDate ? Math.max(0, daysBetween(barStartBaseDate, dueDate)) : null;
+  const rawStartDragDays = Math.round(startDragDelta / dayWidth);
+  const startDragDays = maxStartDragDays !== null ? Math.min(rawStartDragDays, maxStartDragDays) : rawStartDragDays;
   const newStartDate =
     startDragDays !== 0
       ? (() => {
@@ -804,8 +813,26 @@ const GanttRow = memo(function GanttRow({
       if (!dueDate) return;
       e.preventDefault();
       e.stopPropagation();
+      dragCleanupRef.current?.();
       dragRef.current = { startX: e.clientX };
       setIsDragging(true);
+      const prevCursor = document.body.style.cursor;
+      document.body.style.cursor = 'col-resize';
+
+      const resetState = () => {
+        setIsDragging(false);
+        dragRef.current = null;
+        setDragDelta(0);
+        clearBarDragReport();
+      };
+
+      const cleanup = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        window.removeEventListener('keydown', onKeyDown, true);
+        document.body.style.cursor = prevCursor;
+        dragCleanupRef.current = null;
+      };
 
       const onMove = (ev: MouseEvent) => {
         if (!dragRef.current) return;
@@ -814,18 +841,22 @@ const GanttRow = memo(function GanttRow({
         scheduleBarDragReport(delta, 0, 0, false);
       };
 
-      const onUp = (ev: MouseEvent) => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          cleanup();
+          resetState();
+        }
+      };
 
+      const onUp = (ev: MouseEvent) => {
+        cleanup();
         const delta = dragRef.current ? ev.clientX - dragRef.current.startX : 0;
         const days = Math.round(delta / dayWidth);
 
         // Reset all drag state BEFORE the mutation to avoid double-applying the delta
-        setIsDragging(false);
-        dragRef.current = null;
-        setDragDelta(0);
-        clearBarDragReport();
+        resetState();
 
         if (hasReschedule && days !== 0) {
           const nd = new Date(dueDate);
@@ -836,8 +867,10 @@ const GanttRow = memo(function GanttRow({
         }
       };
 
+      dragCleanupRef.current = cleanup;
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
+      window.addEventListener('keydown', onKeyDown, true);
     },
     [dayWidth, dueDate, hasReschedule, triggerReschedule, item.startDate, scheduleBarDragReport, clearBarDragReport],
   );
@@ -847,8 +880,26 @@ const GanttRow = memo(function GanttRow({
     (e: React.MouseEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      dragCleanupRef.current?.();
       startDragRef.current = { startX: e.clientX };
       setIsDraggingStart(true);
+      const prevCursor = document.body.style.cursor;
+      document.body.style.cursor = 'col-resize';
+
+      const resetState = () => {
+        setIsDraggingStart(false);
+        startDragRef.current = null;
+        setStartDragDelta(0);
+        clearBarDragReport();
+      };
+
+      const cleanup = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        window.removeEventListener('keydown', onKeyDown, true);
+        document.body.style.cursor = prevCursor;
+        dragCleanupRef.current = null;
+      };
 
       const onMove = (ev: MouseEvent) => {
         if (!startDragRef.current) return;
@@ -857,18 +908,22 @@ const GanttRow = memo(function GanttRow({
         scheduleBarDragReport(0, delta, 0, false);
       };
 
-      const onUp = (ev: MouseEvent) => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          cleanup();
+          resetState();
+        }
+      };
 
+      const onUp = (ev: MouseEvent) => {
+        cleanup();
         const delta = startDragRef.current ? ev.clientX - startDragRef.current.startX : 0;
         const days = Math.round(delta / dayWidth);
 
         // Reset all drag state BEFORE the mutation
-        setIsDraggingStart(false);
-        startDragRef.current = null;
-        setStartDragDelta(0);
-        clearBarDragReport();
+        resetState();
 
         if (hasRescheduleStart && days !== 0) {
           const nd = new Date(barStartBaseDate);
@@ -879,8 +934,10 @@ const GanttRow = memo(function GanttRow({
         }
       };
 
+      dragCleanupRef.current = cleanup;
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
+      window.addEventListener('keydown', onKeyDown, true);
     },
     [
       dayWidth,
@@ -899,9 +956,27 @@ const GanttRow = memo(function GanttRow({
       if (!dueDate) return;
       e.preventDefault();
       e.stopPropagation();
+      dragCleanupRef.current?.();
       moveRef.current = { startX: e.clientX };
       didDragRef.current = false;
       setIsMoving(true);
+      const prevCursor = document.body.style.cursor;
+      document.body.style.cursor = 'grabbing';
+
+      const resetState = () => {
+        setIsMoving(false);
+        moveRef.current = null;
+        setMoveDelta(0);
+        clearBarDragReport();
+      };
+
+      const cleanup = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        window.removeEventListener('keydown', onKeyDown, true);
+        document.body.style.cursor = prevCursor;
+        dragCleanupRef.current = null;
+      };
 
       const onMove = (ev: MouseEvent) => {
         if (!moveRef.current) return;
@@ -911,18 +986,22 @@ const GanttRow = memo(function GanttRow({
         scheduleBarDragReport(0, 0, delta, true);
       };
 
-      const onUp = (ev: MouseEvent) => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          cleanup();
+          resetState();
+        }
+      };
 
+      const onUp = (ev: MouseEvent) => {
+        cleanup();
         const delta = moveRef.current ? ev.clientX - moveRef.current.startX : 0;
         const days = Math.round(delta / dayWidth);
 
         // Reset all drag state BEFORE mutations
-        setIsMoving(false);
-        moveRef.current = null;
-        setMoveDelta(0);
-        clearBarDragReport();
+        resetState();
 
         if (days !== 0) {
           const moved = isIssueRow
@@ -945,8 +1024,10 @@ const GanttRow = memo(function GanttRow({
         }
       };
 
+      dragCleanupRef.current = cleanup;
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
+      window.addEventListener('keydown', onKeyDown, true);
     },
     [
       dayWidth,
@@ -2058,6 +2139,7 @@ const GanttRow = memo(function GanttRow({
                 {/* Left drag handle (start date — works for setting new or editing existing) */}
                 {canDragStart && (
                   <div
+                    data-resize-edge="start"
                     className="absolute left-0 top-0 bottom-0 w-[6px] cursor-col-resize z-[3] hover:bg-white/20 rounded-l-[4px]"
                     onMouseDown={handleStartDragStart}
                     onClick={(e) => e.stopPropagation()}
@@ -2105,6 +2187,7 @@ const GanttRow = memo(function GanttRow({
 
                 {canDragDue && (
                   <div
+                    data-resize-edge="due"
                     className="absolute right-0 top-0 bottom-0 w-[6px] cursor-col-resize z-[3] hover:bg-white/20 rounded-r-[4px]"
                     onMouseDown={handleDragStart}
                     onClick={(e) => e.stopPropagation()}

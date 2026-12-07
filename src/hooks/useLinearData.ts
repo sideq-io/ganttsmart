@@ -3735,9 +3735,12 @@ export function useLinearData(
   // Ctrl+Z / Cmd+Z undo handler
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.shiftKey) {
-        const tag = (e.target as HTMLElement).tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.defaultPrevented) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest?.('[role="dialog"]') || document.querySelector?.('[role="dialog"]')) return;
+        const tag = target?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
         e.preventDefault();
         void undo();
       }

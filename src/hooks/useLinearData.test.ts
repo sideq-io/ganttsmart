@@ -476,6 +476,83 @@ describe('useLinearData unified mutations and undo', () => {
     expect(mockLinear.updateIssueDueDate).toHaveBeenCalledWith('token-123', 'u-1', '2026-03-05');
   });
 
+  it('handles uppercase Z (Caps Lock) for Ctrl+Z and ignores defaultPrevented, SELECT, contentEditable, and open dialogs', async () => {
+    const { result } = await renderHook(() => useLinearData('token-123'));
+
+    await act(async () => {
+      await result.current.reschedule('u-1', '2026-03-10');
+    });
+    mockLinear.updateIssueDueDate.mockClear();
+
+    // 1. Ignored when defaultPrevented is true
+    const preventDefaultIgnored = vi.fn();
+    await act(async () => {
+      keydownListener?.({
+        ctrlKey: true,
+        key: 'z',
+        shiftKey: false,
+        defaultPrevented: true,
+        target: { tagName: 'DIV' },
+        preventDefault: preventDefaultIgnored,
+      });
+    });
+    expect(mockLinear.updateIssueDueDate).not.toHaveBeenCalled();
+
+    // 2. Ignored when target is SELECT
+    await act(async () => {
+      keydownListener?.({
+        ctrlKey: true,
+        key: 'z',
+        shiftKey: false,
+        target: { tagName: 'SELECT' },
+        preventDefault: preventDefaultIgnored,
+      });
+    });
+    expect(mockLinear.updateIssueDueDate).not.toHaveBeenCalled();
+
+    // 3. Ignored when target is contentEditable
+    await act(async () => {
+      keydownListener?.({
+        ctrlKey: true,
+        key: 'z',
+        shiftKey: false,
+        target: { tagName: 'DIV', isContentEditable: true },
+        preventDefault: preventDefaultIgnored,
+      });
+    });
+    expect(mockLinear.updateIssueDueDate).not.toHaveBeenCalled();
+
+    // 4. Ignored when a [role="dialog"] modal is open
+    const docWithDialog = document as unknown as { querySelector?: (sel: string) => unknown };
+    docWithDialog.querySelector = (sel: string) => (sel === '[role="dialog"]' ? {} : null);
+    await act(async () => {
+      keydownListener?.({
+        metaKey: true,
+        key: 'Z',
+        shiftKey: false,
+        target: { tagName: 'DIV' },
+        preventDefault: preventDefaultIgnored,
+      });
+    });
+    expect(mockLinear.updateIssueDueDate).not.toHaveBeenCalled();
+    docWithDialog.querySelector = () => null;
+
+    // 5. Triggers undo with uppercase 'Z' (Caps Lock) when no dialog is open
+    const preventDefaultZ = vi.fn();
+    await act(async () => {
+      keydownListener?.({
+        metaKey: true,
+        key: 'Z',
+        shiftKey: false,
+        target: { tagName: 'DIV' },
+        preventDefault: preventDefaultZ,
+      });
+    });
+    expect(preventDefaultZ).toHaveBeenCalled();
+    expect(result.current.tasks.find((t) => t.uuid === 'u-1')?.due).toBe('2026-03-05');
+    expect(mockLinear.updateIssueDueDate).toHaveBeenCalledWith('token-123', 'u-1', '2026-03-05');
+  });
+
   it('preserves concurrent edits on other rows during field-level failure rollback', async () => {
     const { result } = await renderHook(() => useLinearData('token-123'));
 

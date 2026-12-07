@@ -158,30 +158,70 @@ interface Props {
 }
 
 // Resize handle component
-function ResizeHandle({ onResize }: { onResize: (delta: number) => void }) {
+function ResizeHandle({
+  col,
+  onResizeStart,
+  onResize,
+  onResizeEnd,
+  onResizeCancel,
+}: {
+  col: ColumnKey;
+  onResizeStart: () => void;
+  onResize: (col: ColumnKey, delta: number) => void;
+  onResizeEnd: () => void;
+  onResizeCancel: () => void;
+}) {
+  const cleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => cleanupRef.current?.(), []);
+
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      cleanupRef.current?.();
       const startX = e.clientX;
+      const prevCursor = document.body.style.cursor;
+      document.body.style.cursor = 'col-resize';
+      onResizeStart();
+
+      const cleanup = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        window.removeEventListener('keydown', onKeyDown, true);
+        document.body.style.cursor = prevCursor;
+        cleanupRef.current = null;
+      };
 
       const onMove = (ev: MouseEvent) => {
-        onResize(ev.clientX - startX);
+        onResize(col, ev.clientX - startX);
+      };
+
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          cleanup();
+          onResizeCancel();
+        }
       };
 
       const onUp = () => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
+        cleanup();
+        onResizeEnd();
       };
 
+      cleanupRef.current = cleanup;
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
+      window.addEventListener('keydown', onKeyDown, true);
     },
-    [onResize],
+    [col, onResizeStart, onResize, onResizeEnd, onResizeCancel],
   );
 
   return (
     <div
+      data-column-resize={col}
       className="absolute right-0 top-0 bottom-0 w-[5px] cursor-col-resize z-10 group hover:bg-accent/30 transition-colors"
       onMouseDown={handleMouseDown}
     >
@@ -395,6 +435,9 @@ export default function GanttChart({
   // Milestone drag — live pixel offset for the diamond, committed on mouseup
   const [milestoneDrag, setMilestoneDrag] = useState<{ id: string; delta: number } | null>(null);
   const milestoneDragRef = useRef<{ id: string; startX: number; didDrag: boolean } | null>(null);
+  const milestoneDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => milestoneDragCleanupRef.current?.(), []);
 
   // Header height drives where the pinned milestone row sits under the sticky header
   // (the header is sticky and its height varies with the time scale).
@@ -705,36 +748,31 @@ export default function GanttChart({
   // Don't leave a grabbing cursor behind if the chart unmounts mid-drag
   useEffect(() => () => panCleanupRef.current?.(), []);
 
-  // Column resize handlers — store base on first drag, apply delta
-  const makeResizeHandler = useCallback(
-    (col: ColumnKey) => {
-      let baseSet = false;
-      return (delta: number) => {
-        if (!baseSet) {
-          baseWidthsRef.current = { ...savedColWidths };
-          baseSet = true;
-          // Reset on mouseup, and persist the width the drag settled on. The live
-          // widths come from a ref: saving inside a state updater would run twice
-          // under StrictMode.
-          const resetBase = () => {
-            baseSet = false;
-            document.removeEventListener('mouseup', resetBase);
-            saveColumnWidths(liveWidthsRef.current);
-          };
-          document.addEventListener('mouseup', resetBase);
-        }
-        // Update the ref now rather than inside a state updater: React may defer the updater past
-        // the mouseup, and the persisted widths would then miss the last move.
-        const next = {
-          ...liveWidthsRef.current,
-          [col]: Math.max(baseWidthsRef.current[col] + delta, getColumnDef(col).minWidth),
-        };
-        liveWidthsRef.current = next;
-        setSavedColWidths(next);
-      };
-    },
-    [savedColWidths],
-  );
+  // Column resize handlers — store base on drag start, apply delta, persist on mouseup, revert on Escape
+  const handleResizeStart = useCallback(() => {
+    baseWidthsRef.current = { ...liveWidthsRef.current };
+  }, []);
+
+  const handleResizeColumn = useCallback((col: ColumnKey, delta: number) => {
+    // Update the ref now rather than inside a state updater: React may defer the updater past
+    // the mouseup, and the persisted widths would then miss the last move.
+    const next = {
+      ...liveWidthsRef.current,
+      [col]: Math.max(baseWidthsRef.current[col] + delta, getColumnDef(col).minWidth),
+    };
+    liveWidthsRef.current = next;
+    setSavedColWidths(next);
+  }, []);
+
+  const handleResizeEnd = useCallback(() => {
+    saveColumnWidths(liveWidthsRef.current);
+  }, []);
+
+  const handleResizeCancel = useCallback(() => {
+    const restored = { ...baseWidthsRef.current };
+    liveWidthsRef.current = restored;
+    setSavedColWidths(restored);
+  }, []);
 
   // All computation must happen before early returns to respect Rules of Hooks
   const todayKey = new Date().toDateString();
@@ -963,6 +1001,7 @@ export default function GanttChart({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         setSelectedArrow(null);
         return;
       }
@@ -1230,9 +1269,19 @@ export default function GanttChart({
         return;
       }
 
+      milestoneDragCleanupRef.current?.();
       milestoneDragRef.current = { id: milestone.id, startX: e.clientX, didDrag: false };
       setMilestoneDrag({ id: milestone.id, delta: 0 });
+      const prevCursor = document.body.style.cursor;
       document.body.style.cursor = 'col-resize';
+
+      const cleanup = () => {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        window.removeEventListener('keydown', onKeyDown, true);
+        document.body.style.cursor = prevCursor;
+        milestoneDragCleanupRef.current = null;
+      };
 
       const onMove = (ev: MouseEvent) => {
         const ref = milestoneDragRef.current;
@@ -1242,10 +1291,18 @@ export default function GanttChart({
         setMilestoneDrag({ id: ref.id, delta });
       };
 
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          cleanup();
+          milestoneDragRef.current = null;
+          setMilestoneDrag(null);
+        }
+      };
+
       const onUp = (ev: MouseEvent) => {
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
-        document.body.style.cursor = '';
+        cleanup();
 
         const ref = milestoneDragRef.current;
         milestoneDragRef.current = null;
@@ -1268,8 +1325,10 @@ export default function GanttChart({
         onUpdateMilestoneDate(milestone.id, iso);
       };
 
+      milestoneDragCleanupRef.current = cleanup;
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
+      window.addEventListener('keydown', onKeyDown, true);
     },
     [dayWidth, onUpdateMilestoneDate, issuesByMilestone],
   );
@@ -2187,7 +2246,13 @@ export default function GanttChart({
                         </button>
                       )}
                     </div>
-                    <ResizeHandle onResize={makeResizeHandler(key)} />
+                    <ResizeHandle
+                      col={key}
+                      onResizeStart={handleResizeStart}
+                      onResize={handleResizeColumn}
+                      onResizeEnd={handleResizeEnd}
+                      onResizeCancel={handleResizeCancel}
+                    />
                   </th>
                 );
               })}

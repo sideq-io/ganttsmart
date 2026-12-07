@@ -2111,3 +2111,229 @@ describe('GanttChart milestone right-edge bounds & empty-state scope switch (IT-
     }
   });
 });
+
+describe('GanttChart drag/resize Escape & unmount cleanup and Escape defaultPrevented (IT-204)', () => {
+  it('cancels milestone drag and column resize on Escape, cleans up on unmount, and ignores defaultPrevented Escape on selectedArrow', async () => {
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    const prevResizeObserver = globalThis.ResizeObserver;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    globalThis.ResizeObserver = class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    } as unknown as typeof ResizeObserver;
+
+    const taskA = makeTask({
+      id: 'ENG-1',
+      uuid: 'u-1',
+      startDate: '2026-05-01',
+      due: '2026-05-05',
+      blocks: ['ENG-2'],
+    });
+    const taskB = makeTask({
+      id: 'ENG-2',
+      uuid: 'u-2',
+      startDate: '2026-05-07',
+      due: '2026-05-15',
+      blockedBy: ['ENG-1'],
+    });
+    const onUpdateMilestoneDate = vi.fn().mockResolvedValue(true);
+
+    localStorage.removeItem('gantt_col_widths');
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    const rectFor = (left: number, right: number, top: number, bottom: number) =>
+      ({
+        left,
+        right,
+        top,
+        bottom,
+        width: right - left,
+        height: bottom - top,
+        x: left,
+        y: top,
+        toJSON: () => {},
+      }) as DOMRect;
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            GanttChart,
+            withRows({
+              tasks: [taskA, taskB],
+              allKnownTasks: [taskA, taskB],
+              unscheduledTasks: [],
+              milestones: [baseMilestone],
+              loading: false,
+              error: '',
+              dayWidth: 20,
+              onUpdateMilestoneDate,
+            }),
+          ),
+        );
+      });
+
+      // 1. Selected arrow stays selected when Escape is already defaultPrevented (e.g. popover dismissed)
+      const body = host.querySelector('[data-testid="gantt-chart-body"]') as HTMLDivElement;
+      const barA = host.querySelector('[data-task-bar="ENG-1"]') as HTMLDivElement;
+      const barB = host.querySelector('[data-task-bar="ENG-2"]') as HTMLDivElement;
+      body.getBoundingClientRect = () => rectFor(0, 1200, 0, 400);
+      barA.getBoundingClientRect = () => rectFor(200, 300, 100, 124);
+      barB.getBoundingClientRect = () => rectFor(340, 500, 144, 168);
+
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      const hitTarget = host.querySelector('path[data-arrow-hit-target="ENG-1->ENG-2"]') as SVGPathElement;
+      await act(async () => {
+        hitTarget.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(host.querySelector('path[data-arrow-source="ENG-1"][data-selected="true"]')).not.toBeNull();
+
+      const preventedEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      preventedEsc.preventDefault();
+      await act(async () => {
+        window.dispatchEvent(preventedEsc);
+      });
+      expect(host.querySelector('path[data-arrow-source="ENG-1"][data-selected="true"]')).not.toBeNull();
+
+      // Unprevented Escape deselects arrow
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      expect(host.querySelector('path[data-arrow-source="ENG-1"][data-selected="true"]')).toBeNull();
+
+      // 2. Milestone drag -> Escape cancels without calling onUpdateMilestoneDate and restores cursor
+      const diamond = host.querySelector('[data-milestone-diamond="ms-1"]') as HTMLElement;
+      const diamondWrapper = diamond.parentElement as HTMLElement;
+      const initialLeft = diamondWrapper.style.left;
+
+      await act(async () => {
+        diamond.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 200 }));
+      });
+      expect(document.body.style.cursor).toBe('col-resize');
+
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 260 }));
+      });
+      expect(diamondWrapper.style.left).not.toBe(initialLeft);
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      expect(diamondWrapper.style.left).toBe(initialLeft);
+      expect(document.body.style.cursor).toBe('');
+
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 260 }));
+      });
+      expect(onUpdateMilestoneDate).not.toHaveBeenCalled();
+
+      // 3. Column resize -> Escape reverts width without persisting and restores cursor
+      const taskTh = host.querySelector('th[data-column-key="task"]') as HTMLElement;
+      const initialWidth = taskTh.style.width;
+      const resizeHandle = host.querySelector('[data-column-resize="task"]') as HTMLElement;
+
+      await act(async () => {
+        resizeHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 300 }));
+      });
+      expect(document.body.style.cursor).toBe('col-resize');
+
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 360 }));
+      });
+      expect(taskTh.style.width).not.toBe(initialWidth);
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      expect(taskTh.style.width).toBe(initialWidth);
+      expect(document.body.style.cursor).toBe('');
+      expect(localStorage.getItem('gantt_col_widths')).toBeNull();
+
+      // 4. Unmount mid-milestone-drag cleans up listeners and restores cursor
+      await act(async () => {
+        diamond.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 200 }));
+      });
+      expect(document.body.style.cursor).toBe('col-resize');
+
+      await act(async () => {
+        root.unmount();
+      });
+      expect(document.body.style.cursor).toBe('');
+
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 280 }));
+      });
+      expect(onUpdateMilestoneDate).not.toHaveBeenCalled();
+    } finally {
+      document.body.style.cursor = '';
+      globalThis.ResizeObserver = prevResizeObserver;
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
+  });
+
+  it('cleans up column resize listeners and restores cursor when GanttChart unmounts mid-resize', async () => {
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    const prevResizeObserver = globalThis.ResizeObserver;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    globalThis.ResizeObserver = class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    } as unknown as typeof ResizeObserver;
+
+    localStorage.removeItem('gantt_col_widths');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            GanttChart,
+            withRows({
+              tasks: [makeTask()],
+              unscheduledTasks: [],
+              milestones: [],
+              loading: false,
+              error: '',
+              dayWidth: 20,
+            }),
+          ),
+        );
+      });
+
+      const resizeHandle = host.querySelector('[data-column-resize="task"]') as HTMLElement;
+      await act(async () => {
+        resizeHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 300 }));
+      });
+      expect(document.body.style.cursor).toBe('col-resize');
+
+      await act(async () => {
+        root.unmount();
+      });
+      expect(document.body.style.cursor).toBe('');
+
+      // Mouseup after unmount must not persist column widths
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 360 }));
+      });
+      expect(localStorage.getItem('gantt_col_widths')).toBeNull();
+    } finally {
+      document.body.style.cursor = '';
+      globalThis.ResizeObserver = prevResizeObserver;
+      host.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
+  });
+});
