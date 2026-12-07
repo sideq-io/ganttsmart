@@ -57,11 +57,11 @@ export interface Project {
   name: string;
 }
 
-export type ScopeKind = 'workspace' | 'initiative' | 'project';
+export type ScopeKind = 'workspace' | 'none' | 'initiative' | 'project';
 
 export interface ActiveScope {
   kind: ScopeKind;
-  /** Initiative UUID or Project UUID; empty string when kind === 'workspace' */
+  /** Initiative UUID or Project UUID; empty string when kind === 'workspace' or kind === 'none' */
   id: string;
 }
 

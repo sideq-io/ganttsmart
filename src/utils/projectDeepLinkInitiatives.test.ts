@@ -55,16 +55,18 @@ const projects: ProjectNode[] = [
 ];
 
 describe('projectDeepLink initiative & workspace scope helpers', () => {
-  it('parses ?initiative=, ?project=, and ?scope=workspace params', () => {
+  it('parses ?initiative=, ?project=, ?scope=workspace, and ?scope=none params', () => {
     expect(readInitiativeParam('?initiative=init-uuid-7')).toBe('init-uuid-7');
     expect(readScopeParam('?scope=workspace')).toBe('workspace');
+    expect(readScopeParam('?scope=none')).toBe('none');
     expect(readScopeParam('?scope=other')).toBeNull();
     expect(readRequestedScope('?initiative=I-7')).toEqual({ kind: 'initiative', value: 'I-7' });
     expect(readRequestedScope('?project=proj-uuid-1')).toEqual({ kind: 'project', value: 'proj-uuid-1' });
     expect(readRequestedScope('?scope=workspace')).toEqual({ kind: 'workspace', value: '' });
+    expect(readRequestedScope('?scope=none')).toEqual({ kind: 'none', value: '' });
   });
 
-  it('resolves ActiveScope by initiative UUID, slugId, name, project, workspace, or saved scope', () => {
+  it('resolves ActiveScope by initiative UUID, slugId, name, project, workspace, none, or saved scope', () => {
     expect(resolveActiveScope(initiatives, projects, '?initiative=I-7', null)).toEqual({
       kind: 'initiative',
       id: 'init-uuid-7',
@@ -75,6 +77,14 @@ describe('projectDeepLink initiative & workspace scope helpers', () => {
     });
     expect(resolveActiveScope(initiatives, projects, '?scope=workspace', null)).toEqual({
       kind: 'workspace',
+      id: '',
+    });
+    expect(resolveActiveScope(initiatives, projects, '?scope=none', null)).toEqual({
+      kind: 'none',
+      id: '',
+    });
+    expect(resolveActiveScope(initiatives, projects, '', { kind: 'none', id: '' })).toEqual({
+      kind: 'none',
       id: '',
     });
     expect(resolveActiveScope(initiatives, projects, '', { kind: 'initiative', id: 'init-uuid-7' })).toEqual({
@@ -107,10 +117,16 @@ describe('projectDeepLink initiative & workspace scope helpers', () => {
     expect(synced.has('project')).toBe(false);
     expect(synced.get('foo')).toBe('bar');
     expect(syncScopeQueryParam({ kind: 'initiative', id: 'init-1' }, synced)).toBeNull();
+
+    const noneSynced = syncScopeQueryParam({ kind: 'none', id: '' }, new URLSearchParams('initiative=init-1'))!;
+    expect(noneSynced.get('scope')).toBe('none');
+    expect(noneSynced.has('initiative')).toBe(false);
+    expect(syncScopeQueryParam({ kind: 'none', id: '' }, noneSynced)).toBeNull();
   });
 
-  it('preserves initiative and workspace scopes on GCP authorize URLs', () => {
+  it('preserves initiative, workspace, and none scopes on GCP authorize URLs', () => {
     expect(buildGcpLinearAuthorizeUrl('?initiative=init-uuid-7')).toBe('/api/linear/authorize?initiative=init-uuid-7');
     expect(buildGcpLinearAuthorizeUrl('?scope=workspace')).toBe('/api/linear/authorize?scope=workspace');
+    expect(buildGcpLinearAuthorizeUrl('?scope=none')).toBe('/api/linear/authorize?scope=none');
   });
 });

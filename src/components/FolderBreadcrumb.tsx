@@ -1,11 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ActiveScope, InitiativeHealth, InitiativeNode, ProjectNode } from '@/types';
-import {
-  buildBreadcrumbSegments,
-  getInitiativeAncestorChain,
-  getInitiativeSearchSubtitle,
-  getProjectSearchSubtitle,
-} from '@/utils/workspaceTree';
+import { buildBreadcrumbSegments } from '@/utils/workspaceTree';
 
 interface Props {
   activeScope: ActiveScope;
@@ -16,12 +11,27 @@ interface Props {
   placeholder?: string;
 }
 
-type ExplorerItem =
+type DropdownMode = { kind: 'root' } | { kind: 'none' } | { kind: 'initiative'; id: string; path: string[] };
+
+type DropdownItem =
+  | {
+      kind: 'none';
+      id: '__none__';
+      name: string;
+    }
+  | {
+      kind: 'all';
+      id: '__all__';
+      name: string;
+      targetScope: ActiveScope;
+      initiativePath?: string[];
+    }
   | {
       kind: 'initiative';
       id: string;
       name: string;
       subtitle?: string;
+      depth: number;
       health?: InitiativeHealth | null;
       childCount: number;
       initiativePath: string[];
@@ -30,7 +40,6 @@ type ExplorerItem =
       kind: 'project';
       id: string;
       name: string;
-      subtitle?: string;
       targetDate?: string | null;
       initiativePath: string[];
     };
@@ -75,7 +84,7 @@ function LayersIcon({ className = 'text-text-muted shrink-0' }: { className?: st
   );
 }
 
-function HomeIcon({ className = 'text-text-muted shrink-0' }: { className?: string }) {
+function NoneIcon({ className = 'text-text-muted shrink-0' }: { className?: string }) {
   return (
     <svg
       width="13"
@@ -89,8 +98,8 @@ function HomeIcon({ className = 'text-text-muted shrink-0' }: { className?: stri
       className={className}
       aria-hidden="true"
     >
-      <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-      <polyline points="9 22 9 12 15 12 15 22" />
+      <circle cx="12" cy="12" r="9" />
+      <line x1="8" y1="12" x2="16" y2="12" />
     </svg>
   );
 }
@@ -112,7 +121,6 @@ export default function FolderBreadcrumb({
 }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [browseScope, setBrowseScope] = useState<ActiveScope>(activeScope);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -125,33 +133,154 @@ export default function FolderBreadcrumb({
   const initiativesById = useMemo(() => new Map(initiatives.map((i) => [i.id, i])), [initiatives]);
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
+  const standaloneProjects = useMemo(
+    () =>
+      projects
+        .filter((p) => !p.initiativeIds.some((id) => initiativesById.has(id)))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [projects, initiativesById],
+  );
+
+  const childCountByInitId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const init of initiatives) {
+      if (init.parentInitiativeId && initiativesById.has(init.parentInitiativeId)) {
+        counts.set(init.parentInitiativeId, (counts.get(init.parentInitiativeId) ?? 0) + 1);
+      }
+    }
+    for (const proj of projects) {
+      for (const initId of proj.initiativeIds) {
+        if (initiativesById.has(initId)) {
+          counts.set(initId, (counts.get(initId) ?? 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }, [initiatives, projects, initiativesById]);
+
   const segments = useMemo(
     () => buildBreadcrumbSegments(activeScope, initiativesById, projectsById, preferredInitiativePath),
     [activeScope, initiativesById, projectsById, preferredInitiativePath],
   );
 
-  // Derive the initial folder to browse when opening the popover:
-  // If currently on a Project, open its parent Initiative (or Workspace root) so siblings are immediately visible.
-  const initialBrowseScope = useMemo<ActiveScope>(() => {
-    if (activeScope.kind !== 'project') return activeScope;
-    const proj = projectsById.get(activeScope.id);
-    if (!proj) return { kind: 'workspace', id: '' };
-    if (preferredInitiativePath && preferredInitiativePath.length > 0) {
-      const lastId = preferredInitiativePath[preferredInitiativePath.length - 1];
-      if (proj.initiativeIds.includes(lastId) && initiativesById.has(lastId)) {
-        return { kind: 'initiative', id: lastId };
-      }
+  const isUnresolvedScope = activeScope.kind !== 'workspace' && activeScope.kind !== 'none' && !activeScope.id;
+
+  const { ancestorSegments, triggerLabel, triggerKind, dropdownMode } = useMemo<{
+    ancestorSegments: typeof segments;
+    triggerLabel: string;
+    triggerKind: 'initiative' | 'project' | 'none' | 'all';
+    dropdownMode: DropdownMode;
+  }>(() => {
+    if (isUnresolvedScope || activeScope.kind === 'workspace') {
+      return {
+        ancestorSegments: [],
+        triggerLabel: isUnresolvedScope ? placeholder : 'Initiative',
+        triggerKind: 'initiative',
+        dropdownMode: { kind: 'root' },
+      };
     }
-    const parentId = proj.initiativeIds.find((id) => initiativesById.has(id));
-    return parentId ? { kind: 'initiative', id: parentId } : { kind: 'workspace', id: '' };
-  }, [activeScope, initiativesById, projectsById, preferredInitiativePath]);
+
+    if (activeScope.kind === 'none') {
+      if (standaloneProjects.length > 0) {
+        return {
+          ancestorSegments: segments,
+          triggerLabel: 'All',
+          triggerKind: 'all',
+          dropdownMode: { kind: 'none' },
+        };
+      }
+      return {
+        ancestorSegments: [],
+        triggerLabel: 'None',
+        triggerKind: 'none',
+        dropdownMode: { kind: 'root' },
+      };
+    }
+
+    if (activeScope.kind === 'initiative') {
+      if (segments.length === 0 || segments[0].scope.kind !== 'initiative') {
+        return {
+          ancestorSegments: [],
+          triggerLabel: placeholder || 'Initiative',
+          triggerKind: 'initiative',
+          dropdownMode: { kind: 'root' },
+        };
+      }
+      const hasChildren = (childCountByInitId.get(activeScope.id) ?? 0) > 0;
+      if (hasChildren) {
+        return {
+          ancestorSegments: segments,
+          triggerLabel: 'All',
+          triggerKind: 'all',
+          dropdownMode: {
+            kind: 'initiative',
+            id: activeScope.id,
+            path: segments.map((s) => s.scope.id),
+          },
+        };
+      }
+      const ancestors = segments.slice(0, -1);
+      const leafLabel = segments[segments.length - 1].label;
+      if (ancestors.length === 0) {
+        return {
+          ancestorSegments: [],
+          triggerLabel: leafLabel,
+          triggerKind: 'initiative',
+          dropdownMode: { kind: 'root' },
+        };
+      }
+      const parentSeg = ancestors[ancestors.length - 1];
+      return {
+        ancestorSegments: ancestors,
+        triggerLabel: leafLabel,
+        triggerKind: 'initiative',
+        dropdownMode: {
+          kind: 'initiative',
+          id: parentSeg.scope.id,
+          path: ancestors.map((s) => s.scope.id),
+        },
+      };
+    }
+
+    // activeScope.kind === 'project'
+    if (segments.length === 0 || segments[0].scope.kind === 'workspace') {
+      return {
+        ancestorSegments: [],
+        triggerLabel: placeholder || 'Initiative',
+        triggerKind: 'project',
+        dropdownMode: { kind: 'root' },
+      };
+    }
+
+    const ancestors = segments.slice(0, -1);
+    const projLabel = segments[segments.length - 1].label;
+    const parentSeg = ancestors[ancestors.length - 1];
+    if (parentSeg?.scope.kind === 'initiative') {
+      return {
+        ancestorSegments: ancestors,
+        triggerLabel: projLabel,
+        triggerKind: 'project',
+        dropdownMode: {
+          kind: 'initiative',
+          id: parentSeg.scope.id,
+          path: ancestors.filter((s) => s.scope.kind === 'initiative').map((s) => s.scope.id),
+        },
+      };
+    }
+
+    return {
+      ancestorSegments: ancestors,
+      triggerLabel: projLabel,
+      triggerKind: 'project',
+      dropdownMode: { kind: 'none' },
+    };
+  }, [isUnresolvedScope, activeScope, placeholder, standaloneProjects.length, segments, childCountByInitId]);
 
   const openPopover = useCallback(() => {
     setQuery('');
-    setBrowseScope(initialBrowseScope);
     setHighlightedIndex(0);
     setOpen(true);
-  }, [initialBrowseScope]);
+  }, []);
 
   const closePopover = useCallback((opts?: { returnFocus?: boolean }) => {
     setOpen(false);
@@ -173,134 +302,154 @@ export default function FolderBreadcrumb({
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, [open, closePopover]);
 
-  const childCountByInitId = useMemo(() => {
-    const counts = new Map<string, number>();
+  const rootInitiativeTree = useMemo(() => {
+    const childrenByParent = new Map<string, InitiativeNode[]>();
+    const roots: InitiativeNode[] = [];
     for (const init of initiatives) {
-      if (init.parentInitiativeId && initiativesById.has(init.parentInitiativeId)) {
-        counts.set(init.parentInitiativeId, (counts.get(init.parentInitiativeId) ?? 0) + 1);
-      }
-    }
-    for (const proj of projects) {
-      for (const initId of proj.initiativeIds) {
-        if (initiativesById.has(initId)) {
-          counts.set(initId, (counts.get(initId) ?? 0) + 1);
+      if (!init.parentInitiativeId || !initiativesById.has(init.parentInitiativeId)) {
+        roots.push(init);
+      } else {
+        let list = childrenByParent.get(init.parentInitiativeId);
+        if (!list) {
+          list = [];
+          childrenByParent.set(init.parentInitiativeId, list);
         }
+        list.push(init);
       }
     }
-    return counts;
-  }, [initiatives, projects, initiativesById]);
-
-  const browseInitiativePath = useMemo(() => {
-    if (browseScope.kind !== 'initiative') return [];
-    return getInitiativeAncestorChain(browseScope.id, initiativesById).map((n) => n.id);
-  }, [browseScope, initiativesById]);
-
-  const browseFolderLabel = useMemo(() => {
-    if (browseScope.kind === 'workspace') return 'Workspace';
-    if (browseScope.kind === 'initiative') {
-      return initiativesById.get(browseScope.id)?.name ?? 'Initiative';
+    roots.sort((a, b) => a.name.localeCompare(b.name));
+    for (const list of childrenByParent.values()) {
+      list.sort((a, b) => a.name.localeCompare(b.name));
     }
-    return projectsById.get(browseScope.id)?.name ?? 'Project';
-  }, [browseScope, initiativesById, projectsById]);
 
-  const parentBrowseScope = useMemo<ActiveScope | null>(() => {
-    if (browseScope.kind === 'workspace') return null;
-    if (browseScope.kind === 'initiative') {
-      const node = initiativesById.get(browseScope.id);
-      if (node?.parentInitiativeId && initiativesById.has(node.parentInitiativeId)) {
-        return { kind: 'initiative', id: node.parentInitiativeId };
+    const ordered: Array<{
+      init: InitiativeNode;
+      depth: number;
+      path: string[];
+      subtitle?: string;
+    }> = [];
+    const visited = new Set<string>();
+    const visit = (node: InitiativeNode, depth: number, ancestorNames: string[], ancestorIds: string[]) => {
+      if (visited.has(node.id)) return;
+      visited.add(node.id);
+      const path = [...ancestorIds, node.id];
+      ordered.push({
+        init: node,
+        depth,
+        path,
+        subtitle: ancestorNames.length > 0 ? ancestorNames.join(' / ') : undefined,
+      });
+      const nextNames = [...ancestorNames, node.name];
+      for (const child of childrenByParent.get(node.id) ?? []) {
+        visit(child, depth + 1, nextNames, path);
       }
-      return { kind: 'workspace', id: '' };
+    };
+    for (const r of roots) {
+      visit(r, 0, [], []);
     }
-    return { kind: 'workspace', id: '' };
-  }, [browseScope, initiativesById]);
+    return ordered;
+  }, [initiatives, initiativesById]);
 
-  const { subInitiativeItems, projectItems } = useMemo(() => {
+  const { specialItems, subInitiativeItems, projectItems } = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
-    if (trimmed) {
-      const matchedInits: ExplorerItem[] = initiatives
-        .filter((i) => {
-          const hay = `${i.name} ${i.slugId || ''}`.toLowerCase();
+
+    if (dropdownMode.kind === 'root') {
+      const noneItems: DropdownItem[] =
+        !trimmed || 'none'.includes(trimmed) ? [{ kind: 'none', id: '__none__', name: 'None' }] : [];
+
+      const matchedInits: DropdownItem[] = rootInitiativeTree
+        .filter(({ init }) => {
+          if (!trimmed) return true;
+          const hay = `${init.name} ${init.slugId || ''}`.toLowerCase();
           return hay.includes(trimmed);
         })
-        .map((i) => ({
+        .map(({ init, depth, path, subtitle }) => ({
           kind: 'initiative' as const,
-          id: i.id,
-          name: i.name,
-          subtitle: getInitiativeSearchSubtitle(i.id, initiativesById),
-          health: i.health,
-          childCount: childCountByInitId.get(i.id) ?? 0,
-          initiativePath: [],
+          id: init.id,
+          name: init.name,
+          subtitle,
+          depth: trimmed ? 0 : depth,
+          health: init.health,
+          childCount: childCountByInitId.get(init.id) ?? 0,
+          initiativePath: path,
         }));
 
-      const matchedProjs: ExplorerItem[] = projects
-        .filter((p) => p.name.toLowerCase().includes(trimmed))
+      return { specialItems: noneItems, subInitiativeItems: matchedInits, projectItems: [] as DropdownItem[] };
+    }
+
+    if (dropdownMode.kind === 'none') {
+      const allItems: DropdownItem[] =
+        !trimmed || trimmed === 'all'
+          ? [{ kind: 'all', id: '__all__', name: 'All', targetScope: { kind: 'none', id: '' } }]
+          : [];
+
+      const matchedProjs: DropdownItem[] = standaloneProjects
+        .filter((p) => !trimmed || p.name.toLowerCase().includes(trimmed))
         .map((p) => ({
           kind: 'project' as const,
           id: p.id,
           name: p.name,
-          subtitle: getProjectSearchSubtitle(p, initiativesById),
           targetDate: p.targetDate,
           initiativePath: [],
         }));
 
-      return { subInitiativeItems: matchedInits, projectItems: matchedProjs };
+      return { specialItems: allItems, subInitiativeItems: [] as DropdownItem[], projectItems: matchedProjs };
     }
 
-    if (browseScope.kind === 'workspace') {
-      const topInits: ExplorerItem[] = initiatives
-        .filter((i) => !i.parentInitiativeId || !initiativesById.has(i.parentInitiativeId))
-        .map((i) => ({
-          kind: 'initiative' as const,
-          id: i.id,
-          name: i.name,
-          health: i.health,
-          childCount: childCountByInitId.get(i.id) ?? 0,
-          initiativePath: [i.id],
-        }));
+    // dropdownMode.kind === 'initiative'
+    const parentId = dropdownMode.id;
+    const parentPath = dropdownMode.path;
 
-      const standalone = projects.filter((p) => !p.initiativeIds.some((id) => initiativesById.has(id)));
-      const listedProjects = standalone.length > 0 ? standalone : projects;
-      const rootProjs: ExplorerItem[] = listedProjects.map((p) => ({
+    const allItems: DropdownItem[] =
+      !trimmed || trimmed === 'all'
+        ? [
+            {
+              kind: 'all',
+              id: '__all__',
+              name: 'All',
+              targetScope: { kind: 'initiative', id: parentId },
+              initiativePath: parentPath,
+            },
+          ]
+        : [];
+
+    const childInits: DropdownItem[] = initiatives
+      .filter((i) => i.parentInitiativeId === parentId)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .filter((i) => {
+        if (!trimmed) return true;
+        const hay = `${i.name} ${i.slugId || ''}`.toLowerCase();
+        return hay.includes(trimmed);
+      })
+      .map((i) => ({
+        kind: 'initiative' as const,
+        id: i.id,
+        name: i.name,
+        depth: 0,
+        health: i.health,
+        childCount: childCountByInitId.get(i.id) ?? 0,
+        initiativePath: [...parentPath, i.id],
+      }));
+
+    const childProjs: DropdownItem[] = projects
+      .filter((p) => p.initiativeIds.includes(parentId))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .filter((p) => !trimmed || p.name.toLowerCase().includes(trimmed))
+      .map((p) => ({
         kind: 'project' as const,
         id: p.id,
         name: p.name,
         targetDate: p.targetDate,
-        initiativePath: [],
+        initiativePath: parentPath,
       }));
 
-      return { subInitiativeItems: topInits, projectItems: rootProjs };
-    }
+    return { specialItems: allItems, subInitiativeItems: childInits, projectItems: childProjs };
+  }, [query, dropdownMode, rootInitiativeTree, childCountByInitId, standaloneProjects, initiatives, projects]);
 
-    if (browseScope.kind === 'initiative') {
-      const childInits: ExplorerItem[] = initiatives
-        .filter((i) => i.parentInitiativeId === browseScope.id)
-        .map((i) => ({
-          kind: 'initiative' as const,
-          id: i.id,
-          name: i.name,
-          health: i.health,
-          childCount: childCountByInitId.get(i.id) ?? 0,
-          initiativePath: [...browseInitiativePath, i.id],
-        }));
-
-      const childProjs: ExplorerItem[] = projects
-        .filter((p) => p.initiativeIds.includes(browseScope.id))
-        .map((p) => ({
-          kind: 'project' as const,
-          id: p.id,
-          name: p.name,
-          targetDate: p.targetDate,
-          initiativePath: browseInitiativePath,
-        }));
-
-      return { subInitiativeItems: childInits, projectItems: childProjs };
-    }
-
-    return { subInitiativeItems: [], projectItems: [] };
-  }, [query, initiatives, projects, initiativesById, childCountByInitId, browseScope, browseInitiativePath]);
-
-  const flatItems = useMemo(() => [...subInitiativeItems, ...projectItems], [subInitiativeItems, projectItems]);
+  const flatItems = useMemo(
+    () => [...specialItems, ...subInitiativeItems, ...projectItems],
+    [specialItems, subInitiativeItems, projectItems],
+  );
 
   const safeHighlightIndex = flatItems.length === 0 ? -1 : Math.min(highlightedIndex, flatItems.length - 1);
   const activeOptionId = safeHighlightIndex >= 0 ? `${listboxId}-opt-${safeHighlightIndex}` : undefined;
@@ -311,11 +460,49 @@ export default function FolderBreadcrumb({
   }, [open, safeHighlightIndex]);
 
   const selectItem = useCallback(
-    (item: ExplorerItem) => {
-      onSelectScope({ kind: item.kind, id: item.id }, item.initiativePath.length > 0 ? item.initiativePath : undefined);
+    (item: DropdownItem) => {
+      if (item.kind === 'none') {
+        onSelectScope({ kind: 'none', id: '' });
+      } else if (item.kind === 'all') {
+        onSelectScope(item.targetScope, item.initiativePath);
+      } else {
+        onSelectScope(
+          { kind: item.kind, id: item.id },
+          item.initiativePath.length > 0 ? item.initiativePath : undefined,
+        );
+      }
       closePopover({ returnFocus: true });
     },
     [onSelectScope, closePopover],
+  );
+
+  const handleAncestorClick = useCallback(
+    (idx: number) => {
+      const seg = ancestorSegments[idx];
+      if (!seg) return;
+      const isSameAsActive = seg.scope.kind === activeScope.kind && seg.scope.id === activeScope.id;
+      if (!isSameAsActive) {
+        const path = ancestorSegments
+          .slice(0, idx + 1)
+          .filter((s) => s.scope.kind === 'initiative')
+          .map((s) => s.scope.id);
+        onSelectScope(seg.scope, path.length > 0 ? path : undefined);
+        closePopover();
+        return;
+      }
+      if (idx === 0) {
+        onSelectScope({ kind: 'workspace', id: '' });
+      } else {
+        const parentSeg = ancestorSegments[idx - 1];
+        const parentPath = ancestorSegments
+          .slice(0, idx)
+          .filter((s) => s.scope.kind === 'initiative')
+          .map((s) => s.scope.id);
+        onSelectScope(parentSeg.scope, parentPath.length > 0 ? parentPath : undefined);
+      }
+      closePopover();
+    },
+    [ancestorSegments, activeScope.kind, activeScope.id, onSelectScope, closePopover],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -351,270 +538,134 @@ export default function FolderBreadcrumb({
       }
       return;
     }
-    if (e.key === 'ArrowRight' && !query.trim() && safeHighlightIndex >= 0) {
-      const highlighted = flatItems[safeHighlightIndex];
-      if (highlighted?.kind === 'initiative' && highlighted.childCount > 0) {
-        e.preventDefault();
-        setBrowseScope({ kind: 'initiative', id: highlighted.id });
-        setHighlightedIndex(0);
-      }
-      return;
-    }
-    if (e.key === 'ArrowLeft' && !query.trim() && parentBrowseScope) {
-      e.preventDefault();
-      setBrowseScope(parentBrowseScope);
-      setHighlightedIndex(0);
-      return;
-    }
     if (e.key === 'Enter' && safeHighlightIndex >= 0 && flatItems[safeHighlightIndex]) {
       e.preventDefault();
       selectItem(flatItems[safeHighlightIndex]);
     }
   };
 
-  const isUnresolvedScope = activeScope.kind !== 'workspace' && !activeScope.id;
-  const terminalSegment = segments[segments.length - 1];
-  const ancestorSegments = isUnresolvedScope ? [] : segments.slice(0, -1);
-  const currentLabel = isUnresolvedScope ? placeholder : terminalSegment?.label || placeholder;
-
   return (
-    <div ref={containerRef} className="relative flex items-center gap-0.5 min-w-0" onKeyDown={handleKeyDown}>
+    <div ref={containerRef} className="flex items-center gap-0.5 min-w-0" onKeyDown={handleKeyDown}>
       <nav aria-label="Workspace navigation" className="flex items-center gap-0.5 min-w-0">
-        {ancestorSegments.map((seg, idx) => (
-          <Fragment key={`${seg.scope.kind}:${seg.scope.id || 'root'}`}>
-            {idx > 0 && <span className="text-text-muted text-xs select-none px-0.5 hidden md:inline">/</span>}
-            <button
-              type="button"
-              onClick={() => onSelectScope(seg.scope)}
-              className="hidden md:flex items-center gap-1 h-7 px-1.5 rounded text-xs text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors cursor-pointer max-w-[160px] truncate"
-              title={seg.label}
-            >
-              {seg.scope.kind === 'workspace' ? <HomeIcon /> : <LayersIcon />}
-              <span className="truncate">{seg.label}</span>
-            </button>
-          </Fragment>
-        ))}
-
-        {ancestorSegments.length > 0 && (
-          <span className="text-text-muted text-xs select-none px-0.5 hidden md:inline">/</span>
-        )}
-
-        <button
-          ref={triggerRef}
-          type="button"
-          data-testid="folder-breadcrumb-trigger"
-          aria-expanded={open}
-          aria-controls={open ? popoverId : undefined}
-          onClick={() => (open ? closePopover() : openPopover())}
-          className="flex items-center gap-1.5 h-8 px-2 rounded-md text-sm font-medium text-text-primary hover:bg-bg-hover transition-colors cursor-pointer max-w-[240px] min-w-0"
-          title={currentLabel}
-        >
-          {activeScope.kind === 'project' ? (
-            <FolderIcon />
-          ) : activeScope.kind === 'initiative' ? (
-            <LayersIcon />
-          ) : (
-            <HomeIcon />
-          )}
-          <span className="truncate">{currentLabel}</span>
-          <svg
-            width="11"
-            height="11"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="text-text-muted shrink-0"
-            aria-hidden="true"
-          >
-            <polyline points="6 9 12 15 18 9" />
-          </svg>
-        </button>
-      </nav>
-
-      {open && (
-        <div
-          id={popoverId}
-          role="dialog"
-          aria-label="Browse initiatives and projects"
-          className="absolute left-0 top-full mt-1.5 w-[340px] max-w-[calc(100vw-24px)] bg-bg-card border border-border-primary rounded-lg shadow-xl z-50 overflow-hidden"
-        >
-          {/* Search input */}
-          <div className="p-2 border-b border-border-secondary relative">
-            <input
-              ref={searchInputRef}
-              type="text"
-              role="combobox"
-              aria-label="Search initiatives and projects"
-              aria-expanded={open}
-              aria-controls={listboxId}
-              aria-activedescendant={activeOptionId}
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setHighlightedIndex(0);
-              }}
-              placeholder="Search initiatives & projects…"
-              className="w-full pl-2.5 pr-7 py-1.5 text-xs bg-bg-primary border border-border-secondary rounded-md text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent"
-            />
-            {query && (
+        {ancestorSegments.map((seg, idx) => {
+          const isActiveSegment = seg.scope.kind === activeScope.kind && seg.scope.id === activeScope.id;
+          const ancestorTitle = isActiveSegment
+            ? idx === 0
+              ? 'Back to Initiative selector'
+              : `Back to ${ancestorSegments[idx - 1]?.label ?? 'parent'}`
+            : seg.label;
+          return (
+            <Fragment key={`${seg.scope.kind}:${seg.scope.id || 'root'}`}>
+              {idx > 0 && <span className="text-text-muted text-xs select-none px-0.5">/</span>}
               <button
                 type="button"
-                tabIndex={-1}
-                aria-label="Clear search"
-                onClick={() => {
-                  setQuery('');
-                  setHighlightedIndex(0);
-                  searchInputRef.current?.focus();
-                }}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer"
+                onClick={() => handleAncestorClick(idx)}
+                className="flex items-center gap-1 h-7 px-1.5 rounded text-xs text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors cursor-pointer max-w-[140px] md:max-w-[180px] min-w-0 truncate"
+                title={ancestorTitle}
               >
-                ×
+                {seg.scope.kind === 'none' ? <NoneIcon /> : <LayersIcon />}
+                <span className="truncate">{seg.label}</span>
               </button>
-            )}
-          </div>
+            </Fragment>
+          );
+        })}
 
-          {/* Current folder header when not searching */}
-          {!query.trim() && (
-            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-bg-header/60 border-b border-border-secondary text-[11px]">
-              <div className="flex items-center gap-1.5 min-w-0">
-                {parentBrowseScope && (
+        {ancestorSegments.length > 0 && <span className="text-text-muted text-xs select-none px-0.5">/</span>}
+
+        <div className="relative min-w-0">
+          <button
+            ref={triggerRef}
+            type="button"
+            data-testid="folder-breadcrumb-trigger"
+            aria-expanded={open}
+            aria-controls={open ? popoverId : undefined}
+            onClick={() => (open ? closePopover() : openPopover())}
+            className="flex items-center gap-1.5 h-8 px-2 rounded-md text-sm font-medium text-text-primary hover:bg-bg-hover transition-colors cursor-pointer max-w-[240px] min-w-0"
+            title={triggerLabel}
+          >
+            {triggerKind === 'project' ? <FolderIcon /> : triggerKind === 'none' ? <NoneIcon /> : <LayersIcon />}
+            <span className="truncate">{triggerLabel}</span>
+            <svg
+              width="11"
+              height="11"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="text-text-muted shrink-0"
+              aria-hidden="true"
+            >
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+
+          {open && (
+            <div
+              id={popoverId}
+              role="dialog"
+              aria-label={dropdownMode.kind === 'root' ? 'Select initiative' : 'Browse initiatives and projects'}
+              className="absolute left-0 top-full mt-1.5 w-[340px] max-w-[calc(100vw-24px)] bg-bg-card border border-border-primary rounded-lg shadow-xl z-50 overflow-hidden"
+            >
+              {/* Search input */}
+              <div className="p-2 border-b border-border-secondary relative">
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  role="combobox"
+                  aria-label="Search initiatives and projects"
+                  aria-expanded={open}
+                  aria-controls={listboxId}
+                  aria-activedescendant={activeOptionId}
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setHighlightedIndex(0);
+                  }}
+                  placeholder={dropdownMode.kind === 'root' ? 'Search initiatives…' : 'Search initiatives & projects…'}
+                  className="w-full pl-2.5 pr-7 py-1.5 text-xs bg-bg-primary border border-border-secondary rounded-md text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent"
+                />
+                {query && (
                   <button
                     type="button"
                     tabIndex={-1}
-                    data-testid="folder-up-btn"
+                    aria-label="Clear search"
                     onClick={() => {
-                      setBrowseScope(parentBrowseScope);
+                      setQuery('');
                       setHighlightedIndex(0);
+                      searchInputRef.current?.focus();
                     }}
-                    className="px-1.5 py-0.5 rounded bg-bg-card border border-border-secondary text-text-secondary hover:text-text-primary hover:bg-bg-hover cursor-pointer shrink-0"
-                    title="Go up one folder"
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer"
                   >
-                    ↑ Up
+                    ×
                   </button>
                 )}
-                <span className="font-medium text-text-primary truncate">{browseFolderLabel}</span>
               </div>
-              {(browseScope.kind !== activeScope.kind || browseScope.id !== activeScope.id) && (
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={() => {
-                    onSelectScope(browseScope);
-                    closePopover({ returnFocus: true });
-                  }}
-                  className="text-[11px] font-medium text-accent hover:underline cursor-pointer shrink-0"
-                >
-                  Open folder
-                </button>
-              )}
-            </div>
-          )}
 
-          {/* Explorer list */}
-          <div id={listboxId} role="listbox" className="max-h-[320px] overflow-y-auto py-1">
-            {flatItems.length === 0 ? (
-              <div className="px-3 py-4 text-center text-xs text-text-muted">No matching initiatives or projects</div>
-            ) : (
-              <>
-                {subInitiativeItems.length > 0 && (
-                  <div>
-                    <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-                      {query.trim()
-                        ? 'Initiatives'
-                        : browseScope.kind === 'workspace'
-                          ? 'Initiatives'
-                          : 'Sub-initiatives'}
-                    </div>
-                    {subInitiativeItems.map((item, idx) => {
-                      const isActive = activeScope.kind === 'initiative' && activeScope.id === item.id;
-                      const isHighlighted = idx === safeHighlightIndex;
-                      const dotClass = item.kind === 'initiative' ? healthDotClass(item.health) : null;
-                      return (
-                        <div
-                          key={`init:${item.id}`}
-                          className={`flex items-center gap-1 px-2 mx-1 rounded-md ${
-                            isHighlighted ? 'bg-bg-hover' : 'hover:bg-bg-hover/70'
-                          }`}
-                        >
-                          <button
-                            ref={(el) => {
-                              optionRefs.current[idx] = el;
-                            }}
-                            id={`${listboxId}-opt-${idx}`}
-                            type="button"
-                            tabIndex={-1}
-                            role="option"
-                            aria-selected={isActive}
-                            onClick={() => selectItem(item)}
-                            className="flex-1 flex items-center gap-2 py-1.5 text-left min-w-0 cursor-pointer"
-                          >
-                            <LayersIcon className={isActive ? 'text-accent shrink-0' : 'text-text-muted shrink-0'} />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                {dotClass && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />}
-                                <span
-                                  className={`text-xs truncate ${
-                                    isActive ? 'font-semibold text-accent' : 'text-text-primary'
-                                  }`}
-                                >
-                                  {item.name}
-                                </span>
-                              </div>
-                              {item.subtitle && (
-                                <div className="text-[10px] text-text-muted truncate">{item.subtitle}</div>
-                              )}
-                            </div>
-                            {item.kind === 'initiative' && item.childCount > 0 && (
-                              <span className="text-[10px] font-mono text-text-muted shrink-0">{item.childCount}</span>
-                            )}
-                          </button>
-                          {item.kind === 'initiative' && item.childCount > 0 && (
-                            <button
-                              type="button"
-                              tabIndex={-1}
-                              aria-label={`Browse inside ${item.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setQuery('');
-                                setBrowseScope({ kind: 'initiative', id: item.id });
-                                setHighlightedIndex(0);
-                              }}
-                              className="w-6 h-6 flex items-center justify-center rounded text-text-muted hover:text-text-primary hover:bg-bg-card cursor-pointer shrink-0"
-                              title={`Browse inside ${item.name}`}
-                            >
-                              ›
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
+              {/* Options list */}
+              <div id={listboxId} role="listbox" className="max-h-[320px] overflow-y-auto py-1">
+                {flatItems.length === 0 ? (
+                  <div className="px-3 py-4 text-center text-xs text-text-muted">
+                    {dropdownMode.kind === 'root' ? 'No matching initiatives' : 'No matching initiatives or projects'}
                   </div>
-                )}
-
-                {projectItems.length > 0 && (
-                  <div className={subInitiativeItems.length > 0 ? 'mt-1 pt-1 border-t border-border-secondary/60' : ''}>
-                    <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-                      {query.trim()
-                        ? 'Projects'
-                        : browseScope.kind === 'workspace' &&
-                            projects.some((p) => !p.initiativeIds.some((id) => initiativesById.has(id)))
-                          ? 'Standalone Projects'
-                          : 'Projects'}
-                    </div>
-                    {projectItems.map((item, idx) => {
-                      const flatIdx = subInitiativeItems.length + idx;
-                      const isActive = activeScope.kind === 'project' && activeScope.id === item.id;
-                      const isHighlighted = flatIdx === safeHighlightIndex;
+                ) : (
+                  <>
+                    {specialItems.map((item, idx) => {
+                      const isActive =
+                        item.kind === 'none'
+                          ? activeScope.kind === 'none'
+                          : item.kind === 'all'
+                            ? activeScope.kind === item.targetScope.kind && activeScope.id === item.targetScope.id
+                            : false;
+                      const isHighlighted = idx === safeHighlightIndex;
                       return (
                         <button
                           ref={(el) => {
-                            optionRefs.current[flatIdx] = el;
+                            optionRefs.current[idx] = el;
                           }}
-                          id={`${listboxId}-opt-${flatIdx}`}
-                          key={`proj:${item.id}`}
+                          id={`${listboxId}-opt-${idx}`}
+                          key={item.id}
                           type="button"
                           tabIndex={-1}
                           role="option"
@@ -624,32 +675,137 @@ export default function FolderBreadcrumb({
                             isHighlighted ? 'bg-bg-hover' : 'hover:bg-bg-hover/70'
                           }`}
                         >
-                          <FolderIcon className={isActive ? 'text-accent shrink-0' : 'text-text-muted shrink-0'} />
-                          <div className="min-w-0 flex-1">
-                            <div
-                              className={`text-xs truncate ${
-                                isActive ? 'font-semibold text-accent' : 'text-text-primary'
-                              }`}
-                            >
-                              {item.name}
-                            </div>
-                            {item.subtitle && (
-                              <div className="text-[10px] text-text-muted truncate">{item.subtitle}</div>
-                            )}
-                          </div>
-                          {item.kind === 'project' && item.targetDate && (
-                            <span className="text-[10px] font-mono text-text-muted shrink-0">{item.targetDate}</span>
+                          {item.kind === 'none' ? (
+                            <NoneIcon className={isActive ? 'text-accent shrink-0' : 'text-text-muted shrink-0'} />
+                          ) : (
+                            <LayersIcon className={isActive ? 'text-accent shrink-0' : 'text-text-muted shrink-0'} />
                           )}
+                          <span
+                            className={`text-xs truncate flex-1 ${
+                              isActive ? 'font-semibold text-accent' : 'text-text-primary'
+                            }`}
+                          >
+                            {item.name}
+                          </span>
                         </button>
                       );
                     })}
-                  </div>
+
+                    {subInitiativeItems.length > 0 && (
+                      <div className={specialItems.length > 0 ? 'mt-1 pt-1 border-t border-border-secondary/60' : ''}>
+                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                          {dropdownMode.kind === 'root' ? 'Initiatives' : 'Sub-initiatives'}
+                        </div>
+                        {subInitiativeItems.map((item, idx) => {
+                          if (item.kind !== 'initiative') return null;
+                          const flatIdx = specialItems.length + idx;
+                          const isActive = activeScope.kind === 'initiative' && activeScope.id === item.id;
+                          const isHighlighted = flatIdx === safeHighlightIndex;
+                          const dotClass = healthDotClass(item.health);
+                          const indentPx = item.depth > 0 ? Math.min(item.depth, 4) * 14 : 0;
+                          return (
+                            <button
+                              ref={(el) => {
+                                optionRefs.current[flatIdx] = el;
+                              }}
+                              id={`${listboxId}-opt-${flatIdx}`}
+                              key={`init:${item.id}`}
+                              type="button"
+                              tabIndex={-1}
+                              role="option"
+                              aria-selected={isActive}
+                              onClick={() => selectItem(item)}
+                              style={indentPx > 0 ? { paddingLeft: `${8 + indentPx}px` } : undefined}
+                              className={`w-[calc(100%-8px)] mx-1 px-2 py-1.5 rounded-md flex items-center gap-2 text-left cursor-pointer ${
+                                isHighlighted ? 'bg-bg-hover' : 'hover:bg-bg-hover/70'
+                              }`}
+                            >
+                              <LayersIcon className={isActive ? 'text-accent shrink-0' : 'text-text-muted shrink-0'} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  {dotClass && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />}
+                                  <span
+                                    className={`text-xs truncate ${
+                                      isActive ? 'font-semibold text-accent' : 'text-text-primary'
+                                    }`}
+                                  >
+                                    {item.name}
+                                  </span>
+                                </div>
+                                {item.subtitle && (
+                                  <div className="text-[10px] text-text-muted truncate">{item.subtitle}</div>
+                                )}
+                              </div>
+                              {item.childCount > 0 && (
+                                <span className="text-[10px] font-mono text-text-muted shrink-0">
+                                  {item.childCount}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {projectItems.length > 0 && (
+                      <div
+                        className={
+                          specialItems.length > 0 || subInitiativeItems.length > 0
+                            ? 'mt-1 pt-1 border-t border-border-secondary/60'
+                            : ''
+                        }
+                      >
+                        <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                          {dropdownMode.kind === 'none' ? 'Standalone Projects' : 'Projects'}
+                        </div>
+                        {projectItems.map((item, idx) => {
+                          if (item.kind !== 'project') return null;
+                          const flatIdx = specialItems.length + subInitiativeItems.length + idx;
+                          const isActive = activeScope.kind === 'project' && activeScope.id === item.id;
+                          const isHighlighted = flatIdx === safeHighlightIndex;
+                          return (
+                            <button
+                              ref={(el) => {
+                                optionRefs.current[flatIdx] = el;
+                              }}
+                              id={`${listboxId}-opt-${flatIdx}`}
+                              key={`proj:${item.id}`}
+                              type="button"
+                              tabIndex={-1}
+                              role="option"
+                              aria-selected={isActive}
+                              onClick={() => selectItem(item)}
+                              className={`w-[calc(100%-8px)] mx-1 px-2 py-1.5 rounded-md flex items-center gap-2 text-left cursor-pointer ${
+                                isHighlighted ? 'bg-bg-hover' : 'hover:bg-bg-hover/70'
+                              }`}
+                            >
+                              <FolderIcon className={isActive ? 'text-accent shrink-0' : 'text-text-muted shrink-0'} />
+                              <div className="min-w-0 flex-1">
+                                <div
+                                  className={`text-xs truncate ${
+                                    isActive ? 'font-semibold text-accent' : 'text-text-primary'
+                                  }`}
+                                >
+                                  {item.name}
+                                </div>
+                              </div>
+                              {item.targetDate && (
+                                <span className="text-[10px] font-mono text-text-muted shrink-0">
+                                  {item.targetDate}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
                 )}
-              </>
-            )}
-          </div>
+              </div>
+            </div>
+          )}
         </div>
-      )}
+      </nav>
     </div>
   );
 }

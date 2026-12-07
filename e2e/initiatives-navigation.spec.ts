@@ -10,10 +10,11 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
 
     await page.goto('/app?initiative=I-7');
 
-    // Breadcrumb shows Workspace / BC15 Gen 1
+    // Breadcrumb shows BC15 Gen 1 / All (without Workspace segment)
     const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
-    await expect(nav).toContainText('Workspace');
     await expect(nav).toContainText('BC15 Gen 1');
+    await expect(nav).toContainText('All');
+    await expect(nav).not.toContainText('Workspace');
 
     // Direct children of BC15 Gen 1 (Operations Software sub-initiative + Shared Core + 50 workstreams) are visible
     // and collapsed by default — zero upfront project issue queries!
@@ -67,7 +68,7 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
     expect(errors).toEqual([]);
   });
 
-  test('navigates folder breadcrumb, opens Workspace root, and supports Add to Linear on an initiative', async ({
+  test('navigates cascading breadcrumb, selects None, jumps back to root Initiative, and supports Add to Linear on an initiative', async ({
     page,
   }) => {
     const errors = trackErrors(page);
@@ -75,19 +76,44 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
 
     await page.goto('/app?initiative=init-ops');
 
-    // Click Workspace in breadcrumb
+    // Breadcrumb shows BC15 Gen 1 / Operations Software / All
     const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
-    await nav.getByRole('button', { name: 'Workspace' }).click();
+    await expect(nav).toContainText('BC15 Gen 1');
+    await expect(nav).toContainText('Operations Software');
+    await expect(page.getByTestId('folder-breadcrumb-trigger')).toHaveText('All');
+
+    // Click ancestor BC15 Gen 1 -> jumps up to BC15 Gen 1
+    await nav.getByRole('button', { name: 'BC15 Gen 1' }).click();
+    await expect(page).toHaveURL(/initiative=init-root/);
+    await expect(page.locator('tr[data-row-key="init:init-ops"]')).toBeVisible();
+
+    // Click active parent BC15 Gen 1 -> jumps back to root Initiative selector (?scope=workspace)
+    await nav.getByRole('button', { name: 'BC15 Gen 1' }).click();
     await expect(page).toHaveURL(/scope=workspace/);
+    await expect(page.getByTestId('folder-breadcrumb-trigger')).toHaveText('Initiative');
     await expect(page.locator('tr[data-row-key="init:init-root"]')).toBeVisible();
     await expect(page.locator('tr[data-row-key="init:init-ops"]')).toHaveCount(0);
 
-    // Open folder popover and search for BC15 Gen 1
+    // Open root Initiative dropdown: lists None + initiatives & sub-initiatives (no projects)
     await page.getByTestId('folder-breadcrumb-trigger').click();
-    const search = page.getByPlaceholder('Search initiatives & projects…');
+    await expect(page.getByRole('option', { name: 'None' })).toBeVisible();
+    await expect(page.getByRole('option', { name: /Shared Core/ })).toHaveCount(0);
+    await expect(page.getByRole('option', { name: /Ops MVP/ })).toHaveCount(0);
+
+    // Select None -> switches to ?scope=none without initiatives
+    await page.getByRole('option', { name: 'None' }).click();
+    await expect(page).toHaveURL(/scope=none/);
+    await expect(page.getByTestId('folder-breadcrumb-trigger')).toHaveText('None');
+    await expect(page.locator('tr[data-row-key="init:init-root"]')).toHaveCount(0);
+
+    // Reopen root Initiative dropdown and search for BC15 Gen 1
+    await page.getByTestId('folder-breadcrumb-trigger').click();
+    const search = page.getByPlaceholder('Search initiatives…');
     await search.fill('BC15');
     await page.getByRole('option', { name: /BC15 Gen 1/ }).click();
     await expect(page).toHaveURL(/initiative=init-root/);
+    await expect(nav).toContainText('BC15 Gen 1');
+    await expect(page.getByTestId('folder-breadcrumb-trigger')).toHaveText('All');
 
     // Account menu -> Add to Linear on Initiative
     await page.getByRole('button', { name: 'Account' }).click();
@@ -144,7 +170,7 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
 
     // Drill into BC15 Gen 1 via folder breadcrumb and edit Shared Core status + drag bar
     await page.getByTestId('folder-breadcrumb-trigger').click();
-    await page.getByRole('option', { name: /BC15 Gen 1/ }).click();
+    await page.getByRole('option', { name: /^BC15 Gen 1\b/ }).click();
     const projRow = page.locator('tr[data-row-key="proj:proj-core"]');
     await projRow.locator('[data-status-cell="proj:proj-core"]').click();
     await page.getByRole('option', { name: 'In Progress' }).click();

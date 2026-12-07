@@ -34,26 +34,30 @@ export function readInitiativeParam(search: string): string | null {
   return trimmed || null;
 }
 
-/** Read `?scope=workspace` query parameter from a search string. */
-export function readScopeParam(search: string): 'workspace' | null {
+/** Read `?scope=workspace` or `?scope=none` query parameter from a search string. */
+export function readScopeParam(search: string): 'workspace' | 'none' | null {
   const raw = new URLSearchParams(search).get(SCOPE_QUERY_PARAM)?.trim().toLowerCase();
-  return raw === 'workspace' ? 'workspace' : null;
+  if (raw === 'workspace') return 'workspace';
+  if (raw === 'none') return 'none';
+  return null;
 }
 
-/** Parse any deep-link scope (`?initiative=`, `?project=`, or `?scope=workspace`) from search params. */
+/** Parse any deep-link scope (`?initiative=`, `?project=`, `?scope=workspace`, or `?scope=none`) from search params. */
 export function readRequestedScope(
   search: string,
-): { kind: 'workspace' | 'initiative' | 'project'; value: string } | null {
+): { kind: 'workspace' | 'none' | 'initiative' | 'project'; value: string } | null {
   const init = readInitiativeParam(search);
   if (init) return { kind: 'initiative', value: init };
   const proj = readProjectParam(search);
   if (proj) return { kind: 'project', value: proj };
-  if (readScopeParam(search) === 'workspace') return { kind: 'workspace', value: '' };
+  const scope = readScopeParam(search);
+  if (scope === 'workspace') return { kind: 'workspace', value: '' };
+  if (scope === 'none') return { kind: 'none', value: '' };
   return null;
 }
 
 /**
- * Resolve which scope (initiative, project, or workspace) to load from URL params, saved scope, or workspace fallback.
+ * Resolve which scope (initiative, project, none, or workspace) to load from URL params, saved scope, or workspace fallback.
  */
 export function resolveActiveScope(
   initiatives: InitiativeNode[],
@@ -66,6 +70,9 @@ export function resolveActiveScope(
   if (req) {
     if (req.kind === 'workspace') {
       return { kind: 'workspace', id: '' };
+    }
+    if (req.kind === 'none') {
+      return { kind: 'none', id: '' };
     }
     if (req.kind === 'initiative') {
       const lower = req.value.toLowerCase();
@@ -88,6 +95,7 @@ export function resolveActiveScope(
 
   if (savedScope) {
     if (savedScope.kind === 'workspace') return { kind: 'workspace', id: '' };
+    if (savedScope.kind === 'none') return { kind: 'none', id: '' };
     if (savedScope.kind === 'initiative' && initiatives.some((i) => i.id === savedScope.id)) {
       return { kind: 'initiative', id: savedScope.id };
     }
@@ -138,8 +146,9 @@ export function syncScopeQueryParam(scope: ActiveScope, searchParams: URLSearchP
     next.set(INITIATIVE_QUERY_PARAM, scope.id);
     return next;
   }
+  const targetScope = scope.kind === 'none' ? 'none' : 'workspace';
   if (
-    searchParams.get(SCOPE_QUERY_PARAM) === 'workspace' &&
+    searchParams.get(SCOPE_QUERY_PARAM) === targetScope &&
     !searchParams.has(PROJECT_QUERY_PARAM) &&
     !searchParams.has(INITIATIVE_QUERY_PARAM)
   ) {
@@ -148,7 +157,7 @@ export function syncScopeQueryParam(scope: ActiveScope, searchParams: URLSearchP
   const next = new URLSearchParams(searchParams);
   next.delete(PROJECT_QUERY_PARAM);
   next.delete(INITIATIVE_QUERY_PARAM);
-  next.set(SCOPE_QUERY_PARAM, 'workspace');
+  next.set(SCOPE_QUERY_PARAM, targetScope);
   return next;
 }
 
@@ -157,7 +166,7 @@ export function buildGcpLinearAuthorizeUrl(search: string): string {
   const req = readRequestedScope(search);
   if (!req) return '/api/linear/authorize';
   const params = new URLSearchParams();
-  if (req.kind === 'workspace') params.set(SCOPE_QUERY_PARAM, 'workspace');
+  if (req.kind === 'workspace' || req.kind === 'none') params.set(SCOPE_QUERY_PARAM, req.kind);
   else params.set(req.kind === 'initiative' ? INITIATIVE_QUERY_PARAM : PROJECT_QUERY_PARAM, req.value);
   return `/api/linear/authorize?${params.toString()}`;
 }

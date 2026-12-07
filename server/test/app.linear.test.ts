@@ -586,6 +586,18 @@ describe('GET /api/linear/callback', () => {
     expect(errRes.headers.get('location')).toBe('/app?linear_error=access_denied&scope=workspace');
   });
 
+  it('preserves ?scope=none cookie from /api/linear/authorize across /api/linear/callback and redirects to /app?scope=none', async () => {
+    const { app } = setup();
+    const { state, cookieHeader } = await startAuth(app, 'scope=none');
+    expect(cookieHeader).toContain('linear_oauth_scope=none');
+
+    const okRes = await app.request(`/api/linear/callback?code=the-code&state=${encodeURIComponent(state)}`, {
+      headers: authed({ cookie: cookieHeader }),
+    });
+    expect(okRes.status).toBe(302);
+    expect(okRes.headers.get('location')).toBe('/app?scope=none');
+  });
+
   it('redirects with invalid_state and saves nothing when the state does not match', async () => {
     const { app, store, oauth } = setup();
     const { cookieHeader } = await startAuth(app);

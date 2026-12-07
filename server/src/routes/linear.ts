@@ -139,7 +139,8 @@ export function linearRoutes(deps: LinearRouteDeps): Hono<AppEnv> {
 
     const project = sanitizeProjectParam(c.req.query('project'));
     const initiative = sanitizeProjectParam(c.req.query('initiative'));
-    const scope = c.req.query('scope')?.trim().toLowerCase() === 'workspace' ? 'workspace' : null;
+    const rawScopeQuery = c.req.query('scope')?.trim().toLowerCase();
+    const scope = rawScopeQuery === 'workspace' || rawScopeQuery === 'none' ? rawScopeQuery : null;
 
     if (project) setCookie(c, PROJECT_COOKIE, project, cookieOpts);
     else if (getCookie(c, PROJECT_COOKIE) !== undefined) deleteCookie(c, PROJECT_COOKIE, clearCookieOpts);
@@ -191,7 +192,8 @@ export function linearRoutes(deps: LinearRouteDeps): Hono<AppEnv> {
 
     const project = sanitizeProjectParam(rawProject);
     const initiative = sanitizeProjectParam(rawInitiative);
-    const scope = rawScope?.trim().toLowerCase() === 'workspace' ? 'workspace' : null;
+    const normalizedScope = rawScope?.trim().toLowerCase();
+    const scope = normalizedScope === 'workspace' || normalizedScope === 'none' ? normalizedScope : null;
 
     const appUrl = (extra?: Record<string, string>) => {
       const params = new URLSearchParams(extra);

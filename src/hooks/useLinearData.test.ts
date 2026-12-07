@@ -4056,4 +4056,59 @@ describe('IT-196 useLinearData hardening', () => {
     expect(mockLinear.fetchInitiatives).toHaveBeenCalledTimes(2);
     expect(retryRes.current.activeScope).toEqual({ kind: 'initiative', id: 'init-root' });
   });
+
+  it('auto-refreshes on visibility change while in None scope', async () => {
+    mockLinear.fetchInitiatives.mockResolvedValue([
+      {
+        id: 'init-root',
+        slugId: 'I-7',
+        name: 'Root Init',
+        description: '',
+        content: '',
+        url: '',
+        status: 'Active',
+        statusType: 'started',
+        health: null,
+        priorityVal: 1,
+        priority: 'Urgent',
+        ownerName: 'Alice',
+        ownerId: 'u-1',
+        startDate: null,
+        targetDate: '2027-01-01',
+        targetDateResolution: null,
+        parentInitiativeId: null,
+      },
+    ]);
+    mockLinear.fetchProjectDirectory.mockResolvedValue([
+      {
+        id: 'proj-solo',
+        name: 'Solo Project',
+        description: '',
+        url: '',
+        startDate: '2026-03-01',
+        startDateResolution: null,
+        targetDate: '2026-06-30',
+        targetDateResolution: null,
+        status: 'Planned',
+        statusId: 'ps-1',
+        statusType: 'unstarted',
+        priorityVal: 0,
+        priority: 'None',
+        leadName: 'Bob',
+        leadId: 'u-2',
+        initiativeIds: [],
+        milestones: [],
+      },
+    ]);
+
+    const { result } = await renderHook(() => useLinearData('tok-none', undefined, { kind: 'none', value: '' }));
+    expect(result.current.activeScope).toEqual({ kind: 'none', id: '' });
+
+    const callsBefore = mockLinear.fetchProjectDirectory.mock.calls.length;
+    await act(async () => {
+      visibilityListener?.();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(mockLinear.fetchProjectDirectory.mock.calls.length).toBeGreaterThan(callsBefore);
+  });
 });

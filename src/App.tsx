@@ -185,12 +185,12 @@ function GanttView({
     reorderTask,
   } = useLinearData(linearToken, onLinearAuthError, initialRequestedScope);
 
-  // Keep ?project= / ?initiative= / ?scope=workspace synchronized in the URL
+  // Keep ?project= / ?initiative= / ?scope=workspace|none synchronized in the URL
   const searchParamsRef = useRef(searchParams);
   searchParamsRef.current = searchParams;
 
   useEffect(() => {
-    if (activeScope.kind !== 'workspace' && !activeScope.id) return;
+    if (activeScope.kind !== 'workspace' && activeScope.kind !== 'none' && !activeScope.id) return;
     const next = syncScopeQueryParam(activeScope, searchParamsRef.current);
     if (next) setSearchParams(next, { replace: true });
   }, [activeScope, setSearchParams]);

@@ -313,7 +313,9 @@ export default memo(function Header({
     closeAccountMenu();
   };
 
-  const canLinkToLinear = Boolean(onAddToLinear && activeScope.kind !== 'workspace' && Boolean(activeScope.id));
+  const canLinkToLinear = Boolean(
+    onAddToLinear && (activeScope.kind === 'initiative' || activeScope.kind === 'project') && Boolean(activeScope.id),
+  );
   const linearEntityLabel = activeScope.kind === 'initiative' ? 'initiative' : 'project';
 
   return (

@@ -61,33 +61,35 @@ export function getInitiativeAncestorChain(
   return chain.reverse();
 }
 
-/** Build folder-style breadcrumb segments starting at Workspace root. */
+/** Build cascading breadcrumb segments starting at Initiative/None or the top-level Initiative. */
 export function buildBreadcrumbSegments(
   activeScope: ActiveScope,
   initiativesById: ReadonlyMap<string, InitiativeNode>,
   projectsById: ReadonlyMap<string, ProjectNode>,
   preferredInitiativePath?: string[],
 ): BreadcrumbSegment[] {
-  const segments: BreadcrumbSegment[] = [{ scope: { kind: 'workspace', id: '' }, label: 'Workspace' }];
-
   if (activeScope.kind === 'workspace') {
-    return segments;
+    return [{ scope: { kind: 'workspace', id: '' }, label: 'Initiative' }];
+  }
+
+  if (activeScope.kind === 'none') {
+    return [{ scope: { kind: 'none', id: '' }, label: 'None' }];
   }
 
   if (activeScope.kind === 'initiative') {
     const chain = getInitiativeAncestorChain(activeScope.id, initiativesById);
-    for (const init of chain) {
-      segments.push({
-        scope: { kind: 'initiative', id: init.id },
-        label: init.name,
-        slugId: init.slugId,
-      });
+    if (chain.length === 0) {
+      return [{ scope: { kind: 'workspace', id: '' }, label: 'Initiative' }];
     }
-    return segments;
+    return chain.map((init) => ({
+      scope: { kind: 'initiative', id: init.id },
+      label: init.name,
+      slugId: init.slugId,
+    }));
   }
 
   const project = projectsById.get(activeScope.id);
-  if (!project) return segments;
+  if (!project) return [{ scope: { kind: 'workspace', id: '' }, label: 'Initiative' }];
 
   let parentInitId: string | null = null;
   if (preferredInitiativePath && preferredInitiativePath.length > 0) {
@@ -100,6 +102,7 @@ export function buildBreadcrumbSegments(
     parentInitId = project.initiativeIds.find((id) => initiativesById.has(id)) ?? null;
   }
 
+  const segments: BreadcrumbSegment[] = [];
   if (parentInitId) {
     const chain = getInitiativeAncestorChain(parentInitId, initiativesById);
     for (const init of chain) {
@@ -109,6 +112,8 @@ export function buildBreadcrumbSegments(
         slugId: init.slugId,
       });
     }
+  } else {
+    segments.push({ scope: { kind: 'none', id: '' }, label: 'None' });
   }
 
   segments.push({
@@ -182,6 +187,15 @@ export function getMemberProjectIds(
   }
   if (activeScope.kind === 'workspace') {
     return new Set(projectsById.keys());
+  }
+  if (activeScope.kind === 'none') {
+    const standaloneIds = new Set<string>();
+    for (const project of projectsById.values()) {
+      if (!project.initiativeIds.some((id) => initiativesById.has(id))) {
+        standaloneIds.add(project.id);
+      }
+    }
+    return standaloneIds;
   }
   const initIds = getDescendantInitiativeIds(activeScope.id, initiativesById);
   initIds.add(activeScope.id);
@@ -833,18 +847,20 @@ export function buildWorkspaceTreeRows({
           ...topLevelInits.map((c) => ({ kind: 'initiative' as const, uuid: c.id, init: c })),
           ...standaloneProjects.map((p) => ({ kind: 'project' as const, uuid: p.id, proj: p })),
         ]
-      : [
-          ...(childInitsByParent.get(activeScope.id) ?? []).map((c) => ({
-            kind: 'initiative' as const,
-            uuid: c.id,
-            init: c,
-          })),
-          ...(childProjectsByInit.get(activeScope.id) ?? []).map((p) => ({
-            kind: 'project' as const,
-            uuid: p.id,
-            proj: p,
-          })),
-        ];
+      : activeScope.kind === 'none'
+        ? standaloneProjects.map((p) => ({ kind: 'project' as const, uuid: p.id, proj: p }))
+        : [
+            ...(childInitsByParent.get(activeScope.id) ?? []).map((c) => ({
+              kind: 'initiative' as const,
+              uuid: c.id,
+              init: c,
+            })),
+            ...(childProjectsByInit.get(activeScope.id) ?? []).map((p) => ({
+              kind: 'project' as const,
+              uuid: p.id,
+              proj: p,
+            })),
+          ];
 
   const orderedRoots = applyUuidCustomOrder(rootChildren, customOrder);
   const visitedRoots = new Set<string>(activeScope.kind === 'initiative' ? [activeScope.id] : []);

@@ -480,9 +480,12 @@ describe('Header scope and FolderBreadcrumb integration (IT-185)', () => {
       );
     });
 
+    const nav = container!.querySelector<HTMLElement>('nav[aria-label="Workspace navigation"]');
     const trigger = container!.querySelector<HTMLButtonElement>('[data-testid="folder-breadcrumb-trigger"]');
+    expect(nav).not.toBeNull();
+    expect(nav!.textContent).toContain('Platform Modernization');
     expect(trigger).not.toBeNull();
-    expect(trigger!.textContent).toContain('Platform Modernization');
+    expect(trigger!.textContent).toBe('All');
     expect(container!.querySelector('button[aria-label="Projects"]')).toBeNull();
     const shareBtn = Array.from(container!.querySelectorAll('button')).find(
       (btn) => btn.textContent?.trim() === 'Share',

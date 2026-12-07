@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { InitiativeNode, ProjectNode } from '@/types';
+import type { ActiveScope, InitiativeNode, ProjectNode } from '@/types';
 import FolderBreadcrumb from './FolderBreadcrumb';
 
 function makeInit(overrides: Partial<InitiativeNode> & { id: string; name: string }): InitiativeNode {
@@ -62,18 +62,23 @@ describe('FolderBreadcrumb (happy-dom)', () => {
     }
   });
 
-  const initiatives = [
+  const baseInitiatives = [
     makeInit({ id: 'init-root', name: 'BC15 Gen 1' }),
     makeInit({ id: 'init-ops', name: 'Ops Software', parentInitiativeId: 'init-root' }),
+    makeInit({ id: 'init-leaf-sub', name: 'Leaf Sub-initiative', parentInitiativeId: 'init-root' }),
+    makeInit({ id: 'init-leaf-top', name: 'Leaf Top Initiative' }),
   ];
-  const projects = [
+  const baseProjects = [
     makeProject({ id: 'proj-mvp', name: 'Ops MVP', initiativeIds: ['init-ops'] }),
+    makeProject({ id: 'proj-core', name: 'Shared Core', initiativeIds: ['init-root'] }),
     makeProject({ id: 'proj-solo', name: 'Standalone Tool', initiativeIds: [] }),
   ];
 
   function renderBreadcrumb(
-    activeScope: { kind: 'workspace' | 'initiative' | 'project'; id: string },
+    activeScope: ActiveScope,
     onSelectScope = vi.fn(),
+    initiativesList: InitiativeNode[] = baseInitiatives,
+    projectsList: ProjectNode[] = baseProjects,
   ) {
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -82,8 +87,8 @@ describe('FolderBreadcrumb (happy-dom)', () => {
       root!.render(
         <FolderBreadcrumb
           activeScope={activeScope}
-          initiatives={initiatives}
-          projects={projects}
+          initiatives={initiativesList}
+          projects={projectsList}
           onSelectScope={onSelectScope}
         />,
       );
@@ -91,24 +96,12 @@ describe('FolderBreadcrumb (happy-dom)', () => {
     return { onSelectScope };
   }
 
-  it('renders ancestor segments and navigates up when clicking an ancestor', () => {
-    const { onSelectScope } = renderBreadcrumb({ kind: 'project', id: 'proj-mvp' });
+  it('shows Initiative root label (not Workspace) and lists only initiatives/sub-initiatives plus None', () => {
+    const { onSelectScope } = renderBreadcrumb({ kind: 'workspace', id: '' });
 
     const nav = container!.querySelector('nav[aria-label="Workspace navigation"]')!;
-    expect(nav.textContent).toContain('Workspace');
-    expect(nav.textContent).toContain('BC15 Gen 1');
-    expect(nav.textContent).toContain('Ops Software');
-    expect(nav.textContent).toContain('Ops MVP');
-
-    const ancestorBtn = Array.from(nav.querySelectorAll('button')).find((b) => b.textContent?.includes('BC15 Gen 1'))!;
-    act(() => {
-      ancestorBtn.click();
-    });
-    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'initiative', id: 'init-root' });
-  });
-
-  it('opens on parent folder for a project, navigates up with ↑ Up, and drills in with ›', () => {
-    const { onSelectScope } = renderBreadcrumb({ kind: 'project', id: 'proj-mvp' });
+    expect(nav.textContent).toBe('Initiative');
+    expect(nav.textContent).not.toContain('Workspace');
 
     const trigger = container!.querySelector('[data-testid="folder-breadcrumb-trigger"]') as HTMLButtonElement;
     act(() => {
@@ -116,66 +109,214 @@ describe('FolderBreadcrumb (happy-dom)', () => {
     });
 
     const dialog = container!.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain('Ops Software');
-    expect(dialog.textContent).toContain('Ops MVP');
+    const options = Array.from(dialog.querySelectorAll('[role="option"]')).map((o) => o.textContent);
+    expect(options.some((t) => t === 'None')).toBe(true);
+    expect(options.some((t) => t?.includes('BC15 Gen 1'))).toBe(true);
+    expect(options.some((t) => t?.includes('Ops Software'))).toBe(true);
+    expect(options.some((t) => t?.includes('Leaf Sub-initiative'))).toBe(true);
+    expect(options.some((t) => t?.includes('Leaf Top Initiative'))).toBe(true);
+    // No projects listed in root Initiative dropdown
+    expect(dialog.textContent).not.toContain('Ops MVP');
+    expect(dialog.textContent).not.toContain('Shared Core');
+    expect(dialog.textContent).not.toContain('Standalone Tool');
 
-    const upBtn = container!.querySelector('[data-testid="folder-up-btn"]') as HTMLButtonElement;
-    act(() => {
-      upBtn.click();
-    });
-    expect(dialog.textContent).toContain('BC15 Gen 1');
-
-    const drillBtn = dialog.querySelector('button[aria-label="Browse inside Ops Software"]') as HTMLButtonElement;
-    act(() => {
-      drillBtn.click();
-    });
-    expect(dialog.textContent).toContain('Ops MVP');
-
-    const projOption = Array.from(dialog.querySelectorAll('[role="option"]')).find((el) =>
-      el.textContent?.includes('Ops MVP'),
+    const noneOption = Array.from(dialog.querySelectorAll('[role="option"]')).find(
+      (el) => el.textContent === 'None',
     ) as HTMLButtonElement;
     act(() => {
-      projOption.click();
+      noneOption.click();
     });
-    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'project', id: 'proj-mvp' }, ['init-root', 'init-ops']);
+    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'none', id: '' });
   });
 
-  it('searches across nested initiatives and projects with path subtitles and closes on Escape', () => {
-    const { onSelectScope } = renderBreadcrumb({ kind: 'workspace', id: '' });
+  it('shifts dropdown to the right on initiative selection with All default and direct children', () => {
+    const { onSelectScope } = renderBreadcrumb({ kind: 'initiative', id: 'init-root' });
+
+    const nav = container!.querySelector('nav[aria-label="Workspace navigation"]')!;
     const trigger = container!.querySelector('[data-testid="folder-breadcrumb-trigger"]') as HTMLButtonElement;
+    expect(nav.textContent).toContain('BC15 Gen 1');
+    expect(trigger.textContent).toBe('All');
+
     act(() => {
       trigger.click();
-    });
-
-    const input = container!.querySelector('[role="dialog"] input') as HTMLInputElement;
-    act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-      setter.call(input, 'mvp');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
     const dialog = container!.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain('Ops MVP');
-    expect(dialog.textContent).toContain('BC15 Gen 1 / Ops Software');
+    const optionTexts = Array.from(dialog.querySelectorAll('[role="option"]')).map((o) => o.textContent);
+    expect(optionTexts[0]).toBe('All');
+    expect(optionTexts.some((t) => t?.includes('Ops Software'))).toBe(true);
+    expect(optionTexts.some((t) => t?.includes('Leaf Sub-initiative'))).toBe(true);
+    expect(optionTexts.some((t) => t?.includes('Shared Core'))).toBe(true);
+    // Indirect project Ops MVP is not a direct child of BC15 Gen 1
+    expect(dialog.textContent).not.toContain('Ops MVP');
+    // Unrelated initiative/project not listed
+    expect(dialog.textContent).not.toContain('Standalone Tool');
+    expect(dialog.textContent).not.toContain('Leaf Top Initiative');
 
+    const opsOption = Array.from(dialog.querySelectorAll('[role="option"]')).find((el) =>
+      el.textContent?.includes('Ops Software'),
+    ) as HTMLButtonElement;
     act(() => {
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      opsOption.click();
     });
-    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'project', id: 'proj-mvp' }, undefined);
+    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'initiative', id: 'init-ops' }, ['init-root', 'init-ops']);
+  });
 
-    // Reopen and press Escape to close and return focus
+  it('cascades further for non-leaf sub-initiatives and jumps back when clicking ancestor segments', () => {
+    const { onSelectScope } = renderBreadcrumb({ kind: 'initiative', id: 'init-ops' });
+
+    const nav = container!.querySelector('nav[aria-label="Workspace navigation"]')!;
+    const trigger = container!.querySelector('[data-testid="folder-breadcrumb-trigger"]') as HTMLButtonElement;
+    expect(nav.textContent).toContain('BC15 Gen 1');
+    expect(nav.textContent).toContain('Ops Software');
+    expect(trigger.textContent).toBe('All');
+
+    // Clicking non-active ancestor BC15 Gen 1 jumps to BC15 Gen 1
+    const rootAncestorBtn = Array.from(nav.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('BC15 Gen 1'),
+    )!;
+    act(() => {
+      rootAncestorBtn.click();
+    });
+    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'initiative', id: 'init-root' }, ['init-root']);
+
+    // Clicking active parent segment Ops Software jumps up one level to BC15 Gen 1
+    onSelectScope.mockClear();
+    const opsAncestorBtn = Array.from(nav.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Ops Software'),
+    )!;
+    act(() => {
+      opsAncestorBtn.click();
+    });
+    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'initiative', id: 'init-root' }, ['init-root']);
+  });
+
+  it('clicking active top-level initiative segment returns to root Initiative selector', () => {
+    const { onSelectScope } = renderBreadcrumb({ kind: 'initiative', id: 'init-root' });
+    const nav = container!.querySelector('nav[aria-label="Workspace navigation"]')!;
+    const initBtn = Array.from(nav.querySelectorAll('button')).find((b) => b.textContent?.includes('BC15 Gen 1'))!;
+    act(() => {
+      initBtn.click();
+    });
+    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'workspace', id: '' });
+  });
+
+  it('stops appending child dropdown when a Project or leaf Initiative/Sub-initiative is selected', () => {
+    // 1. Project leaf under nested sub-initiative
+    const { onSelectScope } = renderBreadcrumb({ kind: 'project', id: 'proj-mvp' });
+    const nav = container!.querySelector('nav[aria-label="Workspace navigation"]')!;
+    const trigger = container!.querySelector('[data-testid="folder-breadcrumb-trigger"]') as HTMLButtonElement;
+    expect(nav.textContent).toContain('BC15 Gen 1');
+    expect(nav.textContent).toContain('Ops Software');
+    expect(trigger.textContent).toBe('Ops MVP');
+
     act(() => {
       trigger.click();
     });
-    const input2 = container!.querySelector('[role="dialog"] input') as HTMLInputElement;
+    const dialog = container!.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('All');
+    expect(dialog.textContent).toContain('Ops MVP');
+    const allOpt = Array.from(dialog.querySelectorAll('[role="option"]')).find(
+      (el) => el.textContent === 'All',
+    ) as HTMLButtonElement;
     act(() => {
-      input2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      allOpt.click();
     });
-    expect(container!.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(trigger);
+    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'initiative', id: 'init-ops' }, ['init-root', 'init-ops']);
+
+    // Clean up and test leaf sub-initiative
+    act(() => root!.unmount());
+    container!.remove();
+    const leafSubRes = renderBreadcrumb({ kind: 'initiative', id: 'init-leaf-sub' });
+    const leafSubNav = container!.querySelector('nav[aria-label="Workspace navigation"]')!;
+    const leafSubTrigger = container!.querySelector('[data-testid="folder-breadcrumb-trigger"]') as HTMLButtonElement;
+    expect(leafSubNav.textContent).toContain('BC15 Gen 1');
+    expect(leafSubTrigger.textContent).toBe('Leaf Sub-initiative');
+    expect(leafSubNav.textContent).not.toContain('All');
+    act(() => {
+      leafSubTrigger.click();
+    });
+    const leafSubDialog = container!.querySelector('[role="dialog"]')!;
+    expect(leafSubDialog.textContent).toContain('Ops Software');
+    expect(leafSubDialog.textContent).toContain('Shared Core');
+    expect(leafSubRes.onSelectScope).not.toHaveBeenCalled();
+
+    // Clean up and test leaf top-level initiative
+    act(() => root!.unmount());
+    container!.remove();
+    renderBreadcrumb({ kind: 'initiative', id: 'init-leaf-top' });
+    const leafTopNav = container!.querySelector('nav[aria-label="Workspace navigation"]')!;
+    const leafTopTrigger = container!.querySelector('[data-testid="folder-breadcrumb-trigger"]') as HTMLButtonElement;
+    expect(leafTopTrigger.textContent).toBe('Leaf Top Initiative');
+    expect(leafTopNav.querySelectorAll('button')).toHaveLength(1);
+    act(() => {
+      leafTopTrigger.click();
+    });
+    expect(container!.querySelector('[role="dialog"]')!.textContent).toContain('None');
   });
 
-  it('supports ArrowDown/ArrowUp/ArrowRight/ArrowLeft keyboard folder browsing and ignores Enter on non-input buttons', () => {
+  it('handles None scope and standalone projects with All and leaf behavior', () => {
+    // None with standalone projects -> None / All
+    const { onSelectScope } = renderBreadcrumb({ kind: 'none', id: '' });
+    const nav = container!.querySelector('nav[aria-label="Workspace navigation"]')!;
+    const trigger = container!.querySelector('[data-testid="folder-breadcrumb-trigger"]') as HTMLButtonElement;
+    expect(nav.textContent).toContain('None');
+    expect(trigger.textContent).toBe('All');
+
+    act(() => {
+      trigger.click();
+    });
+    const dialog = container!.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('All');
+    expect(dialog.textContent).toContain('Standalone Tool');
+    expect(dialog.textContent).not.toContain('Ops MVP');
+    expect(dialog.textContent).not.toContain('BC15 Gen 1');
+
+    const soloOption = Array.from(dialog.querySelectorAll('[role="option"]')).find((el) =>
+      el.textContent?.includes('Standalone Tool'),
+    ) as HTMLButtonElement;
+    act(() => {
+      soloOption.click();
+    });
+    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'project', id: 'proj-solo' }, undefined);
+
+    // Clicking None ancestor when on None / All jumps back to root Initiative
+    const noneBtn = Array.from(nav.querySelectorAll('button')).find((b) => b.textContent?.includes('None'))!;
+    act(() => {
+      noneBtn.click();
+    });
+    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'workspace', id: '' });
+
+    // Standalone project shows None / Standalone Tool
+    act(() => root!.unmount());
+    container!.remove();
+    const soloRes = renderBreadcrumb({ kind: 'project', id: 'proj-solo' });
+    const soloNav = container!.querySelector('nav[aria-label="Workspace navigation"]')!;
+    const soloTrigger = container!.querySelector('[data-testid="folder-breadcrumb-trigger"]') as HTMLButtonElement;
+    expect(soloNav.textContent).toContain('None');
+    expect(soloTrigger.textContent).toBe('Standalone Tool');
+    const soloNoneBtn = Array.from(soloNav.querySelectorAll('button')).find((b) => b.textContent?.includes('None'))!;
+    act(() => {
+      soloNoneBtn.click();
+    });
+    expect(soloRes.onSelectScope).toHaveBeenCalledWith({ kind: 'none', id: '' }, undefined);
+
+    // None with NO standalone projects stops at leaf None
+    act(() => root!.unmount());
+    container!.remove();
+    renderBreadcrumb(
+      { kind: 'none', id: '' },
+      vi.fn(),
+      baseInitiatives,
+      baseProjects.filter((p) => p.initiativeIds.length > 0),
+    );
+    const leafNoneNav = container!.querySelector('nav[aria-label="Workspace navigation"]')!;
+    const leafNoneTrigger = container!.querySelector('[data-testid="folder-breadcrumb-trigger"]') as HTMLButtonElement;
+    expect(leafNoneTrigger.textContent).toBe('None');
+    expect(leafNoneNav.querySelectorAll('button')).toHaveLength(1);
+  });
+
+  it('supports search filtering, ArrowDown/ArrowUp/Enter, Escape focus return, and ignores Enter on Clear search', () => {
     const { onSelectScope } = renderBreadcrumb({ kind: 'workspace', id: '' });
     const trigger = container!.querySelector('[data-testid="folder-breadcrumb-trigger"]') as HTMLButtonElement;
     act(() => {
@@ -185,30 +326,41 @@ describe('FolderBreadcrumb (happy-dom)', () => {
     const input = container!.querySelector('[role="dialog"] input') as HTMLInputElement;
     expect(input.getAttribute('aria-activedescendant')).toBeTruthy();
 
-    // ArrowRight drills into highlighted BC15 Gen 1 folder
-    act(() => {
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    });
-    const dialog = container!.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain('Ops Software');
-
-    // ArrowLeft goes back up to Workspace
-    act(() => {
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-    });
-    expect(dialog.textContent).toContain('Standalone Tool');
-
-    // Enter when focus is on Clear search button does not accidentally select a highlighted folder
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-      setter.call(input, 'mvp');
+      setter.call(input, 'ops');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
+
+    const dialog = container!.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('Ops Software');
+    expect(dialog.textContent).toContain('BC15 Gen 1');
+
+    // Enter on Clear search button does not select highlighted item
     const clearBtn = dialog.querySelector('button[aria-label="Clear search"]') as HTMLButtonElement;
     act(() => {
       clearBtn.focus();
       clearBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onSelectScope).not.toHaveBeenCalled();
+
+    // Focus back on input and press Enter to select Ops Software
+    act(() => {
+      input.focus();
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(onSelectScope).toHaveBeenCalledWith({ kind: 'initiative', id: 'init-ops' }, ['init-root', 'init-ops']);
+
+    // Reopen and test ArrowDown + Escape
+    act(() => {
+      trigger.click();
+    });
+    const input2 = container!.querySelector('[role="dialog"] input') as HTMLInputElement;
+    act(() => {
+      input2.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      input2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container!.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 });

@@ -168,7 +168,7 @@ test.describe('GanttSmart GCP app', () => {
     const projectSearch = page.getByPlaceholder('Search initiatives & projects…');
     await expect(projectSearch).toBeVisible();
     await expect(projectSearch).toBeFocused();
-    await expect(page.getByRole('option')).toHaveCount(5);
+    await expect(page.getByRole('option')).toHaveCount(6);
 
     // Non-matching query displays empty state
     await projectSearch.fill('zzz-unknown');
@@ -178,7 +178,7 @@ test.describe('GanttSmart GCP app', () => {
     // Clear button restores all options
     await page.getByRole('button', { name: 'Clear search' }).click();
     await expect(projectSearch).toHaveValue('');
-    await expect(page.getByRole('option')).toHaveCount(5);
+    await expect(page.getByRole('option')).toHaveCount(6);
 
     // Typing filters case-insensitively
     await projectSearch.fill('valve');
@@ -346,7 +346,7 @@ test.describe('GanttSmart GCP app', () => {
 
     const header = page.locator('header');
     await header.getByRole('button', { name: 'Alpha Project' }).click();
-    await expect(page.getByRole('option')).toHaveCount(2);
+    await expect(page.getByRole('option')).toHaveCount(3);
     await page.getByPlaceholder('Search initiatives & projects…').fill('ZPPT');
     await page.getByRole('option', { name: 'ZPPT - Neutronics' }).click();
 

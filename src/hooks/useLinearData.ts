@@ -83,6 +83,7 @@ const customOrderKey = (scopeKey: string) => `linear_custom_order_${scopeKey}`;
 function scopeOrderKey(scope: ActiveScope): string {
   if (scope.kind === 'project') return scope.id;
   if (scope.kind === 'initiative') return scope.id ? `init_${scope.id}` : '';
+  if (scope.kind === 'none') return 'none';
   return 'workspace';
 }
 
@@ -103,7 +104,12 @@ function loadSavedScope(): ActiveScope | null {
     const raw = localStorage.getItem(SELECTED_SCOPE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<ActiveScope>;
-    if (parsed.kind === 'workspace' || parsed.kind === 'initiative' || parsed.kind === 'project') {
+    if (
+      parsed.kind === 'workspace' ||
+      parsed.kind === 'none' ||
+      parsed.kind === 'initiative' ||
+      parsed.kind === 'project'
+    ) {
       return { kind: parsed.kind, id: typeof parsed.id === 'string' ? parsed.id : '' };
     }
   } catch {
@@ -143,6 +149,7 @@ function buildInitialSearchString(requested?: RequestedScopeInput): string {
     return trimmed ? `?${new URLSearchParams({ project: trimmed }).toString()}` : '';
   }
   if (requested.kind === 'workspace') return '?scope=workspace';
+  if (requested.kind === 'none') return '?scope=none';
   const val = requested.value.trim();
   if (!val) return '';
   return `?${new URLSearchParams({ [requested.kind === 'initiative' ? 'initiative' : 'project']: val }).toString()}`;
@@ -202,7 +209,7 @@ function directScopeProjectIds(
   if (scope.kind === 'project') return scope.id ? [scope.id] : [];
   const ids: string[] = [];
   for (const p of projects) {
-    if (scope.kind === 'workspace') {
+    if (scope.kind === 'workspace' || scope.kind === 'none') {
       const hasKnownInit = p.initiativeIds.some((id) => initiativesById.has(id));
       if (!hasKnownInit) ids.push(p.id);
     } else if (p.initiativeIds.includes(scope.id)) {
@@ -359,7 +366,9 @@ export function useLinearData(
       ? activeProjectNode?.name || ''
       : activeScope.kind === 'initiative'
         ? activeInitiativeNode?.name || ''
-        : 'Workspace';
+        : activeScope.kind === 'none'
+          ? 'None'
+          : 'Initiative';
   const projectStartDate = activeScope.kind === 'project' ? (activeProjectNode?.startDate ?? null) : null;
   const projectTargetDate = activeScope.kind === 'project' ? (activeProjectNode?.targetDate ?? null) : null;
   const milestones = useMemo(
@@ -1212,7 +1221,7 @@ export function useLinearData(
 
   const loadScopeLinks = useCallback(async (scope: ActiveScope) => {
     const token = linearTokenRef.current;
-    if (!token || scope.kind === 'workspace' || !scope.id) {
+    if (!token || scope.kind === 'workspace' || scope.kind === 'none' || !scope.id) {
       setLinearProjectUrl(null);
       setProjectExternalLinks([]);
       return;
@@ -1281,7 +1290,9 @@ export function useLinearData(
   const selectScope = useCallback(
     (scope: ActiveScope, initiativePath?: string[]) => {
       const normalized: ActiveScope =
-        scope.kind === 'workspace' ? { kind: 'workspace', id: '' } : { kind: scope.kind, id: scope.id };
+        scope.kind === 'workspace' || scope.kind === 'none'
+          ? { kind: scope.kind, id: '' }
+          : { kind: scope.kind, id: scope.id };
 
       hasResolvedInitialScopeRef.current = true;
       activeScopeRef.current = normalized;
@@ -3654,14 +3665,17 @@ export function useLinearData(
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
 
   const isLinkedInLinear = useMemo(() => {
-    if (activeScope.kind === 'workspace' || !activeScope.id || !currentOrigin) return false;
+    if ((activeScope.kind !== 'initiative' && activeScope.kind !== 'project') || !activeScope.id || !currentOrigin) {
+      return false;
+    }
     const targetUrl = buildEntityDeepLink(currentOrigin, { kind: activeScope.kind, id: activeScope.id });
     return Boolean(findActiveExternalLink(projectExternalLinks, targetUrl));
   }, [activeScope, currentOrigin, projectExternalLinks]);
 
   const addProjectLinkToLinear = useCallback(async () => {
     const scope = activeScopeRef.current;
-    if (!linearToken || scope.kind === 'workspace' || !scope.id || !currentOrigin) return;
+    if (!linearToken || (scope.kind !== 'initiative' && scope.kind !== 'project') || !scope.id || !currentOrigin)
+      return;
     const targetScopeKey = scopeKeyString(scope);
     setLinkingToLinear(true);
     try {
@@ -3691,7 +3705,7 @@ export function useLinearData(
 
   // Polling: auto-refresh every 30s (only when tab is visible)
   useEffect(() => {
-    if (!linearToken || (activeScope.kind !== 'workspace' && !activeScope.id)) return;
+    if (!linearToken || (activeScope.kind !== 'workspace' && activeScope.kind !== 'none' && !activeScope.id)) return;
 
     const startPolling = () => {
       if (pollRef.current) clearInterval(pollRef.current);

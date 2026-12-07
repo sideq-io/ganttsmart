@@ -144,11 +144,25 @@ describe('workspaceTree', () => {
   ]);
 
   describe('buildBreadcrumbSegments & search subtitles', () => {
-    it('builds Workspace -> Initiative -> Sub-initiative -> Project segments', () => {
-      const segs = buildBreadcrumbSegments({ kind: 'project', id: 'proj-ops' }, initiativesById, projectsById);
-      expect(segs.map((s) => s.label)).toEqual(['Workspace', 'BC15 Gen 1', 'Operations Software', 'Ops MVP']);
-      expect(segs[0].scope).toEqual({ kind: 'workspace', id: '' });
-      expect(segs[1].scope).toEqual({ kind: 'initiative', id: 'init-root' });
+    it('builds Initiative root, None, Initiative -> Sub-initiative -> Project, and standalone None -> Project segments', () => {
+      expect(buildBreadcrumbSegments({ kind: 'workspace', id: '' }, initiativesById, projectsById)).toEqual([
+        { scope: { kind: 'workspace', id: '' }, label: 'Initiative' },
+      ]);
+      expect(buildBreadcrumbSegments({ kind: 'none', id: '' }, initiativesById, projectsById)).toEqual([
+        { scope: { kind: 'none', id: '' }, label: 'None' },
+      ]);
+
+      const initSegs = buildBreadcrumbSegments({ kind: 'initiative', id: 'init-ops' }, initiativesById, projectsById);
+      expect(initSegs.map((s) => s.label)).toEqual(['BC15 Gen 1', 'Operations Software']);
+      expect(initSegs[0].scope).toEqual({ kind: 'initiative', id: 'init-root' });
+
+      const projSegs = buildBreadcrumbSegments({ kind: 'project', id: 'proj-ops' }, initiativesById, projectsById);
+      expect(projSegs.map((s) => s.label)).toEqual(['BC15 Gen 1', 'Operations Software', 'Ops MVP']);
+      expect(projSegs[0].scope).toEqual({ kind: 'initiative', id: 'init-root' });
+
+      const soloSegs = buildBreadcrumbSegments({ kind: 'project', id: 'proj-solo' }, initiativesById, projectsById);
+      expect(soloSegs.map((s) => s.label)).toEqual(['None', 'Standalone Tool']);
+      expect(soloSegs[0].scope).toEqual({ kind: 'none', id: '' });
     });
 
     it('uses preferredInitiativePath when a project belongs to multiple initiatives', () => {
@@ -156,7 +170,7 @@ describe('workspaceTree', () => {
         'init-root',
         'init-ops',
       ]);
-      expect(segs.map((s) => s.label)).toEqual(['Workspace', 'BC15 Gen 1', 'Operations Software', 'Shared Core']);
+      expect(segs.map((s) => s.label)).toEqual(['BC15 Gen 1', 'Operations Software', 'Shared Core']);
     });
 
     it('formats search subtitles for nested initiatives and projects', () => {
@@ -179,9 +193,11 @@ describe('workspaceTree', () => {
       });
     });
 
-    it('collects descendant member projects for an initiative', () => {
+    it('collects descendant member projects for an initiative and standalone projects for none scope', () => {
       const ids = getMemberProjectIds({ kind: 'initiative', id: 'init-root' }, initiativesById, projectsById);
       expect([...ids].sort()).toEqual(['proj-ops', 'proj-shared']);
+      const noneIds = getMemberProjectIds({ kind: 'none', id: '' }, initiativesById, projectsById);
+      expect([...noneIds]).toEqual(['proj-solo']);
     });
   });
 
@@ -353,7 +369,7 @@ describe('workspaceTree', () => {
       expect(searchRes.rows.map((r) => r.uuid)).toEqual(['proj-with-slug']);
     });
 
-    it('renders top-level initiatives and standalone projects at Workspace root', () => {
+    it('renders top-level initiatives and standalone projects at Workspace root and only standalone projects in None scope', () => {
       const res = buildWorkspaceTreeRows({
         activeScope: { kind: 'workspace', id: '' },
         initiativesById,
@@ -368,6 +384,18 @@ describe('workspaceTree', () => {
         ['initiative', 'BC15 Gen 1'],
         ['project', 'Standalone Tool'],
       ]);
+
+      const noneRes = buildWorkspaceTreeRows({
+        activeScope: { kind: 'none', id: '' },
+        initiativesById,
+        projectsById,
+        tasksByProjectId: new Map(),
+        expandedRowKeys: new Set(),
+        customOrder: [],
+        filters: defaultFilters,
+      });
+
+      expect(noneRes.rows.map((r) => [r.kind, r.title])).toEqual([['project', 'Standalone Tool']]);
     });
 
     it('preserves hiddenInto roll-ups for collapsed sub-issues inside an expanded unscheduled project', () => {
