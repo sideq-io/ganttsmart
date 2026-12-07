@@ -1,4 +1,3 @@
-import type { TaskBaseline } from '@/hooks/usePlanningHistory';
 import type { ActiveScope, DayOff, DetailPanelItem, InitiativeNode, ProjectNode, Task } from '@/types';
 import { clearPendingMilestonePanelOpen } from './milestonePanelStore';
 
@@ -9,7 +8,6 @@ let globalClosePanel: (() => void) | null = null;
 let hostCount = 0;
 let pendingOpenItem: DetailPanelItem | null = null;
 let globalRemoveRelation: ((sourceId: string, targetId: string) => Promise<void>) | null = null;
-let globalBaselines: Map<string, TaskBaseline> = new Map();
 let globalTaskMap: Map<string, Task> = new Map();
 let globalProjectMap: Map<string, ProjectNode> = new Map();
 let globalInitiativeMap: Map<string, InitiativeNode> = new Map();
@@ -53,14 +51,6 @@ export function registerDetailPanelHandlers(
     pendingOpenItem = null;
     open(queued);
   }
-}
-
-export function setBaselinesForPanel(baselines: Map<string, TaskBaseline>): void {
-  globalBaselines = baselines;
-}
-
-export function getDetailPanelBaselines(): Map<string, TaskBaseline> {
-  return globalBaselines;
 }
 
 export function setDetailPanelTaskMap(tasks: Task[]): void {
@@ -163,9 +153,7 @@ export function clearPendingDetailPanelOpen(): void {
 
 export function openDetailPanel(target: Task | DetailPanelItem): void {
   const item: DetailPanelItem = 'kind' in target && 'data' in target ? target : { kind: 'issue', data: target };
-  if (globalOpenPanel || hostCount > 0) {
-    clearPendingMilestonePanelOpen();
-  }
+  clearPendingMilestonePanelOpen();
   if (globalOpenPanel) {
     globalOpenPanel(item);
   } else if (hostCount > 0) {

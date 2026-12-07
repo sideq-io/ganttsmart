@@ -10,7 +10,5 @@ playwright/.cache
 .env.local
 .env.production
 .vite
-.netlify
-supabase/.temp
 .claude
 *.py

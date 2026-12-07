@@ -159,8 +159,8 @@ describe('deleteRequest', () => {
     const textSpy = vi.spyOn(res, 'text');
     fetchMock.mockResolvedValue(res);
 
-    await expect(deleteRequest('/api/history/baselines/1')).resolves.toBeUndefined();
-    expect(fetchMock).toHaveBeenCalledWith('/api/history/baselines/1', {
+    await expect(deleteRequest('/api/days-off/1')).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith('/api/days-off/1', {
       method: 'DELETE',
       redirect: 'manual',
       credentials: 'same-origin',
@@ -173,19 +173,19 @@ describe('deleteRequest', () => {
     vi.spyOn(res, 'text').mockRejectedValue(new Error('stream closed'));
     fetchMock.mockResolvedValue(res);
 
-    await expect(deleteRequest('/api/history/baselines/1')).resolves.toBeUndefined();
+    await expect(deleteRequest('/api/days-off/1')).resolves.toBeUndefined();
   });
 
   it('throws on non-2xx responses with error message from json body', async () => {
     fetchMock.mockResolvedValue(json(500, { error: 'delete failed' }));
 
-    await expect(deleteRequest('/api/history/baselines/1')).rejects.toThrow('delete failed');
+    await expect(deleteRequest('/api/days-off/1')).rejects.toThrow('delete failed');
   });
 
   it('throws fallback status message on non-2xx responses without json body', async () => {
     fetchMock.mockResolvedValue(new Response('Server Error', { status: 502 }));
 
-    await expect(deleteRequest('/api/history/baselines/1')).rejects.toThrow('Request failed (HTTP 502)');
+    await expect(deleteRequest('/api/days-off/1')).rejects.toThrow('Request failed (HTTP 502)');
   });
 });
 
@@ -203,11 +203,11 @@ describe('postJson', () => {
     const textSpy = vi.spyOn(res, 'text');
     fetchMock.mockResolvedValue(res);
 
-    await expect(postJson('/api/history/baselines', { name: 'v1' })).resolves.toBeUndefined();
-    expect(fetchMock).toHaveBeenCalledWith('/api/history/baselines', {
+    await expect(postJson('/api/days-off', { label: 'Holiday' })).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith('/api/days-off', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'v1' }),
+      body: JSON.stringify({ label: 'Holiday' }),
       redirect: 'manual',
       credentials: 'same-origin',
     });
@@ -235,18 +235,18 @@ describe('postJson', () => {
     vi.spyOn(res, 'text').mockRejectedValue(new Error('stream aborted'));
     fetchMock.mockResolvedValue(res);
 
-    await expect(postJson('/api/history/baselines', { name: 'v1' })).resolves.toBeUndefined();
+    await expect(postJson('/api/days-off', { label: 'Holiday' })).resolves.toBeUndefined();
   });
 
   it('throws on non-2xx responses with error message from json body', async () => {
     fetchMock.mockResolvedValue(json(400, { error: 'invalid payload' }));
 
-    await expect(postJson('/api/history/baselines', { bad: true })).rejects.toThrow('invalid payload');
+    await expect(postJson('/api/days-off', { bad: true })).rejects.toThrow('invalid payload');
   });
 
   it('throws fallback status message on non-2xx responses without json body', async () => {
     fetchMock.mockResolvedValue(new Response('Bad Gateway', { status: 502 }));
 
-    await expect(postJson('/api/history/baselines')).rejects.toThrow('Request failed (HTTP 502)');
+    await expect(postJson('/api/days-off')).rejects.toThrow('Request failed (HTTP 502)');
   });
 });

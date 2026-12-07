@@ -240,16 +240,5 @@ describe('detailPanelStore', () => {
     const openDetail3 = vi.fn();
     registerDetailPanelHandlers(openDetail3, vi.fn());
     expect(openDetail3).not.toHaveBeenCalled();
-
-    // When no DetailPanel host is mounted (SharedView), openDetailPanel must not clear a pending MilestonePanel open
-    registerDetailPanelHandlers(null, null);
-    registerMilestonePanelHandlers(null, null);
-    while (cleanups.length > 0) cleanups.pop()?.();
-    cleanups.push(mountMilestonePanelHost());
-    openMilestonePanel({ id: 'ms-4', name: 'Shared', targetDate: '2026-09-01' }, []);
-    openDetailPanel(makeTask('ENG-10'));
-    const openMilestone3 = vi.fn();
-    registerMilestonePanelHandlers(openMilestone3, vi.fn());
-    expect(openMilestone3).toHaveBeenCalledTimes(1);
   });
 });

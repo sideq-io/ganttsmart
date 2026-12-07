@@ -1,17 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Filters, Task } from '@/types';
 import {
-  applyCollapsedParents,
   applyCustomOrder,
   buildTaskHierarchy,
   computeDepViolations,
-  computeTaskStats,
-  countUnscheduledTasks,
   filterTasks,
-  groupSubtasksUnderParents,
   hasActiveRowFilters,
   isTaskDone,
-  mergeUnifiedTasks,
   reorderWithinHierarchy,
   sortTasks,
 } from './tasks';
@@ -109,30 +104,6 @@ describe('applyCustomOrder', () => {
   });
 });
 
-describe('mergeUnifiedTasks', () => {
-  it('merges legacy doneTasks into tasks without duplicates', () => {
-    const active = makeTask({ id: 'ENG-2', uuid: 'u2', priorityVal: 2, due: '2026-05-12' });
-    const doneDup = makeTask({ id: 'ENG-2', uuid: 'u2', statusType: 'completed' });
-    const legacyDone = makeTask({
-      id: 'ENG-1',
-      uuid: 'u1',
-      priorityVal: 1,
-      due: '2026-05-03',
-      status: 'Done',
-      statusType: 'completed',
-    });
-
-    const merged = mergeUnifiedTasks([active], [doneDup, legacyDone]);
-    expect(merged.map((t) => t.id)).toEqual(['ENG-1', 'ENG-2']);
-  });
-
-  it('returns original array when doneTasks is empty', () => {
-    const active = makeTask();
-    const list = [active];
-    expect(mergeUnifiedTasks(list, [])).toBe(list);
-  });
-});
-
 describe('filterTasks', () => {
   const active = makeTask({ id: 'ENG-1', uuid: 'u1', assignee: 'Alice', status: 'In Progress', priorityVal: 2 });
   const done = makeTask({
@@ -220,51 +191,6 @@ describe('computeDepViolations', () => {
   });
 });
 
-describe('computeTaskStats', () => {
-  it('counts active, inProgress, completed, and date span across unified tasks', () => {
-    const t1 = makeTask({ id: 'ENG-1', startDate: '2026-05-01', due: '2026-05-04', statusType: 'completed' });
-    const t2 = makeTask({ id: 'ENG-2', startDate: '2026-05-05', due: '2026-05-10', statusType: 'started' });
-    const t3 = makeTask({ id: 'ENG-3', startDate: '2026-05-11', due: '2026-05-15', statusType: 'unstarted' });
-    const t4 = makeTask({ id: 'ENG-4', startDate: null, due: '2026-05-12', statusType: 'canceled' });
-
-    expect(computeTaskStats([t1, t2, t3, t4])).toEqual({
-      active: 2,
-      inProgress: 1,
-      completed: 1,
-      span: 14,
-    });
-  });
-});
-
-describe('countUnscheduledTasks', () => {
-  it('returns 0 when there are no unscheduled tasks so the summary card stays hidden', () => {
-    expect(countUnscheduledTasks([])).toBe(0);
-  });
-
-  it('counts every unscheduled task that is not ignored', () => {
-    const tasks = [
-      makeTask({ id: 'ENG-1', statusType: 'backlog' }),
-      makeTask({ id: 'ENG-2', statusType: 'unstarted' }),
-      makeTask({ id: 'ENG-3', statusType: 'started' }),
-    ];
-    expect(countUnscheduledTasks(tasks)).toBe(3);
-  });
-
-  it('excludes canceled and duplicate tasks', () => {
-    const tasks = [
-      makeTask({ id: 'ENG-1', statusType: 'backlog' }),
-      makeTask({ id: 'ENG-2', status: 'Rejected', statusType: 'canceled' }),
-      makeTask({ id: 'ENG-3', status: 'Duplicate', statusType: 'backlog' }),
-    ];
-    expect(countUnscheduledTasks(tasks)).toBe(1);
-  });
-
-  it('returns 0 when every unscheduled task is ignored', () => {
-    const tasks = [makeTask({ id: 'ENG-1', status: 'Duplicate', statusType: 'duplicate' })];
-    expect(countUnscheduledTasks(tasks)).toBe(0);
-  });
-});
-
 /** Task whose uuid mirrors its identifier ('ENG-1' -> 'u-ENG-1'), optionally under a parent */
 function node(id: string, parentId?: string | null, overrides: Partial<Task> = {}): Task {
   return makeTask({ id, uuid: `u-${id}`, parentId, ...overrides });
@@ -284,12 +210,12 @@ describe('buildTaskHierarchy', () => {
   it('groups sub-issues directly under their parent and keeps the remaining order', () => {
     const tasks = [node('A'), node('A1', 'A'), node('B'), node('A2', 'A'), node('C')];
     // A1 was already under A, A2 is pulled up from after B
-    expect(ids(groupSubtasksUnderParents(tasks))).toEqual(['A', 'A1', 'A2', 'B', 'C']);
+    expect(ids(buildTaskHierarchy(tasks).tasks)).toEqual(['A', 'A1', 'A2', 'B', 'C']);
   });
 
   it('places children listed before their parent beneath it and keeps sibling order', () => {
     const tasks = [node('A2', 'A'), node('B'), node('A1', 'A'), node('A')];
-    expect(ids(groupSubtasksUnderParents(tasks))).toEqual(['B', 'A', 'A2', 'A1']);
+    expect(ids(buildTaskHierarchy(tasks).tasks)).toEqual(['B', 'A', 'A2', 'A1']);
   });
 
   it('nests multiple levels and reports depth, parents and direct children', () => {
@@ -314,7 +240,7 @@ describe('buildTaskHierarchy', () => {
 
   it('never drops rows when parent links form a cycle or point at themselves', () => {
     const tasks = [node('A', 'B'), node('B', 'A'), node('C', 'C'), node('D')];
-    const result = groupSubtasksUnderParents(tasks);
+    const result = buildTaskHierarchy(tasks).tasks;
     expect(ids(result).sort()).toEqual(['A', 'B', 'C', 'D']);
   });
 
@@ -322,45 +248,7 @@ describe('buildTaskHierarchy', () => {
     const parent = node('P', null, { priorityVal: 3, due: '2026-05-20' });
     const urgentChild = node('P1', 'P', { priorityVal: 1, due: '2026-05-01' });
     const other = node('O', null, { priorityVal: 2, due: '2026-05-10' });
-    expect(ids(groupSubtasksUnderParents(sortTasks([parent, urgentChild, other])))).toEqual(['O', 'P', 'P1']);
-  });
-});
-
-describe('applyCollapsedParents', () => {
-  const tasks = [node('A'), node('A1', 'A'), node('A1a', 'A1'), node('A2', 'A'), node('B'), node('B1', 'B')];
-  const hierarchy = buildTaskHierarchy(tasks);
-
-  it('keeps every row when nothing is collapsed', () => {
-    const { rows, hiddenInto } = applyCollapsedParents(hierarchy, new Set());
-    expect(ids(rows)).toEqual(ids(hierarchy.tasks));
-    expect(hiddenInto.size).toBe(0);
-  });
-
-  it('hides the descendants of a collapsed parent and maps them to it', () => {
-    const { rows, hiddenInto } = applyCollapsedParents(hierarchy, new Set(['A']));
-    expect(ids(rows)).toEqual(['A', 'B', 'B1']);
-    expect([...hiddenInto]).toEqual([
-      ['A1', 'A'],
-      ['A1a', 'A'],
-      ['A2', 'A'],
-    ]);
-  });
-
-  it('maps grandchildren to the outermost collapsed ancestor', () => {
-    const { rows, hiddenInto } = applyCollapsedParents(hierarchy, new Set(['A1', 'A']));
-    expect(ids(rows)).toEqual(['A', 'B', 'B1']);
-    expect(hiddenInto.get('A1a')).toBe('A');
-  });
-
-  it('only hides the collapsed branch when a nested parent is collapsed', () => {
-    const { rows, hiddenInto } = applyCollapsedParents(hierarchy, new Set(['A1']));
-    expect(ids(rows)).toEqual(['A', 'A1', 'A2', 'B', 'B1']);
-    expect(hiddenInto.get('A1a')).toBe('A1');
-  });
-
-  it('ignores collapsed ids that are not parents in the list', () => {
-    const { rows } = applyCollapsedParents(hierarchy, new Set(['GONE', 'A2']));
-    expect(ids(rows)).toEqual(ids(hierarchy.tasks));
+    expect(ids(buildTaskHierarchy(sortTasks([parent, urgentChild, other])).tasks)).toEqual(['O', 'P', 'P1']);
   });
 });
 

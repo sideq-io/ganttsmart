@@ -7,8 +7,6 @@ interface Props {
   /** Names offered for one person's time off (the people on the loaded project); any name can still be typed */
   assignees: string[];
   loaded: boolean;
-  /** Whether the calendar is team-wide (true) or private to the signed-in account (false) */
-  shared: boolean;
   /** Saves the entry. Rejects with a message to show in the form. */
   onAdd: (entry: NewDayOff) => Promise<void>;
   onRemove: (id: string) => void | Promise<void>;
@@ -20,7 +18,7 @@ const inputCls =
 
 type Scope = 'company' | 'person';
 
-export default function DaysOffDialog({ entries, assignees, loaded, shared, onAdd, onRemove, onClose }: Props) {
+export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRemove, onClose }: Props) {
   const [label, setLabel] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -108,8 +106,8 @@ export default function DaysOffDialog({ entries, assignees, loaded, shared, onAd
           <div>
             <h2 className="text-base font-bold text-text-primary">Days Off</h2>
             <p className="text-xs text-text-secondary mt-0.5">
-              Days off are skipped when counting workdays and moving tasks.{' '}
-              {shared ? 'Everyone on the team sees this shared calendar.' : 'Saved to your account calendar.'}
+              Days off are skipped when counting workdays and moving tasks. Everyone on the team sees this shared
+              calendar.
             </p>
           </div>
           <button

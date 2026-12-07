@@ -3,15 +3,11 @@ import { backend } from './index';
 import { GCP_SIGN_OUT_URL } from './useGcpAuth';
 
 describe('gcp backend', () => {
-  it('enables signOut and disables sharing, passwordLogin, and marketingPages', () => {
+  it('exposes the GCP backend implementation', () => {
     expect(backend.kind).toBe('gcp');
-    expect(backend.capabilities).toEqual({
-      sharing: false,
-      passwordLogin: false,
-      marketingPages: false,
-      sharedDaysOff: true,
-      signOut: true,
-    });
+    expect(typeof backend.useAuth).toBe('function');
+    expect(typeof backend.linearRequest).toBe('function');
+    expect(typeof backend.daysOff.list).toBe('function');
   });
 
   it('uses the IAP CLEAR_LOGIN_COOKIE URL for sign-out', () => {

@@ -1,10 +1,6 @@
 import { memo } from 'react';
 import { SCHEDULE_STATE_LABELS, SCHEDULE_STATES, scheduleStateClass } from '@/utils/scheduleState';
 
-interface Props {
-  variant?: 'inline' | 'popover';
-}
-
 function ArrowSwatch({ color, dasharray }: { color: string; dasharray?: string }) {
   return (
     <svg width="22" height="10" viewBox="0 0 22 10" fill="none" className="shrink-0" aria-hidden="true">
@@ -14,22 +10,11 @@ function ArrowSwatch({ color, dasharray }: { color: string; dasharray?: string }
   );
 }
 
-export default memo(function Legend({ variant = 'inline' }: Props) {
-  const isPopover = variant === 'popover';
-
+export default memo(function Legend() {
   return (
-    <div
-      data-testid="chart-legend"
-      className={
-        isPopover
-          ? 'flex flex-col gap-3'
-          : 'inline-flex items-center gap-5 mb-8 bg-bg-card/50 border border-border-primary rounded-lg px-4 py-2.5 flex-wrap print:hidden'
-      }
-    >
-      {isPopover && (
-        <div className="text-[10.5px] uppercase tracking-wider text-text-muted font-semibold">Schedule states</div>
-      )}
-      <div className={isPopover ? 'grid grid-cols-1 gap-2' : 'contents'}>
+    <div data-testid="chart-legend" className="flex flex-col gap-3">
+      <div className="text-[10.5px] uppercase tracking-wider text-text-muted font-semibold">Schedule states</div>
+      <div className="grid grid-cols-1 gap-2">
         {SCHEDULE_STATES.map((state) => (
           <div key={state} className="flex items-center gap-2 text-[12px] text-text-secondary font-medium">
             <div className={`w-5 h-2 rounded-[3px] shrink-0 bar-swatch ${scheduleStateClass(state)}`} />
@@ -48,13 +33,11 @@ export default memo(function Legend({ variant = 'inline' }: Props) {
         </div>
       </div>
 
-      {isPopover && (
-        <div className="border-t border-border-primary pt-2 text-[10.5px] uppercase tracking-wider text-text-muted font-semibold">
-          Dependencies
-        </div>
-      )}
+      <div className="border-t border-border-primary pt-2 text-[10.5px] uppercase tracking-wider text-text-muted font-semibold">
+        Dependencies
+      </div>
 
-      <div className={isPopover ? 'grid grid-cols-1 gap-2' : 'contents'}>
+      <div className="grid grid-cols-1 gap-2">
         <div className="flex items-center gap-2 text-[12px] text-text-secondary font-medium">
           <ArrowSwatch color="currentColor" />
           <span>Dependency</span>

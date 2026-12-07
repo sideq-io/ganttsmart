@@ -270,33 +270,6 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.getByText('Failed to update status: Permission denied')).toBeVisible();
     await expect(bubble102).toHaveAttribute('title', 'Working — click to change');
 
-    // 6. Narrow screen at 375px: status bubble in Issue column opens menu within viewport
-    await page.setViewportSize({ width: 375, height: 812 });
-    const mobileBubble101 = page.locator('td[data-column-key="task"] [data-status-bubble="ENG-101"]');
-    await expect(mobileBubble101).toBeVisible();
-    await mobileBubble101.click();
-    await expect(menu101).toBeVisible();
-    await expect(page.getByText('Manifold details')).toHaveCount(0);
-    const menuBox = (await menu101.boundingBox())!;
-    expect(menuBox.x).toBeGreaterThanOrEqual(0);
-    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(375);
-    await menu101.getByRole('option', { name: 'Done' }).click();
-    await expect(menu101).toHaveCount(0);
-    await expect(mobileBubble101).toHaveAttribute('title', 'Done — click to change');
-    expect(stateUpdates[4]).toEqual({ id: 'uuid-1', stateId: 'st-done' });
-
-    // Pressing 's' on mobile row also opens menu anchored within viewport; Escape restores focus to the row
-    const mobileRow101 = page.locator('tr[data-task-id="ENG-101"]');
-    await mobileRow101.focus();
-    await page.keyboard.press('s');
-    await expect(menu101).toBeVisible();
-    const sMenuBox = (await menu101.boundingBox())!;
-    expect(sMenuBox.x).toBeGreaterThanOrEqual(0);
-    expect(sMenuBox.x + sMenuBox.width).toBeLessThanOrEqual(375);
-    await page.keyboard.press('Escape');
-    await expect(menu101).toHaveCount(0);
-    await expect(mobileRow101).toBeFocused();
-
     expect(errors).toEqual([]);
   });
 

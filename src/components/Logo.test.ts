@@ -1,24 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import faviconContent from '../../public/favicon.svg?raw';
-import AuthPage from './AuthPage';
 import Header from './Header';
 import Logo, { LogoIcon } from './Logo';
-import Landing from '@/pages/Landing';
-
-vi.mock('@/backend', () => ({
-  backend: { kind: 'gcp', capabilities: { sharing: false, signOut: true } },
-}));
-
-vi.mock('@/hooks/useTheme', () => ({
-  useTheme: () => ({
-    theme: 'dark' as const,
-    resolved: 'dark' as const,
-    setTheme: vi.fn(),
-  }),
-}));
 
 function parseBarRects(markup: string) {
   const rectMatches = Array.from(markup.matchAll(/<rect\b([^>]*)(?:\/>|>[\s\S]*?<\/rect>)/g));
@@ -115,9 +100,10 @@ describe('Logo component and Gantt mark geometry', () => {
       onSignOut: vi.fn(),
       theme: 'dark' as const,
       onThemeChange: vi.fn(),
-      projectId: 'proj-1',
-      projects: [{ id: 'proj-1', name: 'Test Project' }],
-      onSelectProject: vi.fn(),
+      activeScope: { kind: 'project' as const, id: 'proj-1' },
+      initiatives: [],
+      projectNodes: [],
+      onSelectScope: vi.fn(),
     };
 
     const html = renderToStaticMarkup(createElement(Header, headerProps));
@@ -127,28 +113,6 @@ describe('Logo component and Gantt mark geometry', () => {
     // Brand casing must be GanttSmart, never Ganttsmart
     expect(html).toContain('GanttSmart');
     expect(html).not.toContain('Ganttsmart');
-  });
-
-  it('is shared and used in Landing with GanttSmart casing', () => {
-    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(Landing)));
-
-    // Logo mark present in Landing
-    expect(html).toContain('data-testid="ganttsmart-logo"');
-    expect(html).toContain('GanttSmart');
-    expect(html).not.toContain('Ganttsmart');
-  });
-
-  it('is used in AuthPage with GanttSmart heading', () => {
-    const authProps = {
-      onSignIn: vi.fn(),
-      onSignUp: vi.fn(),
-      onGoogleSignIn: vi.fn(),
-    };
-
-    const html = renderToStaticMarkup(createElement(AuthPage, authProps));
-
-    expect(html).toContain('data-testid="ganttsmart-logo"');
-    expect(html).toContain('GanttSmart');
   });
 });
 

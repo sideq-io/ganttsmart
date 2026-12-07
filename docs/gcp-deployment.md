@@ -16,7 +16,7 @@ Browser ─HTTPS─► Load balancer (static IP, Google-managed certificate for 
 
 - **Identity-Aware Proxy (IAP)** signs people in with Google and turns away anyone outside `bluecore.energy` before a request reaches the app. The app then checks IAP's signed header on every API call.
 - **Cloud Run** runs one container that serves both the web app and the API. It only accepts traffic that comes through the load balancer and has been let through by IAP, so its own `*.run.app` address can't be used to get around sign-in.
-- **Firestore** stores each person's Linear connection and planning history, plus the team's shared Days Off calendar (the `nonWorkDays` collection, which keeps the feature's original name, readable and editable by everyone signed in). **Secret Manager** holds the Linear client secret.
+- **Firestore** stores each person's Linear connection, plus the team's shared Days Off calendar (the `nonWorkDays` collection, which keeps the feature's original name, readable and editable by everyone signed in). **Secret Manager** holds the Linear client secret.
 - **Cloud Build** rebuilds and redeploys automatically whenever `main` changes in `Blue-Core-Energy/ganttsmart`.
 
 ## What you need before starting
@@ -637,7 +637,7 @@ Do every check. Use a normal browser window for your Bluecore account and a priv
 - [ ] **A Bluecore account gets in.** In your normal window, open `https://ganttsmart.bluecore.energy`. After Google sign-in you land in the app (no GanttSmart login screen, no marketing page). `https://ganttsmart.bluecore.energy/api/me` shows your email and `"linearConnected":false`.
 - [ ] **The app checks the IAP header properly.** While signed in, open `https://ganttsmart.bluecore.energy/api/me?gcp-iap-mode=SECURE_TOKEN_TEST&iap-secure-token-test-type=AUDIENCE`: it must return `{"error":"unauthorized"}` (401). With `iap-secure-token-test-type=SIGNATURE` it must also return 401. With `iap-secure-token-test-type=NOT_SET` (a valid test token) it should return your email ([IAP query parameters](https://cloud.google.com/iap/docs/special-urls-howto)).
 - [ ] **Connecting Linear keeps the IAP session.** Click **Connect Linear**, approve in Linear, and you are sent back through `https://ganttsmart.bluecore.energy/api/linear/callback`. **Expected:** you land on `/app` connected, with your Linear projects loading. **Not expected:** a Google sign-in page, a sign-in loop, or an error banner. If you see either, note the exact URL and stop.
-- [ ] **Edit and reload.** Drag an issue's dates in the Gantt chart, confirm the change in Linear, then reload the page. The change is still there, and the issue's history panel shows the edit.
+- [ ] **Edit and reload.** Drag an issue's dates in the Gantt chart, confirm the change in Linear, then reload the page. The change is still there.
 - [ ] **Disconnect and reconnect.** Disconnect Linear in the app (it shows the connect prompt), then connect again; it works without errors.
 - [ ] **Sign out clears the IAP cookie.** Click **Sign out** in the Account menu (or on the Connect Linear screen): it navigates to `/?gcp-iap-mode=CLEAR_LOGIN_COOKIE` and clears GanttSmart's IAP cookie. With multiple Google accounts signed in, Google shows an account picker; with a single Google account, IAP may silently sign straight back in.
 - [ ] **Only expected warnings and no errors in the logs.** Check Cloud Logging at `WARNING` and `ERROR` separately:

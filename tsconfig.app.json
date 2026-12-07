@@ -27,7 +27,6 @@
     /* Path aliases */
     "baseUrl": ".",
     "paths": {
-      "@/backend/impl": ["./src/backend/supabase/index.ts"],
       "@/*": ["./src/*"]
     }
   },

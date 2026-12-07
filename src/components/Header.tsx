@@ -1,19 +1,14 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { backend } from '@/backend';
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { Theme } from '@/hooks/useTheme';
-import type { ActiveScope, InitiativeNode, Project, ProjectNode } from '@/types';
+import type { ActiveScope, InitiativeNode, ProjectNode } from '@/types';
 import { Avatar } from '@/utils/avatar';
 import { exportAsPng, exportAsPdf } from '@/utils/export';
 import { isSafeUrl } from '@/utils/url';
-import CustomDropdown from './CustomDropdown';
-import type { DropdownOption } from './CustomDropdown';
 import ErrorBoundary from './ErrorBoundary';
 import FolderBreadcrumb from './FolderBreadcrumb';
 import Logo from './Logo';
 import { toastError, toastSuccess } from './toastStore';
 
-// Loaded on demand: it pulls in the Supabase client, which only the Supabase backend has
-const ShareDialog = lazy(() => import('./ShareDialog'));
 const FeedbackDialog = lazy(() => import('./FeedbackDialog'));
 
 interface Props {
@@ -25,14 +20,11 @@ interface Props {
   onSignOut: () => void;
   theme: Theme;
   onThemeChange: (theme: Theme) => void;
-  projectId: string;
-  projects: Project[];
-  onSelectProject: (id: string) => void;
-  activeScope?: ActiveScope;
-  initiatives?: InitiativeNode[];
-  projectNodes?: ProjectNode[];
+  activeScope: ActiveScope;
+  initiatives: InitiativeNode[];
+  projectNodes: ProjectNode[];
   preferredInitiativePath?: string[];
-  onSelectScope?: (scope: ActiveScope, initiativePath?: string[]) => void;
+  onSelectScope: (scope: ActiveScope, initiativePath?: string[]) => void;
   entityName?: string;
   userName?: string;
   linearToken?: string;
@@ -49,25 +41,7 @@ const iconBtn =
   'flex items-center justify-center w-8 h-8 rounded-md text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors cursor-pointer';
 
 const ghostBtn =
-  'flex items-center gap-1.5 px-2 md:px-2.5 h-8 rounded-md text-xs font-medium text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors cursor-pointer whitespace-nowrap shrink-0';
-
-function FolderIcon() {
-  return (
-    <svg
-      width="13"
-      height="13"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="text-text-muted shrink-0"
-    >
-      <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
-    </svg>
-  );
-}
+  'flex items-center gap-1.5 px-2.5 h-8 rounded-md text-xs font-medium text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors cursor-pointer whitespace-nowrap shrink-0';
 
 function SunIcon() {
   return (
@@ -229,9 +203,6 @@ export default memo(function Header({
   onSignOut,
   theme,
   onThemeChange,
-  projectId,
-  projects,
-  onSelectProject,
   activeScope,
   initiatives,
   projectNodes,
@@ -247,7 +218,6 @@ export default memo(function Header({
   onOpenDaysOff,
   daysOffCount = 0,
 }: Props) {
-  const [showShareDialog, setShowShareDialog] = useState(false);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showExportSubmenu, setShowExportSubmenu] = useState(false);
   const [showFeedbackDialog, setShowFeedbackDialog] = useState(false);
@@ -256,11 +226,6 @@ export default memo(function Header({
   const accountBtnRef = useRef<HTMLButtonElement>(null);
   const exportBtnRef = useRef<HTMLButtonElement>(null);
   const exportSubmenuId = useId();
-
-  const projectOptions: DropdownOption[] = useMemo(
-    () => projects.map((p) => ({ value: p.id, label: p.name, icon: <FolderIcon /> })),
-    [projects],
-  );
 
   const closeAccountMenu = useCallback((opts?: { returnFocus?: boolean }) => {
     setShowAccountMenu(false);
@@ -323,62 +288,31 @@ export default memo(function Header({
     closeAccountMenu();
   };
 
-  const shareDisabled = Boolean(activeScope && (activeScope.kind !== 'project' || !activeScope.id));
-  const canLinkToLinear = Boolean(
-    onAddToLinear && (activeScope ? activeScope.kind !== 'workspace' && Boolean(activeScope.id) : Boolean(projectId)),
-  );
-  const linearEntityLabel = activeScope?.kind === 'initiative' ? 'initiative' : 'project';
+  const canLinkToLinear = Boolean(onAddToLinear && activeScope.kind !== 'workspace' && Boolean(activeScope.id));
+  const linearEntityLabel = activeScope.kind === 'initiative' ? 'initiative' : 'project';
 
   return (
-    <header className="h-[52px] shrink-0 border-b border-border-primary bg-bg-header flex items-center px-2.5 sm:px-4 gap-2 sm:gap-3 print:hidden">
+    <header className="h-[52px] shrink-0 border-b border-border-primary bg-bg-header flex items-center px-4 gap-3 print:hidden">
       {/* Left: brand + breadcrumb */}
       <div className="flex items-center gap-2 min-w-0">
         <Logo />
-        <span className="hidden sm:inline text-sm font-semibold text-text-primary tracking-tight whitespace-nowrap">
-          GanttSmart
-        </span>
-        {/* The switcher renders from the project list, not the loaded name, so a project that
-            fails to load can still be switched away from */}
-        {activeScope && onSelectScope ? (
-          <>
-            <span className="hidden sm:inline text-text-muted text-sm">/</span>
-            <FolderBreadcrumb
-              activeScope={activeScope}
-              initiatives={initiatives ?? []}
-              projects={projectNodes ?? []}
-              preferredInitiativePath={preferredInitiativePath}
-              onSelectScope={onSelectScope}
-              placeholder={entityName || projectName || 'Select scope'}
-            />
-          </>
-        ) : (
-          (projectName || projects.length > 0) && (
-            <>
-              <span className="hidden sm:inline text-text-muted text-sm">/</span>
-              <CustomDropdown
-                variant="breadcrumb"
-                value={projectId}
-                options={projectOptions}
-                placeholder={projectName || 'Select project'}
-                placeholderIcon={<FolderIcon />}
-                onChange={onSelectProject}
-                className="min-w-0"
-                required
-                searchable
-                searchPlaceholder="Search projects…"
-                emptyMessage="No projects found"
-                ariaLabel="Projects"
-              />
-            </>
-          )
-        )}
+        <span className="text-sm font-semibold text-text-primary tracking-tight whitespace-nowrap">GanttSmart</span>
+        <span className="text-text-muted text-sm">/</span>
+        <FolderBreadcrumb
+          activeScope={activeScope}
+          initiatives={initiatives}
+          projects={projectNodes}
+          preferredInitiativePath={preferredInitiativePath}
+          onSelectScope={onSelectScope}
+          placeholder={entityName || projectName || 'Select scope'}
+        />
       </div>
 
       {/* Spacer */}
       <div className="flex-1" />
 
       {/* Right: actions */}
-      <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+      <div className="flex items-center gap-1 shrink-0">
         {lastSynced && (
           <span className="hidden xl:inline text-[11px] text-text-muted mr-1 whitespace-nowrap shrink-0">
             Synced <span className="font-mono tabular-nums">{lastSynced}</span>
@@ -405,51 +339,11 @@ export default memo(function Header({
               <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" />
             </svg>
           )}
-          <span className="hidden md:inline">Sync</span>
+          <span>Sync</span>
         </button>
 
-        {/* Share */}
-        {backend.capabilities.sharing && (
-          <button
-            onClick={() => {
-              if (!shareDisabled) setShowShareDialog(true);
-            }}
-            disabled={shareDisabled}
-            className={`flex items-center gap-1.5 px-3 h-8 rounded-md bg-accent text-white text-xs font-medium transition-colors ${
-              shareDisabled ? 'opacity-50 cursor-not-allowed' : 'hover:bg-accent-light cursor-pointer'
-            }`}
-            title={shareDisabled ? 'Sharing is available at the project level' : 'Share roadmap'}
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <circle cx="18" cy="5" r="3" />
-              <circle cx="6" cy="12" r="3" />
-              <circle cx="18" cy="19" r="3" />
-              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
-              <line x1="15.41" y1="6.51" x2="8.59" y2="11.49" />
-            </svg>
-            Share
-          </button>
-        )}
-
-        {backend.capabilities.sharing && !shareDisabled && showShareDialog && (
-          <ErrorBoundary fallback={null}>
-            <Suspense fallback={null}>
-              <ShareDialog projectId={projectId} projectName={projectName} onClose={() => setShowShareDialog(false)} />
-            </Suspense>
-          </ErrorBoundary>
-        )}
-
         {/* Divider */}
-        <div className="w-px h-5 bg-border-primary mx-0.5 sm:mx-1" />
+        <div className="w-px h-5 bg-border-primary mx-1" />
 
         {/* Feedback */}
         <button
@@ -460,7 +354,7 @@ export default memo(function Header({
           title="Feedback"
         >
           <FeedbackIcon />
-          <span className="hidden sm:inline">Feedback</span>
+          <span>Feedback</span>
         </button>
 
         {showFeedbackDialog && (
@@ -677,21 +571,17 @@ export default memo(function Header({
               >
                 Disconnect Linear
               </button>
-              {backend.capabilities.signOut !== false && (
-                <>
-                  <div className="border-t border-border-primary my-1" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeAccountMenu();
-                      onSignOut();
-                    }}
-                    className="w-full text-left px-2.5 py-1.5 text-xs text-urgent hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer"
-                  >
-                    Sign out of GanttSmart
-                  </button>
-                </>
-              )}
+              <div className="border-t border-border-primary my-1" />
+              <button
+                type="button"
+                onClick={() => {
+                  closeAccountMenu();
+                  onSignOut();
+                }}
+                className="w-full text-left px-2.5 py-1.5 text-xs text-urgent hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer"
+              >
+                Sign out of GanttSmart
+              </button>
             </div>
           )}
         </div>

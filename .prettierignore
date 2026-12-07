@@ -7,4 +7,3 @@ playwright-report
 blob-report
 playwright/.cache
 *.md
-supabase/.temp

@@ -3,13 +3,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/lib/supabase', () => ({
-  supabase: {
-    from: vi.fn(),
-    auth: { getSession: vi.fn(async () => ({ data: { session: null } })) },
-  },
-}));
-
 import type { InitiativeNode, ProjectNode, Task } from '@/types';
 import DetailPanel from './DetailPanel';
 import {

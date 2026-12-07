@@ -515,14 +515,6 @@ test.describe('GanttSmart GCP app', () => {
     await expect(unscheduledSection.getByTestId('unscheduled-milestones-count')).toHaveText('1');
     await expect(page.getByTestId('unscheduled-milestones-group')).toBeVisible();
 
-    // StatsRow displays Unscheduled Milestones card (1) and omits Unscheduled issues card
-    await expect(
-      page
-        .locator('div')
-        .filter({ hasText: /^1Unscheduled Milestones$/ })
-        .first(),
-    ).toBeVisible();
-
     // Inline schedule the unassigned milestone
     const msRow = page.locator('[data-unscheduled-milestone="ms-unassigned"]');
     await msRow.locator('input[type="date"]').fill(scheduleTargetDate);

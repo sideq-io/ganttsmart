@@ -12,7 +12,6 @@ import {
   type TimeScale,
   type WorkflowState,
 } from '@/types';
-import type { TaskBaseline } from '@/hooks/usePlanningHistory';
 import { getColumnDef, type ColumnKey, type ColumnWidths } from '@/utils/scheduleColumns';
 import { Avatar } from '@/utils/avatar';
 import { isSafeUrl } from '@/utils/url';
@@ -58,8 +57,7 @@ const INITIATIVE_STATUSES: InitiativeStatus[] = ['Proposed', 'Planned', 'Active'
 const PRIORITY_LEVELS = [1, 2, 3, 4, 0] as const;
 
 interface Props {
-  task?: Task;
-  row?: GanttRowItem;
+  row: GanttRowItem;
   chartStart: Date;
   totalDays: number;
   today: Date;
@@ -99,7 +97,6 @@ interface Props {
   onRemoveRelation?: (sourceTaskId: string, targetTaskId: string) => Promise<void>;
   isConnecting?: boolean;
   depViolation?: string[]; // list of blocker IDs whose schedule is violated
-  baseline?: TaskBaseline;
   onReorder?: (draggedUuid: string, targetUuid: string, placeAfter: boolean) => void;
   isExternalReadOnly?: boolean;
   isHighlighted?: boolean;
@@ -113,8 +110,6 @@ interface Props {
   /** The chevron is shown but inert — every matching row is revealed while filtering */
   toggleLocked?: boolean;
   onToggleCollapse?: (rowKey: string) => void;
-  /** Force narrow-viewport layout rules (e.g. mobile 200px Issue column) */
-  isNarrow?: boolean;
   /** Days off: shaded on the row and skipped by workday math for this task's assignee */
   daysOff?: DayOff[];
 }
@@ -193,7 +188,6 @@ function sameRowContent(a?: GanttRowItem, b?: GanttRowItem): boolean {
 
 function areGanttRowPropsEqual(prev: Props, next: Props): boolean {
   if (
-    prev.task !== next.task ||
     !sameRowContent(prev.row, next.row) ||
     prev.chartStart.getTime() !== next.chartStart.getTime() ||
     prev.totalDays !== next.totalDays ||
@@ -224,7 +218,6 @@ function areGanttRowPropsEqual(prev: Props, next: Props): boolean {
     prev.onRemoveRelation !== next.onRemoveRelation ||
     prev.isConnecting !== next.isConnecting ||
     !sameStringArray(prev.depViolation, next.depViolation) ||
-    prev.baseline !== next.baseline ||
     prev.onReorder !== next.onReorder ||
     prev.isExternalReadOnly !== next.isExternalReadOnly ||
     prev.isHighlighted !== next.isHighlighted ||
@@ -234,16 +227,13 @@ function areGanttRowPropsEqual(prev: Props, next: Props): boolean {
     prev.collapsed !== next.collapsed ||
     prev.toggleLocked !== next.toggleLocked ||
     prev.onToggleCollapse !== next.onToggleCollapse ||
-    prev.isNarrow !== next.isNarrow ||
     prev.daysOff !== next.daysOff
   ) {
     return false;
   }
 
-  const kind = next.row?.kind ?? 'issue';
-  const blocksLen =
-    (next.row?.blocks.length ?? next.task?.blocks.length ?? 0) +
-    (next.row?.blockedBy.length ?? next.task?.blockedBy.length ?? 0);
+  const kind = next.row.kind;
+  const blocksLen = next.row.blocks.length + next.row.blockedBy.length;
   const showsDepColumns = next.visibleColumns.includes('blockedBy') || next.visibleColumns.includes('blocks');
   if ((kind === 'issue' && (blocksLen > 0 || showsDepColumns)) || (next.showInlineMilestones && kind === 'project')) {
     if (prev.allKnownTasks !== next.allKnownTasks || prev.taskByIdMap !== next.taskByIdMap) {
@@ -254,7 +244,6 @@ function areGanttRowPropsEqual(prev: Props, next: Props): boolean {
 }
 
 const GanttRow = memo(function GanttRow({
-  task,
   row,
   chartStart,
   totalDays,
@@ -286,7 +275,6 @@ const GanttRow = memo(function GanttRow({
   onRemoveRelation,
   isConnecting,
   depViolation,
-  baseline,
   onReorder,
   isExternalReadOnly = false,
   isHighlighted = false,
@@ -296,48 +284,9 @@ const GanttRow = memo(function GanttRow({
   collapsed: collapsedProp,
   toggleLocked = false,
   onToggleCollapse,
-  isNarrow: isNarrowProp,
   daysOff,
 }: Props) {
-  const item = useMemo<GanttRowItem>(() => {
-    if (row) return row;
-    if (!task) {
-      throw new Error('GanttRow requires either `row` or `task` prop');
-    }
-    return {
-      rowKey: task.id,
-      kind: 'issue',
-      id: task.id,
-      uuid: task.uuid,
-      title: task.title,
-      description: task.description,
-      startDate: task.startDate,
-      due: task.due,
-      isDueImplicit: task.isDueImplicit,
-      status: task.status,
-      statusType: task.statusType,
-      priorityVal: task.priorityVal,
-      priority: task.priority,
-      assignee: task.assignee,
-      assigneeId: task.assigneeId ?? null,
-      url: task.url,
-      depth: depthProp ?? 0,
-      childCount: childCountProp ?? 0,
-      isExpandable: (childCountProp ?? 0) > 0,
-      isExpanded: !(collapsedProp ?? false),
-      teamId: task.teamId,
-      projectId: task.projectId ?? null,
-      projectName: task.projectName ?? null,
-      blocks: task.blocks,
-      blockedBy: task.blockedBy,
-      progress: task.progress,
-      totalChildren: task.totalChildren,
-      completedChildren: task.completedChildren,
-      completedAt: task.completedAt,
-      isExternal: task.isExternal,
-      isUnscheduledExternal: task.isUnscheduledExternal,
-    };
-  }, [row, task, depthProp, childCountProp, collapsedProp]);
+  const item = row;
 
   const effectiveDepth = depthProp ?? item.depth;
   const effectiveChildCount = childCountProp ?? item.childCount;
@@ -1013,26 +962,6 @@ const GanttRow = memo(function GanttRow({
   const progressWidth = item.totalChildren > 0 ? `${item.progress}%` : undefined;
   const statusDotColor = statusDotColorFor(item.statusType);
 
-  // Ghost bar for baseline (planned vs actual) — only show when dates have drifted
-  const baselineBar = (() => {
-    if (!baseline || isDone || !dueDate) return null;
-    const baseStart = baseline.planned_start ? new Date(baseline.planned_start + 'T00:00:00') : null;
-    const baseDue = new Date(baseline.planned_due + 'T00:00:00');
-    const actualStart = itemStartDate;
-    const actualDue = dueDate;
-    // Check if dates have changed
-    const startChanged = (baseStart?.getTime() ?? null) !== (actualStart?.getTime() ?? null);
-    const dueChanged = baseDue.getTime() !== actualDue.getTime();
-    if (!startChanged && !dueChanged) return null;
-    // Compute ghost bar position
-    const ghostStartDate = baseStart || chartStart;
-    const ghostLeft = daysBetween(chartStart, ghostStartDate) * dayWidth;
-    const ghostEndDay = daysBetween(chartStart, baseDue);
-    const ghostStartDay = daysBetween(chartStart, ghostStartDate);
-    const ghostWidth = Math.max((ghostEndDay - ghostStartDay + 1) * dayWidth, dayWidth);
-    return { left: ghostLeft, width: ghostWidth };
-  })();
-
   const showsColumn = (key: ColumnKey) => visibleColumns.includes(key);
 
   /** Status dot in the Issue/Title cell when the status column is hidden */
@@ -1224,7 +1153,7 @@ const GanttRow = memo(function GanttRow({
   function renderCell(key: ColumnKey) {
     switch (key) {
       case 'task': {
-        const indent = computeTaskIndent(effectiveDepth, { isNarrow: isNarrowProp, colWidth: colWidths.task });
+        const indent = computeTaskIndent(effectiveDepth);
         return (
           <div className="flex items-center gap-2.5 min-w-0">
             {onReorder && (
@@ -1743,7 +1672,7 @@ const GanttRow = memo(function GanttRow({
           );
         }
 
-        const popoverTask: Task = task ?? { ...item };
+        const popoverTask: Task = { ...item };
 
         return (
           <div
@@ -1981,20 +1910,6 @@ const GanttRow = memo(function GanttRow({
             />
           )}
 
-          {/* Ghost bar — baseline (original plan) overlay, rendered above main bar */}
-          {baselineBar && (
-            <div
-              data-baseline-bar={barAttr}
-              className="baseline-ghost-bar absolute rounded-[4px] top-1/2 -translate-y-1/2 z-[3] pointer-events-none"
-              style={{
-                height: BAR_HEIGHT,
-                left: baselineBar.left,
-                width: baselineBar.width,
-              }}
-              title={`Originally planned: ${baseline?.planned_start || '(no start)'} → ${baseline?.planned_due}`}
-            />
-          )}
-
           {/* Bar wrapper — sized to the bar height so the vertical margin pans (no transform, avoiding a z-auto stacking context under DependencyArrows z-[1]) */}
           {dueDate && (
             <div
@@ -2030,7 +1945,7 @@ const GanttRow = memo(function GanttRow({
                   didDragRef.current = false;
                   if (!wasDrag || (!canDragDue && !canDragStart)) {
                     if (onOpenDetail) onOpenDetail(item);
-                    else if (task) openDetailPanel(task);
+                    else if (isIssueRow) openDetailPanel({ ...item });
                   }
                 }}
                 onMouseDown={canDragDue || canDragStart ? handleMoveStart : undefined}

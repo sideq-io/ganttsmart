@@ -5,9 +5,8 @@ import type { NewDayOff, DayOff } from '@/types';
 import { sortDaysOff } from '@/utils/daysOff';
 
 /**
- * The days off calendar. Loaded once, then again whenever the tab becomes visible so entries
- * a teammate added show up without a reload. Teammates share it only when
- * `backend.capabilities.sharedDaysOff` is true (GCP); on Supabase each account has its own.
+ * The team's shared days off calendar. Loaded once, then again whenever the tab becomes visible
+ * so entries a teammate added show up without a reload.
  */
 export function useDaysOff() {
   const [entries, setEntries] = useState<DayOff[]>([]);

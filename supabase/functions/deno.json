@@ -1,8 +1,0 @@
-{
-  "imports": {
-    "jsr:@supabase/functions-js/edge-runtime.d.ts": "jsr:@supabase/functions-js@2.118.0/edge-runtime.d.ts",
-    "jsr:@supabase/supabase-js@2": "jsr:@supabase/supabase-js@2.118.0",
-    "@supabase/functions-js/": "jsr:@supabase/functions-js@2.118.0/",
-    "@supabase/supabase-js": "jsr:@supabase/supabase-js@2.118.0"
-  }
-}

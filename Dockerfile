@@ -1,6 +1,6 @@
-# GanttSmart for Google Cloud Run: one image serving the React build (VITE_BACKEND=gcp) and the
-# Node API server. Configuration (env vars, secrets) is supplied by Cloud Run at runtime, never
-# baked into the image. See docs/gcp-deployment.md.
+# GanttSmart for Google Cloud Run: one image serving the React build and the Node API server.
+# Configuration (env vars, secrets) is supplied by Cloud Run at runtime, never baked into the image.
+# See docs/gcp-deployment.md.
 
 # ---- Build stage: frontend + server ----
 FROM node:22-slim AS build
@@ -10,7 +10,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY . .
-RUN VITE_BACKEND=gcp npm run build:vite \
+RUN npm run build:vite \
   && npm run build:server \
   && find dist -name '*.map' -delete
 

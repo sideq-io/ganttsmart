@@ -7,7 +7,6 @@ import { UnauthorizedError, type Identity } from './identity.js';
 import type { LinearOAuth } from './linear/oauth.js';
 import { createTokenService } from './linear/tokens.js';
 import { describeError, log } from './log.js';
-import { historyRoutes } from './routes/history.js';
 import { linearRoutes } from './routes/linear.js';
 import { daysOffRoutes } from './routes/daysOff.js';
 import type { Store } from './store/types.js';
@@ -141,7 +140,6 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       isProduction: config.isProduction,
     }),
   );
-  app.route('/api/history', historyRoutes({ store }));
   app.route('/api/days-off', daysOffRoutes({ store }));
   // Alias for the previous name, so a browser still running the cached pre-rename bundle keeps
   // working right after a deploy. Remove it (and `legacyKeys`) one release after the rename ships.

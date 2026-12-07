@@ -1,7 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { TaskBaseline } from '@/backend/types';
 import type { GanttRowItem, InlineEditHandlers, RowInlineEditHandlers, Task } from '@/types';
 import { DEFAULT_COLUMN_WIDTHS, DEFAULT_VISIBLE_COLUMNS } from '@/utils/scheduleColumns';
 import GanttRow from './GanttRow';
@@ -10,7 +9,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
   return {
     id: 'ENG-1',
     uuid: 'uuid-1',
-    title: 'Baseline Test Task',
+    title: 'Sample Task',
     description: '',
     due: '2026-05-15',
     startDate: '2026-05-05',
@@ -30,13 +29,41 @@ function makeTask(overrides: Partial<Task> = {}): Task {
   };
 }
 
-function makeBaseline(overrides: Partial<TaskBaseline> = {}): TaskBaseline {
+function makeIssueRow(overrides: Partial<Task> = {}, rowOverrides: Partial<GanttRowItem> = {}): GanttRowItem {
+  const t = makeTask(overrides);
   return {
-    issue_id: 'ENG-1',
-    planned_start: '2026-05-05',
-    planned_due: '2026-05-15',
-    first_seen_at: '2026-05-01T00:00:00Z',
-    ...overrides,
+    rowKey: t.id,
+    kind: 'issue',
+    id: t.id,
+    uuid: t.uuid,
+    title: t.title,
+    description: t.description,
+    startDate: t.startDate,
+    due: t.due,
+    isDueImplicit: t.isDueImplicit,
+    status: t.status,
+    statusType: t.statusType,
+    priorityVal: t.priorityVal,
+    priority: t.priority,
+    assignee: t.assignee,
+    assigneeId: t.assigneeId ?? null,
+    url: t.url,
+    depth: 0,
+    childCount: 0,
+    isExpandable: false,
+    isExpanded: false,
+    teamId: t.teamId,
+    projectId: t.projectId ?? null,
+    projectName: t.projectName ?? null,
+    blocks: t.blocks,
+    blockedBy: t.blockedBy,
+    progress: t.progress,
+    totalChildren: t.totalChildren,
+    completedChildren: t.completedChildren,
+    completedAt: t.completedAt,
+    isExternal: t.isExternal,
+    isUnscheduledExternal: t.isUnscheduledExternal,
+    ...rowOverrides,
   };
 }
 
@@ -49,80 +76,13 @@ const defaultProps = {
   colWidths: DEFAULT_COLUMN_WIDTHS,
 };
 
-describe('GanttRow - Plan vs Actual baseline ghost overlay', () => {
-  it('does not render baseline ghost when dates have not drifted', () => {
-    const task = makeTask({ startDate: '2026-05-05', due: '2026-05-15' });
-    const baseline = makeBaseline({
-      planned_start: '2026-05-05',
-      planned_due: '2026-05-15',
-    });
-
+describe('GanttRow - Task column hierarchy indent', () => {
+  it('applies standard 18px-per-depth indent', () => {
+    const row = makeIssueRow({ id: 'ENG-7', title: 'Deep task' });
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
-        baseline,
-      }),
-    );
-
-    expect(html).not.toContain('data-baseline-bar');
-    expect(html).not.toContain('baseline-ghost-bar');
-  });
-
-  it('renders neutral baseline ghost when dates have drifted', () => {
-    const task = makeTask({ startDate: '2026-05-08', due: '2026-05-18' });
-    const baseline = makeBaseline({
-      planned_start: '2026-05-05',
-      planned_due: '2026-05-15',
-    });
-
-    const html = renderToStaticMarkup(
-      createElement(GanttRow, {
-        ...defaultProps,
-        task,
-        baseline,
-      }),
-    );
-
-    expect(html).toContain('data-baseline-bar="ENG-1"');
-    expect(html).toContain('baseline-ghost-bar');
-    expect(html).toContain('Originally planned: 2026-05-05 → 2026-05-15');
-    // Must NOT contain the old amber classes or inline amber backgrounds
-    expect(html).not.toContain('border-amber-400');
-    expect(html).not.toContain('rgba(251, 191, 36');
-  });
-
-  it('does not render baseline ghost when the task is completed', () => {
-    const task = makeTask({
-      startDate: '2026-05-08',
-      due: '2026-05-18',
-      status: 'Done',
-      statusType: 'completed',
-    });
-    const baseline = makeBaseline({
-      planned_start: '2026-05-05',
-      planned_due: '2026-05-15',
-    });
-
-    const html = renderToStaticMarkup(
-      createElement(GanttRow, {
-        ...defaultProps,
-        task,
-        baseline,
-      }),
-    );
-
-    expect(html).not.toContain('data-baseline-bar');
-  });
-});
-
-describe('GanttRow - Task column hierarchy indent and mobile status dot', () => {
-  it('applies standard 18px-per-depth indent on desktop viewports', () => {
-    const task = makeTask({ id: 'ENG-7', title: 'Deep task' });
-    const html = renderToStaticMarkup(
-      createElement(GanttRow, {
-        ...defaultProps,
-        task,
+        row,
         depth: 7,
       }),
     );
@@ -131,47 +91,26 @@ describe('GanttRow - Task column hierarchy indent and mobile status dot', () => 
     expect(html).toContain('padding-left:126px');
   });
 
-  it('applies bounded indent and renders status dot in task column on narrow viewports', () => {
-    const task = makeTask({ id: 'ENG-7', title: 'Deep task', status: 'In Progress' });
+  it('keeps 18px-per-depth indent and renders status dot when status column is hidden', () => {
+    const row = makeIssueRow({ id: 'ENG-7', title: 'Deep task', status: 'In Progress' });
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
-        depth: 7,
-        visibleColumns: ['id', 'task'],
-        colWidths: { ...defaultProps.colWidths, id: 80, task: 200 },
-        isNarrow: true,
-      }),
-    );
-
-    // Depth 7 narrow indent is 62px (5 * 10 + 2 * 6)
-    expect(html).toContain('padding-left:62px');
-    expect(html).not.toContain('padding-left:126px');
-    // Status dot is rendered in the task cell since the status column is hidden
-    expect(html).toContain('data-status-bubble="ENG-7"');
-  });
-
-  it('keeps 18px-per-depth desktop indent on wide columns (300px) even when status column is omitted', () => {
-    const task = makeTask({ id: 'ENG-7', title: 'Deep task' });
-    const html = renderToStaticMarkup(
-      createElement(GanttRow, {
-        ...defaultProps,
-        task,
+        row,
         depth: 7,
         visibleColumns: ['id', 'task', 'assignee'],
         colWidths: { ...defaultProps.colWidths, task: 300 },
       }),
     );
 
-    // Wide column keeps standard 7 * 18 = 126px padding-left
     expect(html).toContain('padding-left:126px');
-    expect(html).not.toContain('padding-left:62px');
+    expect(html).toContain('data-status-bubble="ENG-7"');
   });
 });
 
 describe('GanttRow - External task Issue cell', () => {
   it('does not render data-external-project-jump or inline project pill inside the Issue cell', () => {
-    const task = makeTask({
+    const row = makeIssueRow({
       id: 'EXT-42',
       title: 'External Dependency',
       isExternal: true,
@@ -182,7 +121,7 @@ describe('GanttRow - External task Issue cell', () => {
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         isExternalReadOnly: true,
       }),
     );
@@ -205,11 +144,11 @@ const noopInlineEdit: InlineEditHandlers = {
 describe('GanttRow - Duration cell', () => {
   it('renders Nd as an editable button when startDate and onReschedule are present', () => {
     // 2026-05-05 (Tue) to 2026-05-15 (Fri) = 9 workdays
-    const task = makeTask({ startDate: '2026-05-05', due: '2026-05-15' });
+    const row = makeIssueRow({ startDate: '2026-05-05', due: '2026-05-15' });
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         visibleColumns: ['id', 'task', 'duration'],
         onReschedule: vi.fn(async () => {}),
       }),
@@ -221,11 +160,11 @@ describe('GanttRow - Duration cell', () => {
   });
 
   it('renders Nd as a plain span when read-only', () => {
-    const task = makeTask({ startDate: '2026-05-05', due: '2026-05-15' });
+    const row = makeIssueRow({ startDate: '2026-05-05', due: '2026-05-15' });
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         visibleColumns: ['id', 'task', 'duration'],
         onReschedule: vi.fn(async () => {}),
         isExternalReadOnly: true,
@@ -238,11 +177,11 @@ describe('GanttRow - Duration cell', () => {
   });
 
   it('renders SingleDatePicker trigger with data-duration-cell when startDate is missing and onRescheduleStart is present', () => {
-    const task = makeTask({ startDate: null, due: '2026-05-15' });
+    const row = makeIssueRow({ startDate: null, due: '2026-05-15' });
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         visibleColumns: ['id', 'task', 'duration'],
         onRescheduleStart: vi.fn(async () => {}),
       }),
@@ -255,11 +194,11 @@ describe('GanttRow - Duration cell', () => {
   });
 
   it('renders plain — span when startDate is missing and row is read-only', () => {
-    const task = makeTask({ startDate: null, due: '2026-05-15' });
+    const row = makeIssueRow({ startDate: null, due: '2026-05-15' });
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         visibleColumns: ['id', 'task', 'duration'],
       }),
     );
@@ -270,11 +209,11 @@ describe('GanttRow - Duration cell', () => {
   });
 
   it('renders plain — span for unscheduled external tasks even when handlers are provided', () => {
-    const task = makeTask({ startDate: null, isExternal: true, isUnscheduledExternal: true });
+    const row = makeIssueRow({ startDate: null, isExternal: true, isUnscheduledExternal: true });
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         visibleColumns: ['id', 'task', 'duration'],
         onRescheduleStart: vi.fn(async () => {}),
         onReschedule: vi.fn(async () => {}),
@@ -298,7 +237,7 @@ describe('GanttRow - Blocked by and Blocks cells', () => {
   ]);
 
   it('renders comma-separated IDs in insertion order and highlights depViolation IDs with text-high', () => {
-    const task = makeTask({
+    const row = makeIssueRow({
       blockedBy: ['ENG-11', 'ENG-10'],
       blocks: ['ENG-20'],
     });
@@ -306,7 +245,7 @@ describe('GanttRow - Blocked by and Blocks cells', () => {
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         visibleColumns: ['id', 'task', 'blockedBy', 'blocks'],
         taskByIdMap,
         depViolation: ['ENG-10'],
@@ -336,7 +275,7 @@ describe('GanttRow - Blocked by and Blocks cells', () => {
   });
 
   it('keeps external rows read-only even when isExternalReadOnly is false', () => {
-    const task = makeTask({
+    const row = makeIssueRow({
       id: 'EXT-5',
       isExternal: true,
       blockedBy: ['ENG-10'],
@@ -346,7 +285,7 @@ describe('GanttRow - Blocked by and Blocks cells', () => {
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         visibleColumns: ['id', 'task', 'blockedBy', 'blocks'],
         taskByIdMap,
         isExternalReadOnly: false,
@@ -364,7 +303,7 @@ describe('GanttRow - Blocked by and Blocks cells', () => {
   });
 
   it('renders non-interactive dependency cells when relation handlers are omitted', () => {
-    const task = makeTask({
+    const row = makeIssueRow({
       blockedBy: ['ENG-10'],
       blocks: [],
     });
@@ -372,7 +311,7 @@ describe('GanttRow - Blocked by and Blocks cells', () => {
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         visibleColumns: ['id', 'task', 'blockedBy', 'blocks'],
         taskByIdMap,
         inlineEdit: noopInlineEdit,
@@ -389,7 +328,7 @@ describe('GanttRow - Blocked by and Blocks cells', () => {
 
 describe('GanttRow - Bi-directional connection dots and narrow-bar label offset', () => {
   it('renders left and right connection dots with z-[4], pointer-events-none wrapper, and opacity-55 when deps exist', () => {
-    const task = makeTask({
+    const row = makeIssueRow({
       blockedBy: ['ENG-0'],
       blocks: [],
     });
@@ -397,7 +336,7 @@ describe('GanttRow - Bi-directional connection dots and narrow-bar label offset'
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         onConnectStart: vi.fn(),
       }),
     );
@@ -415,21 +354,21 @@ describe('GanttRow - Bi-directional connection dots and narrow-bar label offset'
   });
 
   it('omits connection dots when task is done or isExternalReadOnly is true', () => {
-    const doneTask = makeTask({ status: 'Done', statusType: 'completed', blocks: ['ENG-2'] });
+    const doneRow = makeIssueRow({ status: 'Done', statusType: 'completed', blocks: ['ENG-2'] });
     const doneHtml = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task: doneTask,
+        row: doneRow,
         onConnectStart: vi.fn(),
       }),
     );
     expect(doneHtml).not.toContain('data-connect-dot');
 
-    const readOnlyTask = makeTask({ isExternal: true, blocks: ['ENG-2'] });
+    const readOnlyRow = makeIssueRow({ isExternal: true, blocks: ['ENG-2'] });
     const readOnlyHtml = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task: readOnlyTask,
+        row: readOnlyRow,
         isExternalReadOnly: true,
         onConnectStart: vi.fn(),
       }),
@@ -439,11 +378,11 @@ describe('GanttRow - Bi-directional connection dots and narrow-bar label offset'
 
   it('offsets narrow-bar floating label by +20px when blocks exist, and adds group-hover:translate-x-[14px] at +6px when blocks are empty', () => {
     // 1-day bar (2026-05-10 -> 2026-05-10) at dayWidth=20: barLeft=180, barWidth=20 (< 48 -> narrow)
-    const withBlocks = makeTask({ startDate: '2026-05-10', due: '2026-05-10', blocks: ['ENG-2'] });
+    const withBlocks = makeIssueRow({ startDate: '2026-05-10', due: '2026-05-10', blocks: ['ENG-2'] });
     const htmlWithBlocks = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task: withBlocks,
+        row: withBlocks,
         onConnectStart: vi.fn(),
       }),
     );
@@ -451,11 +390,11 @@ describe('GanttRow - Bi-directional connection dots and narrow-bar label offset'
     expect(htmlWithBlocks).toContain('left:220px');
     expect(htmlWithBlocks).not.toContain('group-hover:translate-x-[14px]');
 
-    const withoutBlocks = makeTask({ startDate: '2026-05-10', due: '2026-05-10', blocks: [] });
+    const withoutBlocks = makeIssueRow({ startDate: '2026-05-10', due: '2026-05-10', blocks: [] });
     const htmlWithoutBlocks = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task: withoutBlocks,
+        row: withoutBlocks,
         onConnectStart: vi.fn(),
       }),
     );
@@ -467,7 +406,7 @@ describe('GanttRow - Bi-directional connection dots and narrow-bar label offset'
     const htmlReadOnly = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task: withBlocks,
+        row: withBlocks,
       }),
     );
     expect(htmlReadOnly).toContain('left:206px');
@@ -626,11 +565,11 @@ describe('GanttRow - Unified row kinds (initiative and project)', () => {
 
 describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
   it('renders CSS gradients and only a single data-today-cell overlay at day scale', () => {
-    const task = makeTask();
+    const row = makeIssueRow();
     const html = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         timeScale: 'day',
         totalDays: 30,
       }),
@@ -651,11 +590,11 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
   });
 
   it('omits data-today-cell when today is out of range and renders no gridline divs at month scale', () => {
-    const task = makeTask();
+    const row = makeIssueRow();
     const outOfRangeHtml = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         timeScale: 'day',
         today: new Date('2026-06-15T00:00:00'),
       }),
@@ -665,7 +604,7 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
     const monthHtml = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
-        task,
+        row,
         timeScale: 'month',
       }),
     );

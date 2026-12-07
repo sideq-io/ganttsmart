@@ -527,7 +527,7 @@ test.describe('GanttSmart GCP app', () => {
     expect(errors).toEqual([]);
   });
 
-  test('date range picker keeps month arrows beside the caption and fits narrow viewports', async ({ page }) => {
+  test('date range picker keeps month arrows beside the caption', async ({ page }) => {
     const errors = trackErrors(page);
 
     await page.addInitScript(() => {
@@ -687,15 +687,6 @@ test.describe('GanttSmart GCP app', () => {
       await expect(popover).toBeVisible();
     };
 
-    const openMobilePicker = async () => {
-      await page
-        .getByTestId('filter-bar')
-        .getByRole('button', { name: /Filter/ })
-        .click();
-      await page.getByRole('button', { name: 'Date range' }).click();
-      await expect(popover).toBeVisible();
-    };
-
     /** Geometry of the nav row against the day grid it must not sit inside */
     const layout = async () =>
       popover.evaluate((pop) => {
@@ -738,28 +729,8 @@ test.describe('GanttSmart GCP app', () => {
     await prev.click();
     await expect(caption).toHaveText(firstCaption);
 
-    // Narrow viewport: one month, no horizontal scroll, inside the viewport
-    await page.setViewportSize({ width: 375, height: 760 });
-    // Escape closes the desktop popover
     await page.keyboard.press('Escape');
     await expect(popover).toHaveCount(0);
-    await openMobilePicker();
-    const mobile = await layout();
-    expect(mobile.noHorizontalScroll).toBe(true);
-    expect(mobile.navBottom).toBeLessThanOrEqual(mobile.gridTop);
-    expect(mobile.popLeft).toBeGreaterThanOrEqual(0);
-    expect(mobile.popRight).toBeLessThanOrEqual(375);
-
-    // Month arrows still navigate on mobile
-    const mobileCaption = popover
-      .locator('div')
-      .filter({ hasText: /^[A-Z][a-z]+ \d{4}$/ })
-      .first();
-    const firstMobileCaption = (await mobileCaption.textContent())!.trim();
-    await next.click();
-    await expect(mobileCaption).not.toHaveText(firstMobileCaption);
-    await prev.click();
-    await expect(mobileCaption).toHaveText(firstMobileCaption);
 
     expect(errors).toEqual([]);
   });

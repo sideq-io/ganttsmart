@@ -35,40 +35,22 @@ describe('FilterBar', () => {
     showCompleted: true,
   };
 
-  it('renders search input and omits separate Filter button on desktop', async () => {
+  it('renders search input without mobile Filter drawer or Plan vs Actual button', async () => {
     await act(async () => {
-      root?.render(
-        <FilterBar
-          assignees={['Alice', 'Bob']}
-          statuses={['In Progress', 'Done']}
-          filters={baseFilters}
-          onFiltersChange={vi.fn()}
-          isNarrow={false}
-        />,
-      );
+      root?.render(<FilterBar filters={baseFilters} onFiltersChange={vi.fn()} />);
     });
 
     expect(container?.querySelector('input[placeholder="Search tasks…"]')).not.toBeNull();
-    // Desktop does not render separate Filter button
     const buttons = Array.from(container?.querySelectorAll('button') ?? []);
-    const filterBtn = buttons.find((b) => b.textContent?.trim() === 'Filter');
-    expect(filterBtn).toBeUndefined();
+    expect(buttons.find((b) => b.textContent?.trim() === 'Filter')).toBeUndefined();
+    expect(buttons.find((b) => b.textContent?.includes('Plan vs Actual'))).toBeUndefined();
   });
 
-  it('renders compact Completed toggle on desktop when status column is hidden', async () => {
+  it('renders compact Completed toggle when status column is hidden', async () => {
     const onFiltersChange = vi.fn();
 
     await act(async () => {
-      root?.render(
-        <FilterBar
-          assignees={['Alice']}
-          statuses={['Done']}
-          filters={baseFilters}
-          onFiltersChange={onFiltersChange}
-          statusColumnHidden={true}
-          isNarrow={false}
-        />,
-      );
+      root?.render(<FilterBar filters={baseFilters} onFiltersChange={onFiltersChange} statusColumnHidden={true} />);
     });
 
     const completedBtn = Array.from(container?.querySelectorAll('button') ?? []).find(
@@ -86,35 +68,6 @@ describe('FilterBar', () => {
     });
   });
 
-  it('renders compact Filter button on narrow viewport (< 768px)', async () => {
-    const onFiltersChange = vi.fn();
-
-    await act(async () => {
-      root?.render(
-        <FilterBar
-          assignees={['Alice']}
-          statuses={['Done']}
-          filters={{ ...baseFilters, assignee: 'Alice' }}
-          onFiltersChange={onFiltersChange}
-          isNarrow={true}
-        />,
-      );
-    });
-
-    const buttons = Array.from(container?.querySelectorAll('button') ?? []);
-    const filterBtn = buttons.find((b) => b.textContent?.includes('Filter'));
-    expect(filterBtn).toBeDefined();
-    expect(filterBtn?.textContent).toContain('1'); // Badge count
-
-    // Click Filter button to open mobile filter popover
-    await act(async () => {
-      filterBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    const popover = document.querySelector('[role="group"][aria-label="Filters"]');
-    expect(popover).not.toBeNull();
-  });
-
   it('renders active filter chips and resets all filters on Clear all', async () => {
     const onFiltersChange = vi.fn();
     const activeFilters: Filters = {
@@ -127,15 +80,7 @@ describe('FilterBar', () => {
     };
 
     await act(async () => {
-      root?.render(
-        <FilterBar
-          assignees={['Alice']}
-          statuses={['Done']}
-          filters={activeFilters}
-          onFiltersChange={onFiltersChange}
-          isNarrow={false}
-        />,
-      );
+      root?.render(<FilterBar filters={activeFilters} onFiltersChange={onFiltersChange} />);
     });
 
     expect(container?.textContent).toContain('"test"');
@@ -163,159 +108,9 @@ describe('FilterBar', () => {
     });
   });
 
-  it('keeps mobile Filter panel open when interacting with nested DateRangePicker', async () => {
-    const onFiltersChange = vi.fn();
-
-    await act(async () => {
-      root?.render(
-        <FilterBar
-          assignees={['Alice']}
-          statuses={['Done']}
-          filters={baseFilters}
-          onFiltersChange={onFiltersChange}
-          isNarrow={true}
-        />,
-      );
-    });
-
-    // Open mobile filter panel
-    const filterBtn = Array.from(container?.querySelectorAll('button') ?? []).find((b) =>
-      b.textContent?.includes('Filter'),
-    );
-    await act(async () => {
-      filterBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    const mobilePanel = document.querySelector('[role="group"][aria-label="Filters"]');
-    expect(mobilePanel).not.toBeNull();
-
-    // Open nested DateRangePicker inside mobile filter panel
-    const dateRangeBtn = Array.from(mobilePanel?.querySelectorAll('button') ?? []).find((b) =>
-      b.textContent?.includes('Date range'),
-    );
-    expect(dateRangeBtn).toBeDefined();
-    await act(async () => {
-      dateRangeBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    const datePopover = document.querySelector('[data-popover="date-range"]');
-    expect(datePopover).not.toBeNull();
-
-    // Clicking inside the nested DateRangePicker popover should NOT close the outer mobile filter panel
-    await act(async () => {
-      datePopover?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    });
-
-    expect(document.querySelector('[role="group"][aria-label="Filters"]')).not.toBeNull();
-  });
-
-  it('closes nested dropdown on Escape without closing the mobile Filter panel', async () => {
-    const onFiltersChange = vi.fn();
-
-    await act(async () => {
-      root?.render(
-        <FilterBar
-          assignees={['Alice']}
-          statuses={['Done']}
-          filters={baseFilters}
-          onFiltersChange={onFiltersChange}
-          isNarrow={true}
-        />,
-      );
-    });
-
-    // Open mobile filter panel
-    const filterBtn = Array.from(container?.querySelectorAll('button') ?? []).find((b) =>
-      b.textContent?.includes('Filter'),
-    );
-    await act(async () => {
-      filterBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    const mobilePanel = document.querySelector('[role="group"][aria-label="Filters"]');
-    expect(mobilePanel).not.toBeNull();
-
-    // Open Assignee dropdown inside mobile filter panel
-    const assigneeBtn = Array.from(mobilePanel?.querySelectorAll('button') ?? []).find((b) =>
-      b.textContent?.includes('Any assignee'),
-    );
-    expect(assigneeBtn).toBeDefined();
-    await act(async () => {
-      assigneeBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
-
-    // Press Escape — should close the dropdown (role="listbox") while keeping the mobile Filter panel open
-    await act(async () => {
-      const target = document.activeElement ?? document.body;
-      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-
-    expect(document.querySelector('[role="listbox"]')).toBeNull();
-    expect(document.querySelector('[role="group"][aria-label="Filters"]')).not.toBeNull();
-
-    // A second Escape now closes the mobile Filter panel
-    await act(async () => {
-      const target = document.activeElement ?? document.body;
-      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-
-    expect(document.querySelector('[role="group"][aria-label="Filters"]')).toBeNull();
-  });
-
-  it('resolves custom status names in FilterBar using statusTypeByStatus', async () => {
-    const onFiltersChange = vi.fn();
-
-    await act(async () => {
-      root?.render(
-        <FilterBar
-          assignees={[]}
-          statuses={['In Review']}
-          statusTypeByStatus={new Map([['In Review', 'started']])}
-          filters={baseFilters}
-          onFiltersChange={onFiltersChange}
-          isNarrow={true}
-        />,
-      );
-    });
-
-    // Open mobile filter panel
-    const filterBtn = Array.from(container?.querySelectorAll('button') ?? []).find((b) =>
-      b.textContent?.includes('Filter'),
-    );
-    await act(async () => {
-      filterBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    // Open Status dropdown
-    const statusDropdown = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Any status'),
-    );
-    await act(async () => {
-      statusDropdown?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    const option = Array.from(document.querySelectorAll('[role="option"]')).find((el) =>
-      el.textContent?.includes('In Review'),
-    );
-    expect(option).toBeDefined();
-    // In progress / started icon has a path element for the half fill
-    expect(option?.querySelector('path')).not.toBeNull();
-  });
-
   it('opens the Legend popover when showLegendButton is enabled', async () => {
     await act(async () => {
-      root?.render(
-        <FilterBar
-          assignees={['Alice']}
-          statuses={['Done']}
-          filters={baseFilters}
-          onFiltersChange={vi.fn()}
-          showLegendButton={true}
-          isNarrow={false}
-        />,
-      );
+      root?.render(<FilterBar filters={baseFilters} onFiltersChange={vi.fn()} showLegendButton={true} />);
     });
 
     const legendBtn = container?.querySelector('[data-testid="legend-button"]') as HTMLButtonElement | null;
@@ -336,12 +131,9 @@ describe('FilterBar', () => {
     await act(async () => {
       root?.render(
         <FilterBar
-          assignees={[]}
-          statuses={[]}
           filters={baseFilters}
           onFiltersChange={vi.fn()}
           searchPlaceholder="Search initiatives, projects & issues…"
-          isNarrow={false}
         />,
       );
     });
@@ -353,33 +145,25 @@ describe('FilterBar', () => {
   it('renders and triggers the Load all projects button when search/filter is active and unloaded projects exist', async () => {
     const onLoadAllProjects = vi.fn();
 
-    // Not rendered when search/assignee/status are all empty (or whitespace-only)
     await act(async () => {
       root?.render(
         <FilterBar
-          assignees={['Alice']}
-          statuses={['Done']}
           filters={{ ...baseFilters, search: '   ', showCompleted: false }}
           onFiltersChange={vi.fn()}
           unloadedProjectCount={4}
           onLoadAllProjects={onLoadAllProjects}
-          isNarrow={false}
         />,
       );
     });
     expect(container?.querySelector('[data-testid="load-all-projects-btn"]')).toBeNull();
 
-    // Rendered when search has text
     await act(async () => {
       root?.render(
         <FilterBar
-          assignees={['Alice']}
-          statuses={['Done']}
           filters={{ ...baseFilters, search: 'auth' }}
           onFiltersChange={vi.fn()}
           unloadedProjectCount={4}
           onLoadAllProjects={onLoadAllProjects}
-          isNarrow={false}
         />,
       );
     });
@@ -394,18 +178,14 @@ describe('FilterBar', () => {
     });
     expect(onLoadAllProjects).toHaveBeenCalledTimes(1);
 
-    // Also rendered when assignee filter is active, and disabled while loadingAllProjects
     await act(async () => {
       root?.render(
         <FilterBar
-          assignees={['Alice']}
-          statuses={['Done']}
           filters={{ ...baseFilters, assignee: 'Alice' }}
           onFiltersChange={vi.fn()}
           unloadedProjectCount={4}
           loadingAllProjects={true}
           onLoadAllProjects={onLoadAllProjects}
-          isNarrow={false}
         />,
       );
     });
@@ -415,17 +195,13 @@ describe('FilterBar', () => {
     expect(loadingBtn?.textContent).toBe('Loading projects…');
     expect(loadingBtn?.disabled).toBe(true);
 
-    // Hidden when unloadedProjectCount is 0
     await act(async () => {
       root?.render(
         <FilterBar
-          assignees={['Alice']}
-          statuses={['Done']}
           filters={{ ...baseFilters, status: 'Done' }}
           onFiltersChange={vi.fn()}
           unloadedProjectCount={0}
           onLoadAllProjects={onLoadAllProjects}
-          isNarrow={false}
         />,
       );
     });

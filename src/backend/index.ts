@@ -1,2 +1,2 @@
-export { backend } from '@/backend/impl';
+export { backend } from './gcp';
 export type * from './types';

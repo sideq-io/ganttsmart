@@ -18,7 +18,7 @@
 
 - [ ] `npm run format:check` passes
 - [ ] `npm run lint` passes (`eslint . --max-warnings 0`)
-- [ ] `npm run build`, `VITE_BACKEND=gcp npm run build`, and `npm run build:server` pass
+- [ ] `npm run build` and `npm run build:server` pass
 - [ ] `npm test` passes
 - [ ] `npm run test:e2e` passes (Chrome and Firefox)
 - [ ] Interactive review/testing completed by subagent reviewer (for UI or runtime changes)

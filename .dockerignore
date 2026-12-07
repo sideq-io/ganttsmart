@@ -6,10 +6,8 @@ server-dist
 .git
 .claude
 .superpowers
-supabase
 .idea
 .vite
-.netlify
 test-results
 playwright-report
 blob-report

@@ -426,14 +426,6 @@ test.describe('GanttSmart GCP app', () => {
     await expect(rows.nth(1)).toHaveAttribute('data-task-id', 'CTRL-42');
     await expect(rows.nth(1)).toHaveAttribute('data-external-task', 'true');
 
-    // StatsRow count stays scoped to current project's local tasks (1 Active)
-    await expect(
-      page
-        .locator('div')
-        .filter({ hasText: /^1Active$/ })
-        .first(),
-    ).toBeVisible();
-
     // Cross-project SVG arrow connects CTRL-42 -> COMM-101 (flagged as violated because COMM-101 starts +2d <= CTRL-42 due +6d)
     const crossArrow = page.locator('svg path[data-arrow-source="CTRL-42"][data-arrow-target="COMM-101"]');
     await expect(crossArrow).toHaveCount(1);
@@ -630,56 +622,6 @@ test.describe('GanttSmart GCP app', () => {
     await page.keyboard.press('Enter');
     await expect(page.locator('tr[data-task-id="ENG-201"]')).toBeVisible();
     await expect(page.getByText('Valve program details')).toHaveCount(0);
-
-    expect(errors).toEqual([]);
-  });
-
-  test('collapses and expands the summary row, and keeps the choice across reloads', async ({ page }) => {
-    const errors = trackErrors(page);
-    await mockSubtaskProject(page);
-    await page.goto('/app');
-
-    const hide = page.getByRole('button', { name: 'Hide summary' });
-    const show = page.getByRole('button', { name: 'Show summary' });
-    const bar = page.locator('[data-task-bar="ENG-200"]');
-    await expect(hide).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByText('Total Span', { exact: true })).toBeVisible();
-    const hideBox = (await hide.boundingBox())!;
-    expect(hideBox.x).toBeLessThan(40);
-    const expandedY = (await bar.boundingBox())!.y;
-
-    await hide.focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByText('Total Span', { exact: true })).toHaveCount(0);
-    await expect(show).toBeVisible();
-    await expect(show).toHaveAttribute('aria-expanded', 'false');
-    // Focus follows the toggle to the button that replaced it
-    await expect(show).toBeFocused();
-    expect((await bar.boundingBox())!.y).toBeLessThan(expandedY);
-    expect(await page.evaluate(() => localStorage.getItem('gantt_summary_collapsed'))).toBe('1');
-
-    await page.reload();
-    await expect(page.locator('[data-task-bar="ENG-200"]')).toBeVisible();
-    await expect(show).toBeVisible();
-    await expect(page.getByText('Total Span', { exact: true })).toHaveCount(0);
-
-    // After a reload nothing is focused, so start the keyboard flow from the control
-    await show.focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByText('Total Span', { exact: true })).toBeVisible();
-    await expect(hide).toHaveAttribute('aria-expanded', 'true');
-    await expect(hide).toBeFocused();
-    expect(await page.evaluate(() => localStorage.getItem('gantt_summary_collapsed'))).toBe('0');
-
-    // Focus is already on the new control, so Enter again toggles back with no refocus
-    await page.keyboard.press('Enter');
-    await expect(show).toBeFocused();
-    expect(await page.evaluate(() => localStorage.getItem('gantt_summary_collapsed'))).toBe('1');
-
-    await show.click();
-    await expect(page.getByText('Total Span', { exact: true })).toBeVisible();
-    await page.reload();
-    await expect(page.getByText('Total Span', { exact: true })).toBeVisible();
 
     expect(errors).toEqual([]);
   });

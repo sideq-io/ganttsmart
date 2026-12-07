@@ -41,6 +41,50 @@ const baseMilestone: Milestone = {
   updatedAt: '2026-01-01T00:00:00Z',
 };
 
+function makeTestRow(t: Task): import('@/types').GanttRowItem {
+  return {
+    rowKey: t.id,
+    kind: 'issue',
+    id: t.id,
+    uuid: t.uuid,
+    title: t.title,
+    description: t.description,
+    startDate: t.startDate,
+    due: t.due,
+    isDueImplicit: t.isDueImplicit,
+    status: t.status,
+    statusType: t.statusType,
+    priorityVal: t.priorityVal,
+    priority: t.priority,
+    assignee: t.assignee,
+    assigneeId: t.assigneeId ?? null,
+    url: t.url,
+    depth: 0,
+    childCount: 0,
+    isExpandable: false,
+    isExpanded: false,
+    teamId: t.teamId,
+    projectId: t.projectId ?? null,
+    projectName: t.projectName ?? null,
+    blocks: t.blocks,
+    blockedBy: t.blockedBy,
+    progress: t.progress,
+    totalChildren: t.totalChildren,
+    completedChildren: t.completedChildren,
+    completedAt: t.completedAt,
+    isExternal: t.isExternal,
+    isUnscheduledExternal: t.isUnscheduledExternal,
+  };
+}
+
+function withRows(props: React.ComponentProps<typeof GanttChart>): React.ComponentProps<typeof GanttChart> {
+  return {
+    ...props,
+    rows: props.rows ?? props.tasks.map(makeTestRow),
+    unscheduledRows: props.unscheduledRows ?? (props.unscheduledTasks ?? []).map(makeTestRow),
+  };
+}
+
 describe('GanttChart pinned milestone row', () => {
   const defaultProps = {
     tasks: [makeTask()],
@@ -53,7 +97,7 @@ describe('GanttChart pinned milestone row', () => {
   };
 
   it('always renders the pinned milestone row when tasks are shown, even with no milestones', () => {
-    const html = renderToStaticMarkup(createElement(GanttChart, { ...defaultProps, milestones: [] }));
+    const html = renderToStaticMarkup(createElement(GanttChart, withRows({ ...defaultProps, milestones: [] })));
     expect(html).toContain('data-milestone-row');
     expect(html).toContain('Milestones');
     expect(html).not.toContain('data-milestone-diamond');
@@ -61,13 +105,15 @@ describe('GanttChart pinned milestone row', () => {
 
   it('omits the milestone row when tasks are empty', () => {
     const html = renderToStaticMarkup(
-      createElement(GanttChart, { ...defaultProps, tasks: [], milestones: [baseMilestone] }),
+      createElement(GanttChart, withRows({ ...defaultProps, tasks: [], milestones: [baseMilestone] })),
     );
     expect(html).not.toContain('data-milestone-row');
   });
 
   it('renders pinned milestone row when milestones are present within chart range', () => {
-    const html = renderToStaticMarkup(createElement(GanttChart, { ...defaultProps, milestones: [baseMilestone] }));
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, withRows({ ...defaultProps, milestones: [baseMilestone] })),
+    );
     expect(html).toContain('data-milestone-row');
     expect(html).toContain('data-milestone-diamond="ms-1"');
     expect(html).toContain('Milestones');
@@ -75,7 +121,9 @@ describe('GanttChart pinned milestone row', () => {
   });
 
   it('renders read-only milestone diamonds without drag handles when onUpdateMilestoneDate is omitted', () => {
-    const html = renderToStaticMarkup(createElement(GanttChart, { ...defaultProps, milestones: [baseMilestone] }));
+    const html = renderToStaticMarkup(
+      createElement(GanttChart, withRows({ ...defaultProps, milestones: [baseMilestone] })),
+    );
     expect(html).toContain('data-milestone-diamond="ms-1"');
     const diamondMatch = html.match(/data-milestone-diamond="ms-1"[^>]*class="([^"]*)"/);
     expect(diamondMatch?.[1]).toContain('cursor-pointer');
@@ -88,11 +136,14 @@ describe('GanttChart pinned milestone row', () => {
   it('renders draggable milestone diamonds when onUpdateMilestoneDate is provided', () => {
     const onUpdate = vi.fn().mockResolvedValue(undefined);
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...defaultProps,
-        milestones: [baseMilestone],
-        onUpdateMilestoneDate: onUpdate,
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...defaultProps,
+          milestones: [baseMilestone],
+          onUpdateMilestoneDate: onUpdate,
+        }),
+      ),
     );
     expect(html).toContain('data-milestone-diamond="ms-1"');
     const diamondMatch = html.match(/data-milestone-diamond="ms-1"[^>]*class="([^"]*)"/);
@@ -142,10 +193,13 @@ describe('GanttChart unscheduled section and exports', () => {
     ];
 
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...baseProps,
-        unscheduledTasks,
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...baseProps,
+          unscheduledTasks,
+        }),
+      ),
     );
 
     // Section container specifically has test id, data-export-hide, and print:hidden
@@ -188,13 +242,16 @@ describe('GanttChart unscheduled section and exports', () => {
     };
     const taskLinked = makeTask({ id: 'ENG-10', uuid: 'u-10', due: '2026-05-15', milestoneId: 'ms-derived' });
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...baseProps,
-        tasks: [taskLinked],
-        unscheduledTasks: [],
-        milestones: [derivedMilestone, emptyMilestone],
-        onUpdateMilestoneDate: vi.fn().mockResolvedValue(undefined),
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...baseProps,
+          tasks: [taskLinked],
+          unscheduledTasks: [],
+          milestones: [derivedMilestone, emptyMilestone],
+          onUpdateMilestoneDate: vi.fn().mockResolvedValue(undefined),
+        }),
+      ),
     );
 
     expect(html).toContain('data-milestone-diamond="ms-derived"');
@@ -216,12 +273,15 @@ describe('GanttChart unscheduled section and exports', () => {
       targetDate: null,
     };
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...baseProps,
-        tasks: [makeTask()],
-        unscheduledTasks: [],
-        milestones: [emptyMilestone],
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...baseProps,
+          tasks: [makeTask()],
+          unscheduledTasks: [],
+          milestones: [emptyMilestone],
+        }),
+      ),
     );
 
     expect(html).toContain('data-unscheduled-milestone="ms-empty"');
@@ -236,12 +296,15 @@ describe('GanttChart unscheduled section and exports', () => {
       targetDate: null,
     };
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...baseProps,
-        tasks: [],
-        unscheduledTasks: [],
-        milestones: [emptyMilestone],
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...baseProps,
+          tasks: [],
+          unscheduledTasks: [],
+          milestones: [emptyMilestone],
+        }),
+      ),
     );
 
     expect(html).not.toContain('No tasks to display');
@@ -252,10 +315,13 @@ describe('GanttChart unscheduled section and exports', () => {
 
   it('omits unscheduled section when there are no unscheduled tasks', () => {
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...baseProps,
-        unscheduledTasks: [],
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...baseProps,
+          unscheduledTasks: [],
+        }),
+      ),
     );
 
     expect(html).not.toContain('data-testid="unscheduled-section"');
@@ -266,11 +332,14 @@ describe('GanttChart unscheduled section and exports', () => {
     const unscheduledTasks = [makeUnscheduledTask('ENG-201', 'u-201', 'Task without schedule')];
 
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...baseProps,
-        tasks: [],
-        unscheduledTasks,
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...baseProps,
+          tasks: [],
+          unscheduledTasks,
+        }),
+      ),
     );
 
     expect(html).toContain('No issues with dates yet');
@@ -284,11 +353,14 @@ describe('GanttChart unscheduled section and exports', () => {
 
   it('renders "No tasks to display" when neither scheduled nor unscheduled tasks exist', () => {
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...baseProps,
-        tasks: [],
-        unscheduledTasks: [],
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...baseProps,
+          tasks: [],
+          unscheduledTasks: [],
+        }),
+      ),
     );
 
     expect(html).toContain('No tasks to display');
@@ -320,11 +392,14 @@ describe('GanttChart column header filters', () => {
 
   it('renders filter trigger buttons on filterable columns (assignee, status, due) when filters prop is provided', () => {
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...defaultProps,
-        filters: baseFilters,
-        onFiltersChange: vi.fn(),
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...defaultProps,
+          filters: baseFilters,
+          onFiltersChange: vi.fn(),
+        }),
+      ),
     );
     expect(html).toContain('data-testid="column-filter-assignee"');
     expect(html).toContain('data-testid="column-filter-status"');
@@ -336,11 +411,14 @@ describe('GanttChart column header filters', () => {
 
   it('marks column as active when that column has an active filter', () => {
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...defaultProps,
-        filters: { ...baseFilters, assignee: 'Alice' },
-        onFiltersChange: vi.fn(),
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...defaultProps,
+          filters: { ...baseFilters, assignee: 'Alice' },
+          onFiltersChange: vi.fn(),
+        }),
+      ),
     );
     const assigneeMatch = html.match(/<th[^>]*data-column-key="assignee"[^>]*>/);
     expect(assigneeMatch).not.toBeNull();
@@ -353,12 +431,15 @@ describe('GanttChart column header filters', () => {
 
   it('marks BOTH start and due columns active when date range filter is set', () => {
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...defaultProps,
-        selectedColumns: ['task', 'start', 'due'],
-        filters: { ...baseFilters, dateFrom: '2026-05-01', dateTo: '2026-05-15' },
-        onFiltersChange: vi.fn(),
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...defaultProps,
+          selectedColumns: ['task', 'start', 'due'],
+          filters: { ...baseFilters, dateFrom: '2026-05-01', dateTo: '2026-05-15' },
+          onFiltersChange: vi.fn(),
+        }),
+      ),
     );
     const startMatch = html.match(/<th[^>]*data-column-key="start"[^>]*>/);
     expect(startMatch).not.toBeNull();
@@ -371,11 +452,14 @@ describe('GanttChart column header filters', () => {
 
   it('marks status column active when completed tasks are hidden', () => {
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...defaultProps,
-        filters: { ...baseFilters, showCompleted: false },
-        onFiltersChange: vi.fn(),
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...defaultProps,
+          filters: { ...baseFilters, showCompleted: false },
+          onFiltersChange: vi.fn(),
+        }),
+      ),
     );
     const statusMatch = html.match(/<th[^>]*data-column-key="status"[^>]*>/);
     expect(statusMatch).not.toBeNull();
@@ -385,13 +469,16 @@ describe('GanttChart column header filters', () => {
   it('renders interactive Clear filters button in empty state when filters are active', () => {
     const onFiltersChange = vi.fn();
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        ...defaultProps,
-        tasks: [],
-        unscheduledTasks: [],
-        filters: { ...baseFilters, assignee: 'Alice' },
-        onFiltersChange,
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          ...defaultProps,
+          tasks: [],
+          unscheduledTasks: [],
+          filters: { ...baseFilters, assignee: 'Alice' },
+          onFiltersChange,
+        }),
+      ),
     );
     expect(html).toContain('Clear filters');
     expect(html).toContain('<button type="button" class="px-2 py-1 bg-bg-hover');
@@ -419,27 +506,30 @@ describe('GanttChart project grouping (IT-172)', () => {
 
   it('groups rows by project, hides the top milestone row, and renders project summary bars + milestones when 2+ projects are visible', () => {
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        tasks: [localTask, extTask],
-        unscheduledTasks: [],
-        milestones: [baseMilestone],
-        projectId: 'proj-1',
-        projectName: 'Commissioning',
-        projectStartDate: '2026-05-01',
-        projectTargetDate: '2026-05-20',
-        externalProjects: [
-          {
-            id: 'proj-2',
-            name: 'Controls',
-            startDate: '2026-05-02',
-            targetDate: '2026-05-18',
-            milestones: [{ id: 'ms-ext-1', name: 'PLC Freeze', targetDate: '2026-05-11' }],
-          },
-        ],
-        loading: false,
-        error: '',
-        dayWidth: 30,
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          tasks: [localTask, extTask],
+          unscheduledTasks: [],
+          milestones: [baseMilestone],
+          projectId: 'proj-1',
+          projectName: 'Commissioning',
+          projectStartDate: '2026-05-01',
+          projectTargetDate: '2026-05-20',
+          externalProjects: [
+            {
+              id: 'proj-2',
+              name: 'Controls',
+              startDate: '2026-05-02',
+              targetDate: '2026-05-18',
+              milestones: [{ id: 'ms-ext-1', name: 'PLC Freeze', targetDate: '2026-05-11' }],
+            },
+          ],
+          loading: false,
+          error: '',
+          dayWidth: 30,
+        }),
+      ),
     );
 
     expect(html).not.toContain('data-milestone-row');
@@ -457,37 +547,40 @@ describe('GanttChart project grouping (IT-172)', () => {
 
   it('groups unscheduled issues and milestones by project when 2+ projects have unscheduled items', () => {
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        tasks: [localTask, extTask],
-        unscheduledTasks: [makeUnscheduledTask('COMM-2', 'u-comm-2', 'Local Unsched')],
-        externalUnscheduledTasks: [
-          makeTask({
-            id: 'CTRL-2',
-            uuid: 'u-ctrl-2',
-            title: 'Ext Unsched',
-            due: '',
-            startDate: null,
-            isExternal: true,
-            projectId: 'proj-2',
-            projectName: 'Controls',
-          }),
-        ],
-        milestones: [{ id: 'ms-unsched', name: 'Local Unsched MS', targetDate: null }],
-        projectId: 'proj-1',
-        projectName: 'Commissioning',
-        externalProjects: [
-          {
-            id: 'proj-2',
-            name: 'Controls',
-            startDate: null,
-            targetDate: null,
-            milestones: [{ id: 'ms-ext-unsched', name: 'Controls Unsched MS', targetDate: null }],
-          },
-        ],
-        loading: false,
-        error: '',
-        dayWidth: 30,
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          tasks: [localTask, extTask],
+          unscheduledTasks: [makeUnscheduledTask('COMM-2', 'u-comm-2', 'Local Unsched')],
+          externalUnscheduledTasks: [
+            makeTask({
+              id: 'CTRL-2',
+              uuid: 'u-ctrl-2',
+              title: 'Ext Unsched',
+              due: '',
+              startDate: null,
+              isExternal: true,
+              projectId: 'proj-2',
+              projectName: 'Controls',
+            }),
+          ],
+          milestones: [{ id: 'ms-unsched', name: 'Local Unsched MS', targetDate: null }],
+          projectId: 'proj-1',
+          projectName: 'Commissioning',
+          externalProjects: [
+            {
+              id: 'proj-2',
+              name: 'Controls',
+              startDate: null,
+              targetDate: null,
+              milestones: [{ id: 'ms-ext-unsched', name: 'Controls Unsched MS', targetDate: null }],
+            },
+          ],
+          loading: false,
+          error: '',
+          dayWidth: 30,
+        }),
+      ),
     );
 
     expect(html).toContain('data-unscheduled-project-group="proj-1"');
@@ -498,16 +591,19 @@ describe('GanttChart project grouping (IT-172)', () => {
 
   it('stays flat with the top milestone row when only 1 project is visible', () => {
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        tasks: [localTask],
-        unscheduledTasks: [],
-        milestones: [baseMilestone],
-        projectId: 'proj-1',
-        projectName: 'Commissioning',
-        loading: false,
-        error: '',
-        dayWidth: 30,
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          tasks: [localTask],
+          unscheduledTasks: [],
+          milestones: [baseMilestone],
+          projectId: 'proj-1',
+          projectName: 'Commissioning',
+          loading: false,
+          error: '',
+          dayWidth: 30,
+        }),
+      ),
     );
 
     expect(html).toContain('data-milestone-row');
@@ -548,20 +644,23 @@ describe('GanttChart dependency columns and connection dots', () => {
     });
 
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        tasks: [blocker, blocked],
-        allKnownTasks: [blocker, blocked, externalKnown],
-        unscheduledTasks: [],
-        milestones: [],
-        loading: false,
-        error: '',
-        dayWidth: 30,
-        selectedColumns: ['id', 'task', 'duration', 'blockedBy', 'blocks'],
-        inlineEdit,
-        onCreateRelation: vi.fn().mockResolvedValue(undefined),
-        onCreateRelationsByIdentifiers: vi.fn().mockResolvedValue({ added: [], failed: [] }),
-        onRemoveRelation: vi.fn().mockResolvedValue(undefined),
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          tasks: [blocker, blocked],
+          allKnownTasks: [blocker, blocked, externalKnown],
+          unscheduledTasks: [],
+          milestones: [],
+          loading: false,
+          error: '',
+          dayWidth: 30,
+          selectedColumns: ['id', 'task', 'duration', 'blockedBy', 'blocks'],
+          inlineEdit,
+          onCreateRelation: vi.fn().mockResolvedValue(undefined),
+          onCreateRelationsByIdentifiers: vi.fn().mockResolvedValue({ added: [], failed: [] }),
+          onRemoveRelation: vi.fn().mockResolvedValue(undefined),
+        }),
+      ),
     );
 
     expect(html).toContain('<th data-column-key="duration"');
@@ -592,28 +691,31 @@ describe('GanttChart dependency columns and connection dots', () => {
     });
 
     const html = renderToStaticMarkup(
-      createElement(GanttChart, {
-        tasks: [localTask, extTask],
-        unscheduledTasks: [],
-        milestones: [baseMilestone],
-        projectId: 'proj-1',
-        projectName: 'Commissioning',
-        projectStartDate: '2026-05-01',
-        projectTargetDate: '2026-05-20',
-        externalProjects: [
-          {
-            id: 'proj-2',
-            name: 'Controls',
-            startDate: '2026-05-02',
-            targetDate: '2026-05-18',
-            milestones: [{ id: 'ms-ext-1', name: 'PLC Freeze', targetDate: '2026-05-11' }],
-          },
-        ],
-        loading: false,
-        error: '',
-        dayWidth: 30,
-        onCreateRelation: vi.fn().mockResolvedValue(undefined),
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          tasks: [localTask, extTask],
+          unscheduledTasks: [],
+          milestones: [baseMilestone],
+          projectId: 'proj-1',
+          projectName: 'Commissioning',
+          projectStartDate: '2026-05-01',
+          projectTargetDate: '2026-05-20',
+          externalProjects: [
+            {
+              id: 'proj-2',
+              name: 'Controls',
+              startDate: '2026-05-02',
+              targetDate: '2026-05-18',
+              milestones: [{ id: 'ms-ext-1', name: 'PLC Freeze', targetDate: '2026-05-11' }],
+            },
+          ],
+          loading: false,
+          error: '',
+          dayWidth: 30,
+          onCreateRelation: vi.fn().mockResolvedValue(undefined),
+        }),
+      ),
     );
 
     const summaryBarMatch = html.match(/<div[^>]*data-project-summary-bar="proj-1"[^>]*>/);
@@ -628,29 +730,35 @@ describe('GanttChart dependency columns and connection dots', () => {
 
   it('renders both blockedBy and blocks connection dots on editable task bars and omits them in read-only mode', () => {
     const editableHtml = renderToStaticMarkup(
-      createElement(GanttChart, {
-        tasks: [makeTask({ id: 'ENG-1', uuid: 'uuid-1' })],
-        unscheduledTasks: [],
-        milestones: [],
-        loading: false,
-        error: '',
-        dayWidth: 30,
-        onCreateRelation: vi.fn().mockResolvedValue(undefined),
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          tasks: [makeTask({ id: 'ENG-1', uuid: 'uuid-1' })],
+          unscheduledTasks: [],
+          milestones: [],
+          loading: false,
+          error: '',
+          dayWidth: 30,
+          onCreateRelation: vi.fn().mockResolvedValue(undefined),
+        }),
+      ),
     );
 
     expect(editableHtml).toContain('data-connect-dot="blockedBy"');
     expect(editableHtml).toContain('data-connect-dot="blocks"');
 
     const readOnlyHtml = renderToStaticMarkup(
-      createElement(GanttChart, {
-        tasks: [makeTask({ id: 'ENG-1', uuid: 'uuid-1' })],
-        unscheduledTasks: [],
-        milestones: [],
-        loading: false,
-        error: '',
-        dayWidth: 30,
-      }),
+      createElement(
+        GanttChart,
+        withRows({
+          tasks: [makeTask({ id: 'ENG-1', uuid: 'uuid-1' })],
+          unscheduledTasks: [],
+          milestones: [],
+          loading: false,
+          error: '',
+          dayWidth: 30,
+        }),
+      ),
     );
 
     expect(readOnlyHtml).not.toContain('data-connect-dot="blockedBy"');

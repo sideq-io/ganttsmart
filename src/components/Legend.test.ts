@@ -30,12 +30,11 @@ describe('Legend', () => {
     expect(html).toContain('bg-accent/20');
   });
 
-  it('supports popover variant with section headings', () => {
-    const popoverHtml = renderToStaticMarkup(createElement(Legend, { variant: 'popover' }));
-    expect(popoverHtml).toContain('Schedule states');
-    expect(popoverHtml).toContain('Dependencies');
-    expect(popoverHtml).toContain('Milestone');
-    expect(popoverHtml).toContain('Schedule conflict');
-    expect(popoverHtml).toContain('Cross-project');
+  it('renders section headings for schedule states and dependencies', () => {
+    expect(html).toContain('Schedule states');
+    expect(html).toContain('Dependencies');
+    expect(html).toContain('Milestone');
+    expect(html).toContain('Schedule conflict');
+    expect(html).toContain('Cross-project');
   });
 });

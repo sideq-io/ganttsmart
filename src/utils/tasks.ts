@@ -1,5 +1,4 @@
 import type { Filters, Task } from '@/types';
-import { isIgnoredTask } from '@/utils/issues';
 
 /** Whether a task is considered completed (statusType 'completed' or has completedAt, excluding canceled). */
 export function isTaskDone(task: Pick<Task, 'statusType' | 'completedAt'>): boolean {
@@ -31,24 +30,6 @@ export function applyCustomOrder(tasks: Task[], customOrder: string[]): Task[] {
     if (bi === undefined) return -1;
     return ai - bi;
   });
-}
-
-/**
- * Merge a primary task list with any legacy `doneTasks` array (e.g. from older shared snapshots),
- * deduplicating by `uuid || id` and sorting into unified order when legacy items are present.
- */
-export function mergeUnifiedTasks(tasks: Task[], doneTasks?: Task[]): Task[] {
-  if (!doneTasks || doneTasks.length === 0) return tasks;
-  const seen = new Set(tasks.map((t) => t.uuid || t.id));
-  const merged = [...tasks];
-  for (const t of doneTasks) {
-    const key = t.uuid || t.id;
-    if (!seen.has(key)) {
-      seen.add(key);
-      merged.push(t);
-    }
-  }
-  return sortTasks(merged);
 }
 
 /** Filter tasks by assignee, status, completed visibility, and search text. */
@@ -101,48 +82,6 @@ export function computeDepViolations(tasks: Task[], today: Date): Map<string, st
   }
 
   return violations;
-}
-
-/** Count unscheduled tasks, excluding ignored (canceled/duplicate) ones, to match the Unscheduled section badge. */
-export function countUnscheduledTasks(tasks: Task[]): number {
-  return tasks.filter((t) => !isIgnoredTask(t)).length;
-}
-
-/** Compute summary KPI counts and date span across a task list. */
-export function computeTaskStats(tasks: Task[]): {
-  active: number;
-  inProgress: number;
-  completed: number;
-  span: number;
-} {
-  let active = 0;
-  let inProgress = 0;
-  let completed = 0;
-  const dates: number[] = [];
-
-  for (const t of tasks) {
-    const done = isTaskDone(t);
-    if (done) {
-      completed++;
-    } else if (t.statusType !== 'canceled') {
-      active++;
-    }
-    if (t.statusType === 'started') {
-      inProgress++;
-    }
-    if (t.startDate) {
-      const d = new Date(t.startDate + 'T00:00:00').getTime();
-      if (!Number.isNaN(d)) dates.push(d);
-    }
-    if (t.due) {
-      const d = new Date(t.due + 'T00:00:00').getTime();
-      if (!Number.isNaN(d)) dates.push(d);
-    }
-  }
-
-  const span = dates.length < 2 ? 0 : Math.max(0, Math.round((Math.max(...dates) - Math.min(...dates)) / 86400000));
-
-  return { active, inProgress, completed, span };
 }
 
 /** Whether search or an assignee/status filter is narrowing the rows (collapsed parents must not hide matches). */
@@ -211,38 +150,6 @@ export function buildTaskHierarchy(tasks: Task[]): TaskHierarchy {
   }
 
   return { tasks: parentById.size === 0 ? tasks : grouped, depthById, parentById, childIdsById };
-}
-
-/** Group sub-issues under their parents. See {@link buildTaskHierarchy}. */
-export function groupSubtasksUnderParents(tasks: Task[]): Task[] {
-  return buildTaskHierarchy(tasks).tasks;
-}
-
-export interface VisibleHierarchy {
-  /** Rows to render: the grouped tasks minus everything under a collapsed parent */
-  rows: Task[];
-  /** Hidden task id → id of the outermost collapsed ancestor whose row stands in for it */
-  hiddenInto: Map<string, string>;
-}
-
-/** Hide the descendants of every collapsed parent. Collapsed ids that are not parents here are ignored. */
-export function applyCollapsedParents(hierarchy: TaskHierarchy, collapsed: ReadonlySet<string>): VisibleHierarchy {
-  const hiddenInto = new Map<string, string>();
-  if (collapsed.size === 0) return { rows: hierarchy.tasks, hiddenInto };
-
-  const rows: Task[] = [];
-  for (const task of hierarchy.tasks) {
-    const parent = hierarchy.parentById.get(task.id);
-    if (parent) {
-      const standIn = hiddenInto.get(parent) ?? (collapsed.has(parent) ? parent : undefined);
-      if (standIn) {
-        hiddenInto.set(task.id, standIn);
-        continue;
-      }
-    }
-    rows.push(task);
-  }
-  return { rows, hiddenInto };
 }
 
 /**

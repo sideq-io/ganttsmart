@@ -16,7 +16,6 @@ import {
   getDetailPanelAllInitiatives,
   getDetailPanelAllProjects,
   getDetailPanelAllTasks,
-  getDetailPanelBaselines,
   getDetailPanelDaysOff,
   getDetailPanelExternalEditState,
   getDetailPanelInitiative,
@@ -363,52 +362,6 @@ export default function DetailPanel() {
                   );
                 })()}
             </div>
-
-            {/* Baseline drift */}
-            {(() => {
-              if (currentTask.isExternal) return null;
-              const bl = getDetailPanelBaselines().get(currentTask.id);
-              if (!bl) return null;
-              const actualDue = new Date(currentTask.due + 'T00:00:00');
-              const plannedDue = new Date(bl.planned_due + 'T00:00:00');
-              const dueDrift = Math.round((actualDue.getTime() - plannedDue.getTime()) / 86400000);
-              const actualStart = currentTask.startDate ? new Date(currentTask.startDate + 'T00:00:00') : null;
-              const plannedStart = bl.planned_start ? new Date(bl.planned_start + 'T00:00:00') : null;
-              const startDrift =
-                actualStart && plannedStart
-                  ? Math.round((actualStart.getTime() - plannedStart.getTime()) / 86400000)
-                  : null;
-              if (dueDrift === 0 && (startDrift === null || startDrift === 0)) return null;
-              return (
-                <div className="mt-3 p-2.5 rounded-lg bg-bg-primary border border-border-primary">
-                  <div className="text-[10px] font-medium text-text-muted mb-1.5">Baseline Drift</div>
-                  {startDrift !== null && startDrift !== 0 && (
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-text-muted">Start</span>
-                      <span style={{ color: startDrift > 0 ? 'var(--color-high)' : 'var(--color-accent)' }}>
-                        {formatDateShort(bl.planned_start!)} → {formatDateShort(currentTask.startDate!)}
-                        <span className="ml-1 font-semibold">
-                          ({startDrift > 0 ? '+' : ''}
-                          {startDrift}d)
-                        </span>
-                      </span>
-                    </div>
-                  )}
-                  {dueDrift !== 0 && (
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-text-muted">Due</span>
-                      <span style={{ color: dueDrift > 0 ? 'var(--color-high)' : 'var(--color-accent)' }}>
-                        {formatDateShort(bl.planned_due)} → {formatDateShort(currentTask.due)}
-                        <span className="ml-1 font-semibold">
-                          ({dueDrift > 0 ? '+' : ''}
-                          {dueDrift}d)
-                        </span>
-                      </span>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
           </div>
 
           {/* Progress */}

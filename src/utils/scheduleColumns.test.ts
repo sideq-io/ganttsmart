@@ -12,12 +12,7 @@ import {
   saveVisibleColumns,
   totalColumnWidth,
   computeStickyColumnOffsets,
-  visibleColumnsForViewport,
-  columnWidthsForViewport,
-  NARROW_COLUMNS,
-  NARROW_COLUMN_WIDTHS,
   MAX_FROZEN_WIDTH_RATIO,
-  MOBILE_BREAKPOINT,
   reconcileFiltersWithVisibleColumns,
   type ColumnKey,
 } from './scheduleColumns';
@@ -38,10 +33,6 @@ describe('column definitions', () => {
 
   it('defaults to ID, task, assignee, status and due date', () => {
     expect(DEFAULT_VISIBLE_COLUMNS).toEqual(['id', 'task', 'assignee', 'status', 'due']);
-  });
-
-  it('keeps NARROW_COLUMNS as ID and task only', () => {
-    expect(NARROW_COLUMNS).toEqual(['id', 'task']);
   });
 
   it('places the ID column before the task column', () => {
@@ -330,81 +321,6 @@ describe('totalColumnWidth', () => {
   });
 });
 
-describe('narrow screens', () => {
-  const selected: ColumnKey[] = ['id', 'task', 'assignee', 'status', 'start', 'due', 'priority'];
-
-  // Tests run in the node environment, so stand in a minimal in-memory Storage
-  function stubStore(initial: Record<string, string> = {}) {
-    const store = new Map<string, string>(Object.entries(initial));
-    vi.stubGlobal('localStorage', {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => void store.set(k, v),
-    });
-    return store;
-  }
-  afterEach(() => vi.unstubAllGlobals());
-
-  it('shows only ID and Issue below the mobile breakpoint', () => {
-    expect(visibleColumnsForViewport(selected, { viewportWidth: MOBILE_BREAKPOINT - 1 })).toEqual(['id', 'task']);
-    expect(visibleColumnsForViewport(selected, { viewportWidth: 375 })).toEqual(NARROW_COLUMNS);
-    expect(visibleColumnsForViewport(selected, { isNarrow: true })).toEqual(['id', 'task']);
-  });
-
-  it('keeps ID on screen even when it was hidden from the saved selection', () => {
-    expect(visibleColumnsForViewport(['task', 'due'], { viewportWidth: 375 })).toEqual(['id', 'task']);
-  });
-
-  it('shows the full saved selection at and above the mobile breakpoint', () => {
-    expect(visibleColumnsForViewport(selected, { viewportWidth: MOBILE_BREAKPOINT })).toEqual(selected);
-    expect(visibleColumnsForViewport(selected, { viewportWidth: 1920 })).toEqual(selected);
-    expect(visibleColumnsForViewport(selected)).toEqual(selected);
-  });
-
-  // That none of this writes to storage is proved by the E2E freeze test, which checks that
-  // gantt_columns and gantt_column_widths stay unset across a 375px -> 1280px round trip
-  it('widening restores the full saved selection and widths', () => {
-    const stored = ['id', 'task', 'assignee', 'status', 'start', 'due', 'priority'] as ColumnKey[];
-    const savedWidths = { ...DEFAULT_COLUMN_WIDTHS, task: 350 };
-
-    expect(visibleColumnsForViewport(stored, { viewportWidth: 375 })).toEqual(['id', 'task']);
-    expect(columnWidthsForViewport(savedWidths, { viewportWidth: 375 }).task).toBe(NARROW_COLUMN_WIDTHS.task);
-    expect(visibleColumnsForViewport(stored, { viewportWidth: 1280 })).toEqual(stored);
-    expect(columnWidthsForViewport(savedWidths, { viewportWidth: 1280 }).task).toBe(350);
-    // The inputs are left as they were
-    expect(stored).toEqual(selected);
-    expect(savedWidths.task).toBe(350);
-  });
-
-  it('does not interact with the migration: a narrow first load still adds ID to storage', () => {
-    const store = stubStore({ gantt_columns: JSON.stringify(['task', 'due']) });
-    const stored = loadVisibleColumns();
-    expect(visibleColumnsForViewport(stored, { viewportWidth: 375 })).toEqual(['id', 'task']);
-    expect(stored).toEqual(['id', 'task', 'due']);
-    expect(store.get('gantt_columns')).toBe('["id","task","due"]');
-    // ...and a later hide of ID is respected on a wide screen
-    saveVisibleColumns(['task', 'due']);
-    expect(visibleColumnsForViewport(loadVisibleColumns(), { viewportWidth: 1280 })).toEqual(['task', 'due']);
-  });
-
-  it('uses slimmer widths that leave room for the timeline on a phone', () => {
-    const widths = columnWidthsForViewport({ ...DEFAULT_COLUMN_WIDTHS, task: 450 }, { viewportWidth: 375 });
-    expect(widths.id).toBe(80);
-    expect(widths.task).toBe(200);
-    expect(widths.assignee).toBe(DEFAULT_COLUMN_WIDTHS.assignee);
-    expect(totalColumnWidth(NARROW_COLUMNS, widths)).toBe(280);
-    expect(375 - totalColumnWidth(NARROW_COLUMNS, widths)).toBeGreaterThanOrEqual(90);
-  });
-
-  it('pins ID and Issue side by side at 375px, past the 65% ratio', () => {
-    const widths = columnWidthsForViewport(DEFAULT_COLUMN_WIDTHS, { viewportWidth: 375 });
-    const result = computeStickyColumnOffsets(NARROW_COLUMNS, widths, { viewportWidth: 375 });
-    // 280px is 75% of 375px, so a ratio rule would have left ID scrolling under Issue
-    expect(280 / 375).toBeGreaterThan(MAX_FROZEN_WIDTH_RATIO);
-    expect(result.offsets).toEqual({ id: 0, task: 80 });
-    expect(result.lastFrozenKey).toBe('task');
-  });
-});
-
 describe('computeStickyColumnOffsets', () => {
   const visible: ColumnKey[] = ['task', 'assignee', 'status', 'due'];
   const widths = { ...DEFAULT_COLUMN_WIDTHS, task: 300, assignee: 128, status: 128, due: 86 };
@@ -429,24 +345,6 @@ describe('computeStickyColumnOffsets', () => {
     expect(result.lastFrozenKey).toBe('due');
   });
 
-  it('freezes ONLY the task column on narrow/mobile viewports (< 768px)', () => {
-    const result = computeStickyColumnOffsets(visible, widths, { viewportWidth: 640 });
-    expect(result.onlyTaskFrozen).toBe(true);
-    expect(result.lastFrozenKey).toBe('task');
-    expect(result.offsets.task).toBe(0);
-    expect(result.offsets.assignee).toBeUndefined();
-    expect(result.offsets.status).toBeUndefined();
-    expect(result.offsets.due).toBeUndefined();
-  });
-
-  it('freezes ONLY the task column when isNarrow is explicitly set', () => {
-    const result = computeStickyColumnOffsets(visible, widths, { isNarrow: true, viewportWidth: 1280 });
-    expect(result.onlyTaskFrozen).toBe(true);
-    expect(result.lastFrozenKey).toBe('task');
-    expect(result.offsets.task).toBe(0);
-    expect(result.offsets.assignee).toBeUndefined();
-  });
-
   it('falls back to freezing only the task column when frozen columns would consume > 65% of viewport', () => {
     // Total width is 642. At viewport 800, 642 / 800 = 80.25% > 65%
     const result = computeStickyColumnOffsets(visible, widths, { viewportWidth: 800 });
@@ -469,7 +367,7 @@ describe('computeStickyColumnOffsets', () => {
       expect(result.lastFrozenKey).toBe('due');
     });
 
-    it('narrow fallback pins ID and task together when they fit', () => {
+    it('ratio fallback pins ID and task together when they fit', () => {
       // 738 / 800 crowds the timeline, but the 396px pair is within 65% of it
       const result = computeStickyColumnOffsets(withId, idWidths, { viewportWidth: 800 });
       expect(result.onlyTaskFrozen).toBe(true);
@@ -477,7 +375,7 @@ describe('computeStickyColumnOffsets', () => {
       expect(result.lastFrozenKey).toBe('task');
     });
 
-    it('narrow fallback pins task alone at left: 0 when ID and task would crowd the timeline', () => {
+    it('ratio fallback pins task alone at left: 0 when ID and task would crowd the timeline', () => {
       // A resized Issue column makes the pair 546px, over 65% of 800
       const result = computeStickyColumnOffsets(withId, { ...idWidths, task: 450 }, { viewportWidth: 800 });
       expect(result.onlyTaskFrozen).toBe(true);
@@ -488,7 +386,6 @@ describe('computeStickyColumnOffsets', () => {
     it('still pins ID and task together when the pair sits exactly on the 65% limit', () => {
       // 396 is exactly 65% of 396 / 0.65 (= 609.23...), so the pair is allowed
       const result = computeStickyColumnOffsets(withId, idWidths, {
-        isNarrow: false,
         viewportWidth: 396 / MAX_FROZEN_WIDTH_RATIO,
       });
       expect(result.onlyTaskFrozen).toBe(true);
@@ -497,7 +394,7 @@ describe('computeStickyColumnOffsets', () => {
 
     it('falls back to task alone when a wider Issue column tips the pair over the limit', () => {
       const viewportWidth = 396 / MAX_FROZEN_WIDTH_RATIO;
-      const result = computeStickyColumnOffsets(withId, { ...idWidths, task: 301 }, { isNarrow: false, viewportWidth });
+      const result = computeStickyColumnOffsets(withId, { ...idWidths, task: 301 }, { viewportWidth });
       expect(result.offsets).toEqual({ task: 0 });
       expect(result.lastFrozenKey).toBe('task');
     });
@@ -515,10 +412,6 @@ describe('computeStickyColumnOffsets', () => {
     expect(result.lastFrozenKey).toBe('priority');
     expect(result.offsets.task).toBe(0);
     expect(result.offsets.priority).toBe(widths.task);
-  });
-
-  it('respects MOBILE_BREAKPOINT constant at 768', () => {
-    expect(MOBILE_BREAKPOINT).toBe(768);
   });
 });
 

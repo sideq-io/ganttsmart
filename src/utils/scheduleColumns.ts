@@ -51,8 +51,7 @@ export const DEFAULT_COLUMN_WIDTHS: ColumnWidths = Object.fromEntries(
   COLUMN_DEFS.map((c) => [c.key, c.defaultWidth]),
 ) as ColumnWidths;
 
-// Per-person display preference, shared by the app and the public shared view.
-// Last write wins across tabs, which is fine for a preference of this kind.
+// Per-person display preference. Last write wins across tabs.
 const VISIBLE_KEY = 'gantt_columns';
 const WIDTHS_KEY = 'gantt_column_widths';
 // One-shot flag: the ID column became a default column, so saved selections from before
@@ -168,46 +167,6 @@ export function totalColumnWidth(visible: ColumnKey[], widths: ColumnWidths): nu
   return visible.reduce((sum, key) => sum + widths[key], 0);
 }
 
-export const MOBILE_BREAKPOINT = 768;
-
-/**
- * The only columns shown below MOBILE_BREAKPOINT, in table order. ID rides along with Issue
- * so the identifier stays visible on a phone, and the rest wait for a wider screen.
- */
-export const NARROW_COLUMNS: ColumnKey[] = ['id', 'task'];
-
-/**
- * Widths used instead of the saved ones below MOBILE_BREAKPOINT, so the pinned pair is 280px:
- * on a 375px phone that leaves about 95px of timeline beside it (40px on a 320px one).
- * ID's 80px still holds a nine-character identifier such as ENG-1234 in its 56px of content,
- * and 200px leaves the Issue title roughly 120px next to the tree gutter.
- */
-export const NARROW_COLUMN_WIDTHS: Partial<ColumnWidths> = { id: 80, task: 200 };
-
-export interface ViewportOptions {
-  isNarrow?: boolean;
-  viewportWidth?: number;
-}
-
-export function resolveIsNarrow(options?: ViewportOptions): boolean {
-  return (
-    options?.isNarrow ?? (options?.viewportWidth !== undefined ? options.viewportWidth < MOBILE_BREAKPOINT : false)
-  );
-}
-
-/**
- * The columns to render. This is a display rule only: the saved selection is left alone,
- * so widening the window brings the full selection straight back.
- */
-export function visibleColumnsForViewport(selected: ColumnKey[], options?: ViewportOptions): ColumnKey[] {
-  return resolveIsNarrow(options) ? [...NARROW_COLUMNS] : selected;
-}
-
-/** The widths to render, with the narrow-screen widths applied. Saved widths are never changed. */
-export function columnWidthsForViewport(widths: ColumnWidths, options?: ViewportOptions): ColumnWidths {
-  return resolveIsNarrow(options) ? { ...widths, ...NARROW_COLUMN_WIDTHS } : widths;
-}
-
 /**
  * Reconciles active filters when schedule columns are hidden or shown.
  * When a column is hidden:
@@ -260,28 +219,21 @@ export interface StickyColumnOffsets {
 
 /**
  * Computes sticky `left` offsets for schedule columns.
- * When the viewport is >= 768px and the columns don't crowd the timeline, all visible
- * columns are pinned with cumulative left offsets.
+ * When the columns don't crowd the timeline, all visible columns are pinned with cumulative left offsets.
  *
- * Otherwise only the columns up to and including 'task' are pinned, so the timeline stays
- * reachable. Below 768px those are always ID and Issue (see NARROW_COLUMNS): they are the
- * only columns shown, so nothing else needs to scroll but the timeline, and pinning the pair
- * regardless of the 65% ratio is what keeps ID from being stranded under Issue. Between 768px
- * and the full freeze, ID and Issue are pinned together only while the pair fits within
- * MAX_FROZEN_WIDTH_RATIO of the viewport. If resized widths push it past that, Issue pins
- * alone at left: 0 and ID scrolls away underneath it, rather than being left stranded in
- * front of it. Issue also pins alone when nothing precedes it (ID hidden).
+ * Otherwise only the columns up to and including 'task' are pinned, so the timeline stays reachable.
+ * ID and Issue are pinned together while the pair fits within MAX_FROZEN_WIDTH_RATIO of the viewport.
+ * If resized widths push it past that, Issue pins alone at left: 0 and ID scrolls away underneath it.
+ * Issue also pins alone when nothing precedes it (ID hidden).
  */
 export function computeStickyColumnOffsets(
   visibleColumns: ColumnKey[],
   colWidths: ColumnWidths,
-  options?: ViewportOptions,
+  options?: { viewportWidth?: number },
 ): StickyColumnOffsets {
-  const isNarrow = resolveIsNarrow(options);
-
   // No limit when the viewport width is unknown
   const frozenLimit = options?.viewportWidth ? options.viewportWidth * MAX_FROZEN_WIDTH_RATIO : Infinity;
-  const onlyTaskFrozen = isNarrow || totalColumnWidth(visibleColumns, colWidths) > frozenLimit;
+  const onlyTaskFrozen = totalColumnWidth(visibleColumns, colWidths) > frozenLimit;
 
   const offsets: Partial<Record<ColumnKey, number>> = {};
 
@@ -290,8 +242,7 @@ export function computeStickyColumnOffsets(
     if (taskIndex >= 0) {
       const leading = visibleColumns.slice(0, taskIndex + 1);
       const leadingWidth = totalColumnWidth(leading, colWidths);
-      const leadingFits = isNarrow || leadingWidth <= frozenLimit;
-      if (taskIndex === 0 || !leadingFits) {
+      if (taskIndex === 0 || leadingWidth > frozenLimit) {
         offsets.task = 0;
       } else {
         let left = 0;

@@ -190,13 +190,6 @@ describe('Cache-Control headers', () => {
     expect(res.headers.get('Cache-Control')).toBe('no-store');
   });
 
-  it('sets no-store on /api/history/baselines', async () => {
-    const { app } = setup();
-    const res = await app.request('/api/history/baselines?projectId=proj-1', { headers: asAlice });
-    expect(res.status).toBe(200);
-    expect(res.headers.get('Cache-Control')).toBe('no-store');
-  });
-
   it('sets no-store on /api/days-off', async () => {
     const { app } = setup();
     const res = await app.request('/api/days-off', { headers: asAlice });

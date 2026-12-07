@@ -1,12 +1,5 @@
 import { expect, test } from '@playwright/test';
-import {
-  blockFonts,
-  createScheduleMock,
-  dismissToasts as dismissToastsHelper,
-  isoOffsetDays,
-  startTagOffsetDays,
-  trackErrors,
-} from './helpers/index.js';
+import { blockFonts, createScheduleMock, isoOffsetDays, startTagOffsetDays, trackErrors } from './helpers/index.js';
 
 let defaultScheduleMock = createScheduleMock();
 
@@ -233,42 +226,6 @@ test.describe('GanttSmart GCP app', () => {
     await expect(exportButton).toHaveCount(0);
     await expect(accountButton).toBeFocused();
 
-    // Mobile viewport (375px): expandable inline submenu stays completely inside viewport without horizontal overflow
-    await page.setViewportSize({ width: 375, height: 812 });
-    await accountButton.click();
-    const mobileExportButton = page.getByRole('button', { name: 'Export', exact: true });
-    await expect(mobileExportButton).toBeVisible();
-    await mobileExportButton.click();
-    await expect(mobileExportButton).toHaveAttribute('aria-expanded', 'true');
-
-    const mobileSubmenu = page.getByRole('group', { name: 'Export options' });
-    await expect(mobileSubmenu).toBeVisible();
-    await expect(mobileSubmenu.getByRole('button', { name: 'Export as PNG' })).toBeVisible();
-    await expect(mobileSubmenu.getByRole('button', { name: 'Export as PDF' })).toBeVisible();
-    await expect(mobileSubmenu.getByRole('button', { name: 'Print' })).toBeVisible();
-
-    const mobileExportBtnBox = (await mobileExportButton.boundingBox())!;
-    const mobileSubmenuBox = (await mobileSubmenu.boundingBox())!;
-    expect(mobileSubmenuBox.x).toBeGreaterThanOrEqual(0);
-    expect(mobileSubmenuBox.x + mobileSubmenuBox.width).toBeLessThanOrEqual(375);
-    expect(mobileSubmenuBox.y).toBeGreaterThanOrEqual(mobileExportBtnBox.y + mobileExportBtnBox.height - 1);
-
-    const docOverflow = await page.evaluate(
-      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
-    );
-    expect(docOverflow).toBe(true);
-
-    // Escape closes submenu first, then account menu on mobile too, returning focus to Account button
-    await page.keyboard.press('Escape');
-    await expect(mobileExportButton).toHaveAttribute('aria-expanded', 'false');
-    await expect(mobileExportButton).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(mobileExportButton).toHaveCount(0);
-    await expect(accountButton).toBeFocused();
-
-    // Restore desktop viewport for remaining checks
-    await page.setViewportSize({ width: 1280, height: 800 });
-
     // Search filters task bars
     const search = page.getByPlaceholder('Search tasks…');
     await search.fill('manifold');
@@ -286,12 +243,6 @@ test.describe('GanttSmart GCP app', () => {
     await page.getByRole('option', { name: /Nate Jones/ }).click();
     await expect(page.locator('[data-task-bar="ENG-102"]')).toBeVisible();
     await expect(page.locator('[data-task-bar="ENG-101"]')).toHaveCount(0);
-    await expect(
-      page
-        .locator('div')
-        .filter({ hasText: /^1Active$/ })
-        .first(),
-    ).toBeVisible();
     await expect(page.locator('th[data-column-key="assignee"]')).toHaveAttribute('data-filter-active', 'true');
 
     // Active chips row displays the active filter and "Clear all" clears it
@@ -299,12 +250,6 @@ test.describe('GanttSmart GCP app', () => {
     await expect(clearAll).toBeVisible();
     await clearAll.click({ timeout: 5000 });
     await expect(page.locator('[data-task-bar="ENG-101"]')).toBeVisible();
-    await expect(
-      page
-        .locator('div')
-        .filter({ hasText: /^2Active$/ })
-        .first(),
-    ).toBeVisible();
     await expect(page.locator('th[data-column-key="assignee"]')).not.toHaveAttribute('data-filter-active', 'true');
 
     // Reopen and verify Escape returns focus to the trigger and closes the popover
@@ -635,23 +580,7 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.locator('[data-task-bar="ENG-101"]')).toBeVisible();
     await unscheduledToggle.click();
     await expect(page.getByText('Unscheduled active task')).toBeVisible();
-
-    // Summary row counts only the active unscheduled issue, matching the Unscheduled section badge
-    await expect(
-      page
-        .locator('div')
-        .filter({ hasText: /^1Unscheduled$/ })
-        .first(),
-    ).toBeVisible();
     await expect(page.getByRole('button', { name: /Unscheduled\s*1\s*issue\s*0\s*milestones\s*—/ })).toBeVisible();
-
-    // Summary cards reflect only the 2 active scheduled tasks
-    await expect(
-      page
-        .locator('div')
-        .filter({ hasText: /^2Active$/ })
-        .first(),
-    ).toBeVisible();
 
     // Status filter, inside the Status column header, excludes Duplicate / Rejected
     const statusFilterTrigger = page.getByTestId('column-filter-status');
@@ -675,7 +604,7 @@ test.describe('GanttSmart GCP app', () => {
     expect(errors).toEqual([]);
   });
 
-  test('shows only the Unscheduled summary card when no scheduled issues exist', async ({ page }) => {
+  test('shows only unscheduled items when no scheduled issues exist', async ({ page }) => {
     const errors = trackErrors(page);
 
     await page.addInitScript(() => {
@@ -813,17 +742,6 @@ test.describe('GanttSmart GCP app', () => {
     // Schedule table and export target are omitted when no tasks are scheduled
     await expect(page.locator('#gantt-export-target')).toHaveCount(0);
     await expect(page.locator('thead')).toHaveCount(0);
-
-    // The summary row shows just the ignored-filtered Unscheduled count, with no misleading zeroed scheduled cards
-    await expect(
-      page
-        .locator('div')
-        .filter({ hasText: /^2Unscheduled$/ })
-        .first(),
-    ).toBeVisible();
-    await expect(page.locator('div').filter({ hasText: /^0Active$/ })).toHaveCount(0);
-    await expect(page.getByText('Total Span', { exact: true })).toHaveCount(0);
-    await expect(page.getByText('In Progress', { exact: true })).toHaveCount(0);
 
     expect(errors).toEqual([]);
   });
@@ -1164,22 +1082,6 @@ test.describe('GanttSmart GCP app', () => {
     await expect(doneBar).toHaveClass(/\bbar-done\b/);
     await expect(doneBar).toContainText('✓ Done');
 
-    // StatsRow reflects unified counts (2 active, 1 completed)
-    await expect(
-      page
-        .locator('div')
-        .filter({ hasText: /^2Active$/ })
-        .first(),
-    ).toBeVisible();
-    const completedStat = page
-      .locator('div')
-      .filter({ hasText: /^1Completed$/ })
-      .first();
-    await expect(completedStat).toBeVisible();
-
-    // No unscheduled issues, so the summary row has no Unscheduled card
-    await expect(page.getByText('Unscheduled', { exact: true })).toHaveCount(0);
-
     // Dependency arrow renders between completed blocker ENG-100 and active ENG-101 with neutral dark-theme stroke
     const arrow = exportTarget.locator('svg path[marker-end="url(#dep-arrow)"]');
     await expect(arrow).toHaveCount(1);
@@ -1315,12 +1217,6 @@ test.describe('GanttSmart GCP app', () => {
     await expect(completedToggle).toHaveAttribute('aria-pressed', 'false');
     await expect(page.locator('[data-task-bar="ENG-100"]')).toHaveCount(0);
     await expect(page.locator('[data-task-bar="ENG-101"]')).toBeVisible();
-    await expect(
-      page
-        .locator('div')
-        .filter({ hasText: /^0Completed$/ })
-        .first(),
-    ).toBeVisible();
     await expect(page.getByText('Completed hidden')).toBeVisible();
 
     // The Status header surfaces the active filter indicator
@@ -1328,12 +1224,6 @@ test.describe('GanttSmart GCP app', () => {
 
     await completedToggle.click();
     await expect(page.locator('[data-task-bar="ENG-100"]')).toBeVisible();
-    await expect(
-      page
-        .locator('div')
-        .filter({ hasText: /^1Completed$/ })
-        .first(),
-    ).toBeVisible();
     await expect(page.getByText('Completed hidden')).toHaveCount(0);
 
     // Escape closes the popover and the bar no longer offers a grouping control
@@ -1364,32 +1254,6 @@ test.describe('GanttSmart GCP app', () => {
         contentType: 'application/json',
         body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
       });
-    });
-
-    await page.route('**/api/history/baselines*', async (route) => {
-      const req = route.request();
-      if (req.method() === 'GET') {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            baselines: [
-              {
-                issue_id: 'ENG-303',
-                planned_start: isoOffsetDays(-6),
-                planned_due: isoOffsetDays(1),
-              },
-              {
-                issue_id: 'ENG-301',
-                planned_start: isoOffsetDays(-10),
-                planned_due: isoOffsetDays(-4),
-              },
-            ],
-          }),
-        });
-        return;
-      }
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
     });
 
     // Priorities are deliberately mismatched with the states, so any priority colour would show
@@ -1502,44 +1366,6 @@ test.describe('GanttSmart GCP app', () => {
     expect(new Set(backgrounds).size).toBe(4);
     // ...and the in-progress blue stays clear of the accent purple used for selection
     expect(backgrounds[1]).not.toContain('rgb(94, 106, 210)');
-
-    // Baseline ghost overlay: visible over the amber late-start bar (ENG-303) and overdue red bar (ENG-301)
-    const ghostAmber = page.locator('[data-baseline-bar="ENG-303"]');
-    const ghostRed = page.locator('[data-baseline-bar="ENG-301"]');
-    await expect(ghostAmber).toBeVisible();
-    await expect(ghostAmber).toHaveClass(/\bbaseline-ghost-bar\b/);
-    await expect(ghostRed).toBeVisible();
-    await expect(ghostRed).toHaveClass(/\bbaseline-ghost-bar\b/);
-
-    const darkGhostStyle = await ghostAmber.evaluate((el) => {
-      const s = getComputedStyle(el);
-      return {
-        borderStyle: s.borderStyle,
-        borderColor: s.borderColor,
-        borderWidth: s.borderWidth,
-        filter: s.filter,
-      };
-    });
-    expect(darkGhostStyle.borderStyle).toBe('dashed');
-    expect(darkGhostStyle.borderWidth).toBe('2px');
-    // Dark theme: crisp neutral border (text-primary #f7f8f8) and dark contrast halo
-    expect(darkGhostStyle.borderColor).toBe('rgb(247, 248, 248)');
-    expect(darkGhostStyle.filter).toContain('rgba(0, 0, 0');
-
-    // In light theme, the ghost border inverts to dark neutral (#1b1d22) and halo to light
-    await page.evaluate(() => {
-      document.documentElement.classList.remove('dark');
-      document.documentElement.classList.add('light');
-    });
-    const lightGhostStyle = await ghostAmber.evaluate((el) => {
-      const s = getComputedStyle(el);
-      return {
-        borderColor: s.borderColor,
-        filter: s.filter,
-      };
-    });
-    expect(lightGhostStyle.borderColor).toBe('rgb(27, 29, 34)');
-    expect(lightGhostStyle.filter).toContain('rgba(255, 255, 255');
 
     expect(errors).toEqual([]);
   });
@@ -2002,7 +1828,7 @@ test.describe('GanttSmart GCP app', () => {
     expect(errors).toEqual([]);
   });
 
-  test('freezes visible schedule columns on desktop and only ID and Issue on mobile during horizontal scroll', async ({
+  test('freezes visible schedule columns on desktop and falls back to ID and Issue at 800px during horizontal scroll', async ({
     page,
   }) => {
     const errors = trackErrors(page);
@@ -2199,439 +2025,6 @@ test.describe('GanttSmart GCP app', () => {
     const idMidBox = (await page.locator('th[data-column-key="id"]').boundingBox())!;
     const taskMidBox = (await page.locator('th[data-column-key="task"]').boundingBox())!;
     expect(taskMidBox.x).toBeCloseTo(idMidBox.x + idMidBox.width, 1);
-
-    // 3. Below the 768px breakpoint only ID and Issue render, slimmed so both fit beside the timeline
-    await page.setViewportSize({ width: 375, height: 800 });
-    await expect(page.locator('#gantt-export-target thead th[data-column-key]')).toHaveCount(2);
-    await expect(page.locator('tr[data-task-id="ENG-101"] td[data-column-key]')).toHaveCount(2);
-    for (const col of ['assignee', 'status', 'due']) {
-      await expect(page.locator(`th[data-column-key="${col}"]`)).toHaveCount(0);
-      await expect(page.locator(`tr[data-task-id="ENG-101"] td[data-column-key="${col}"]`)).toHaveCount(0);
-    }
-    await expect(page.locator('th[data-column-key="id"]')).toHaveAttribute('data-frozen', 'true');
-    await expect(page.locator('th[data-column-key="task"]')).toHaveAttribute('data-frozen', 'true');
-    // ID has its own column, so the Issue cell does not repeat it; status, now column-less, shows inline
-    const mobileRow = page.locator('tr[data-task-id="ENG-101"]');
-    await expect(mobileRow.locator('td[data-column-key="id"]')).toContainText('ENG-101');
-    await expect(mobileRow.locator('td[data-column-key="task"] a')).toHaveCount(0);
-    await expect(mobileRow.locator('td[data-column-key="task"] [data-status-bubble="ENG-101"]')).toBeVisible();
-
-    const containerBox = (await scrollContainer.boundingBox())!;
-    const idMobileBefore = (await page.locator('th[data-column-key="id"]').boundingBox())!;
-    const taskMobileBefore = (await page.locator('th[data-column-key="task"]').boundingBox())!;
-    expect(idMobileBefore.x).toBeCloseTo(containerBox.x, 1);
-    expect(idMobileBefore.width).toBeCloseTo(80, 0);
-    expect(taskMobileBefore.x).toBeCloseTo(idMobileBefore.x + idMobileBefore.width, 1);
-    expect(taskMobileBefore.width).toBeCloseTo(200, 0);
-    // Both pinned columns sit fully inside the viewport, with room left for the timeline
-    expect(taskMobileBefore.x + taskMobileBefore.width).toBeLessThanOrEqual(containerBox.x + containerBox.width - 80);
-
-    // The row's accent border sits on the leftmost cell, which is now ID
-    await expect(mobileRow.locator('td[data-column-key="id"]')).toHaveCSS('border-left-width', '2px');
-    await expect(mobileRow.locator('td[data-column-key="task"]')).toHaveCSS('border-left-width', '0px');
-
-    // The timeline starts right after the pinned pair and is already in view
-    const timelineBox = (await mobileRow.locator('[data-timeline-background]').boundingBox())!;
-    expect(timelineBox.x).toBeCloseTo(taskMobileBefore.x + taskMobileBefore.width, 0);
-    const probeX = timelineBox.x + 30;
-    const probeInTimeline = await page.evaluate(
-      ({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-timeline-background]'),
-      { x: probeX, y: timelineBox.y + timelineBox.height / 2 },
-    );
-    expect(probeInTimeline).toBe(true);
-
-    // The picker explains the restriction once, and its checkboxes can't be changed from here
-    await page.getByRole('button', { name: 'Choose columns' }).click();
-    const narrowPicker = page.getByRole('group', { name: 'Columns' });
-    await expect(narrowPicker).toContainText('Only ID and Issue are shown on narrow screens');
-    await expect(narrowPicker.getByRole('checkbox', { name: 'Assignee' })).toBeChecked();
-    for (const label of ['Issue ID', 'Assignee', 'Status', 'Due date', 'Priority']) {
-      await expect(narrowPicker.getByRole('checkbox', { name: label })).toBeDisabled();
-    }
-    await page.keyboard.press('Escape');
-    await expect(narrowPicker).toHaveCount(0);
-
-    // Scrolling reaches further into the timeline while ID and Issue stay pinned, with Issue still beside ID
-    await scrollContainer.evaluate((el) => {
-      el.scrollLeft = 180;
-    });
-    await expect.poll(async () => scrollContainer.evaluate((el) => el.scrollLeft)).toBe(180);
-    const idMobileAfter = (await page.locator('th[data-column-key="id"]').boundingBox())!;
-    const taskMobileAfter = (await page.locator('th[data-column-key="task"]').boundingBox())!;
-    const timelineAfter = (await mobileRow.locator('[data-timeline-background]').boundingBox())!;
-    expect(idMobileAfter.x).toBeCloseTo(idMobileBefore.x, 1);
-    expect(taskMobileAfter.x).toBeCloseTo(taskMobileBefore.x, 1);
-    expect(timelineAfter.x).toBeCloseTo(timelineBox.x - 180, 1);
-    const coveredByTask = await page.evaluate(
-      ({ x, y }) => !!document.elementFromPoint(x, y)?.closest('td[data-column-key="task"]'),
-      { x: taskMobileAfter.x + taskMobileAfter.width - 10, y: timelineBox.y + timelineBox.height / 2 },
-    );
-    expect(coveredByTask).toBe(true);
-
-    // 4. Narrow display is not a saved change: widening restores the full set and storage is untouched
-    expect(await page.evaluate(() => localStorage.getItem('gantt_columns'))).toBeNull();
-    expect(await page.evaluate(() => localStorage.getItem('gantt_column_widths'))).toBeNull();
-    await page.setViewportSize({ width: 1280, height: 800 });
-    for (const col of ['id', 'task', 'assignee', 'status', 'due']) {
-      await expect(page.locator(`th[data-column-key="${col}"]`)).toHaveAttribute('data-frozen', 'true');
-    }
-    expect((await page.locator('th[data-column-key="task"]').boundingBox())!.width).toBeCloseTo(300, 0);
-    expect(await page.evaluate(() => localStorage.getItem('gantt_columns'))).toBeNull();
-    expect(await page.evaluate(() => localStorage.getItem('gantt_column_widths'))).toBeNull();
-
-    expect(errors).toEqual([]);
-  });
-
-  test('keeps the status dot and warning icon inside the narrow Issue cell at the deepest indent', async ({ page }) => {
-    const errors = trackErrors(page);
-    const stateUpdates: string[] = [];
-
-    await page.addInitScript(() => {
-      localStorage.setItem('gantt_onboarding_done', '1');
-      localStorage.setItem('gantt_theme', 'dark');
-      localStorage.setItem('linear_selected_project', 'proj-1');
-    });
-    await page.route('**/api/me', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
-      }),
-    );
-
-    const issue = (n: number, title: string, dueInDays: number, startInDays: number, parent: number | null) => ({
-      id: `uuid-${n}`,
-      identifier: `LOC-${n}`,
-      title,
-      description: `${startTagOffsetDays(startInDays)}\nDetails`,
-      dueDate: isoOffsetDays(dueInDays),
-      url: `https://linear.app/bluecoreenergy/issue/LOC-${n}`,
-      priority: 2,
-      state: { name: 'Todo', type: 'unstarted' },
-      createdAt: '2026-01-01T00:00:00Z',
-      completedAt: null,
-      canceledAt: null,
-      assignee: { name: 'Andrew Phillips' },
-      team: { id: 'team-1' },
-      projectMilestone: null,
-      parent: parent === null ? null : { id: `uuid-${parent}`, identifier: `LOC-${parent}` },
-    });
-    const childRef = (n: number) => ({
-      id: `uuid-${n}`,
-      completedAt: null,
-      state: { name: 'Todo', type: 'unstarted' },
-    });
-    // Both ends of the longest-named project badge: a long project name makes the external badge as wide as it can get
-    const externalIssue = {
-      id: 'uuid-ctrl-42',
-      identifier: 'CTRL-42',
-      title: 'Wire PLC cabinet',
-      description: `${startTagOffsetDays(-3)}\nPLC cabinet wiring`,
-      dueDate: isoOffsetDays(6),
-      url: 'https://linear.app/bluecoreenergy/issue/CTRL-42',
-      priority: 1,
-      completedAt: null,
-      canceledAt: null,
-      state: { name: 'In Progress', type: 'started' },
-      assignee: { name: 'Carol Vance' },
-      team: { id: 'team-ctrl' },
-      project: { id: 'proj-2', name: 'Controls and Instrumentation Rollout', targetDate: isoOffsetDays(20) },
-    };
-
-    // A two-letter title beside that same long project name: the title's natural width is tiny
-    const shortExternalIssue = { ...externalIssue, id: 'uuid-ctrl-43', identifier: 'CTRL-43', title: 'QA' };
-
-    await page.route('**/api/linear/graphql', async (route) => {
-      const payload = route.request().postDataJSON() as {
-        query?: string;
-        variables?: Record<string, unknown>;
-      } | null;
-      if (await defaultScheduleMock.handle(route, payload)) return;
-      const query = payload?.query ?? '';
-      const respond = (data: unknown) =>
-        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data }) });
-
-      if (query.includes('projects(')) {
-        return respond({
-          projects: {
-            nodes: [
-              { id: 'proj-1', name: 'Local' },
-              { id: 'proj-2', name: 'Controls and Instrumentation Rollout' },
-            ],
-          },
-        });
-      }
-      if (query.includes('externalLinks')) {
-        return respond({
-          project: { url: 'https://linear.app/bluecoreenergy/project/demo', externalLinks: { nodes: [] } },
-        });
-      }
-      if (query.includes('project(id:')) {
-        return respond({
-          project: {
-            name: 'Local',
-            startDate: isoOffsetDays(-5),
-            targetDate: isoOffsetDays(40),
-            projectMilestones: { nodes: [] },
-            issues: {
-              nodes: [
-                issue(300, 'Root', 20, -4, null),
-                issue(301, 'Depth one', 18, -3, 300),
-                issue(302, 'Depth two', 16, -3, 301),
-                issue(303, 'Depth three with a long enough title to truncate', 14, -2, 302),
-                issue(304, 'Depth four with a long enough title to truncate', 13, -2, 303),
-                issue(305, 'Depth five with a long enough title to truncate', 12, -2, 304),
-                issue(306, 'Depth five with a warning and a long title to truncate', 11, -2, 304),
-                issue(307, 'Depth six with a long enough title to truncate', 10, -2, 305),
-                issue(308, 'Depth seven with a warning and a long title to truncate', 9, -2, 307),
-                issue(310, 'Blocker due late', 25, -4, null),
-              ],
-            },
-            doneIssues: { nodes: [] },
-          },
-        });
-      }
-      if (query.includes('relations')) {
-        const relationsOf = (n: number, nodes: unknown[], children: number[]) => ({
-          id: `uuid-${n}`,
-          identifier: `LOC-${n}`,
-          relations: { nodes },
-          children: { nodes: children.map(childRef) },
-        });
-        return respond({
-          issues: {
-            nodes: [
-              relationsOf(300, [], [301]),
-              relationsOf(301, [], [302]),
-              relationsOf(302, [], [303]),
-              // LOC-303 and the external CTRL-42 both start before LOC-310 is due, so both carry a warning
-              relationsOf(303, [{ type: 'blocked_by', relatedIssue: { identifier: 'LOC-310' } }], [304]),
-              // LOC-304 also warns (depth four with a warning); LOC-305 leads into deeper hierarchy
-              relationsOf(304, [{ type: 'blocked_by', relatedIssue: { identifier: 'LOC-310' } }], [305, 306]),
-              relationsOf(305, [], [307]),
-              // LOC-306 is a depth-five sibling that also warns
-              relationsOf(306, [{ type: 'blocked_by', relatedIssue: { identifier: 'LOC-310' } }], []),
-              relationsOf(307, [], [308]),
-              // LOC-308 is depth seven and warns, testing deep indentation fit and status menu reachability
-              relationsOf(308, [{ type: 'blocked_by', relatedIssue: { identifier: 'LOC-310' } }], []),
-              relationsOf(
-                310,
-                [
-                  { type: 'blocks', relatedIssue: { identifier: 'LOC-303' } },
-                  { type: 'blocks', relatedIssue: { identifier: 'LOC-304' } },
-                  { type: 'blocks', relatedIssue: { identifier: 'LOC-306' } },
-                  { type: 'blocks', relatedIssue: { identifier: 'LOC-308' } },
-                  { type: 'blocks', relatedIssue: externalIssue },
-                  { type: 'blocks', relatedIssue: shortExternalIssue },
-                ],
-                [],
-              ),
-            ],
-          },
-        });
-      }
-      if (query.includes('workflowStates')) {
-        return respond({
-          workflowStates: {
-            nodes: [
-              { id: 'st-todo', name: 'Todo', type: 'unstarted', position: 0 },
-              { id: 'st-prog', name: 'In Progress', type: 'started', position: 1 },
-              { id: 'st-done', name: 'Done', type: 'completed', position: 2 },
-            ],
-          },
-        });
-      }
-      if (query.includes('issueUpdate')) {
-        stateUpdates.push(String(payload?.variables?.id ?? ''));
-        return respond({ issueUpdate: { success: true } });
-      }
-      return route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
-    });
-
-    await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto('/app');
-    // Selected level - 1: expand deep issue hierarchy from LOC-300 down to LOC-307
-    for (const parentId of ['LOC-300', 'LOC-301', 'LOC-302', 'LOC-303', 'LOC-304', 'LOC-305', 'LOC-307']) {
-      await page.locator(`[data-collapse-toggle="${parentId}"]`).click();
-    }
-    await expect(page.locator('tr[data-task-id="LOC-303"]')).toBeVisible();
-    await expect(page.locator('tr[data-task-id="LOC-303"]')).toHaveAttribute('data-task-depth', '3');
-    await expect(page.locator('tr[data-task-id="CTRL-42"]')).toHaveAttribute('data-external-task', 'true');
-
-    await expect(page.locator('tr[data-task-id="LOC-304"]')).toHaveAttribute('data-task-depth', '4');
-    await expect(page.locator('tr[data-task-id="LOC-305"]')).toHaveAttribute('data-task-depth', '5');
-    await expect(page.locator('tr[data-task-id="LOC-307"]')).toHaveAttribute('data-task-depth', '6');
-    await expect(page.locator('tr[data-task-id="LOC-308"]')).toHaveAttribute('data-task-depth', '7');
-
-    // The widest lines the Issue cell can hold at 200px: deep indents (3 and 4 with a warning, 5 with just the
-    // dot, which is the only status control on a phone, and depth 7 with a warning) and an external row (always top level)
-    // with its project badge and a warning
-    // `minTitle` is how much of the title must survive.
-    for (const { id, warns, minTitle } of [
-      { id: 'LOC-303', warns: true, minTitle: 16 },
-      { id: 'LOC-304', warns: true, minTitle: 16 },
-      { id: 'LOC-305', warns: false, minTitle: 16 },
-      { id: 'LOC-306', warns: true, minTitle: 10 },
-      { id: 'LOC-307', warns: false, minTitle: 16 },
-      { id: 'LOC-308', warns: true, minTitle: 10 },
-      { id: 'CTRL-42', warns: true, minTitle: 16 },
-      { id: 'CTRL-43', warns: true, minTitle: 16 },
-    ]) {
-      const row = page.locator(`tr[data-task-id="${id}"]`);
-      const cell = row.locator('td[data-column-key="task"]');
-      await expect(cell.locator('span[title^="Starts before"]')).toHaveCount(warns ? 1 : 0);
-      const bubble = cell.locator(`[data-status-bubble="${id}"]`);
-      await expect(bubble).toBeVisible();
-      await bubble.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
-
-      const cellBox = (await cell.boundingBox())!;
-      expect(cellBox.width).toBeCloseTo(200, 0);
-      const metaRow = bubble.locator('xpath=..').locator('xpath=..');
-      const fit = await metaRow.evaluate((el) => ({
-        children: Array.from(el.children).map((c) => c.getBoundingClientRect().right),
-        right: el.getBoundingClientRect().right,
-      }));
-      // Nothing in the metadata line spills past it, and the line stays within the cell. (The dot's 20px hit
-      // area deliberately overhangs its 8px box into the cell padding, so scrollWidth is not a fair measure.)
-      for (const childRight of fit.children) expect(childRight).toBeLessThanOrEqual(fit.right + 0.5);
-      expect(fit.right).toBeLessThanOrEqual(cellBox.x + cellBox.width);
-
-      // The status dot sits fully inside the cell, and is what a click there lands on
-      const dotBox = (await bubble.boundingBox())!;
-      expect(dotBox.x).toBeGreaterThanOrEqual(cellBox.x);
-      expect(dotBox.x + dotBox.width).toBeLessThanOrEqual(cellBox.x + cellBox.width);
-      const hit = await page.evaluate(
-        ({ x, y, id: taskId }) => document.elementFromPoint(x, y)?.closest(`[data-status-bubble="${taskId}"]`) !== null,
-        { x: dotBox.x + dotBox.width / 2, y: dotBox.y + dotBox.height / 2, id },
-      );
-      expect(hit).toBe(true);
-      if (warns) {
-        const warnBox = (await cell.locator('span[title^="Starts before"]').boundingBox())!;
-        expect(warnBox.x + warnBox.width).toBeLessThanOrEqual(dotBox.x);
-      }
-
-      // The title keeps some room: it truncates rather than vanishing, even beside a long project badge
-      const titleBox = (await cell.locator(`[data-task-title="${id}"]`).boundingBox())!;
-      expect(titleBox.width).toBeGreaterThanOrEqual(minTitle);
-      if (id === 'CTRL-43') {
-        // A two-letter title beside the longest project name is shown whole: the badge is capped, so it can't starve it
-        const truncated = await cell
-          .locator(`[data-task-title="${id}"]`)
-          .evaluate((el) => el.scrollWidth > el.clientWidth);
-        expect(truncated).toBe(false);
-      }
-      expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(dotBox.x);
-    }
-
-    // The Issue cell holds only the title and these indicators: no dependency icon or sub-issue count
-    await expect(page.locator('tr[data-task-id="LOC-310"] td[data-column-key="task"] svg[aria-label]')).toHaveCount(0);
-    await expect(page.locator('tr[data-task-id="LOC-300"] td[data-column-key="task"]')).not.toContainText(/\d\/\d/);
-
-    // External rows are grouped under their project header instead of showing an inline project pill
-    await expect(page.locator('tr[data-project-group="proj-2"]')).toContainText('Controls and Instrumentation Rollout');
-    await expect(page.locator('[data-external-project-jump]')).toHaveCount(0);
-
-    // Renaming hides the project badge, warning, and status dot so the input gets all available room,
-    // and they return afterwards.
-    const warning = (id: string) =>
-      page.locator(`tr[data-task-id="${id}"] td[data-column-key="task"] span[title^="Starts before"]`);
-    const renameWidths: Record<string, number> = {};
-    for (const { id, minInput } of [
-      { id: 'LOC-303', minInput: 90 },
-      { id: 'LOC-304', minInput: 80 },
-      { id: 'LOC-305', minInput: 70 },
-      { id: 'LOC-306', minInput: 70 },
-      { id: 'LOC-308', minInput: 60 },
-    ]) {
-      const hasWarning = id !== 'LOC-305';
-      const cell = page.locator(`tr[data-task-id="${id}"] td[data-column-key="task"]`);
-      const cellBox = (await cell.boundingBox())!;
-      await expect(warning(id)).toHaveCount(hasWarning ? 1 : 0);
-      await expect(page.locator(`[data-status-bubble="${id}"]`)).toBeVisible();
-
-      // For LOC-308, open status menu first to verify starting a title edit closes any open menu
-      if (id === 'LOC-308') {
-        await page.locator(`[data-status-bubble="${id}"]`).click();
-        await expect(page.locator(`[data-inline-menu="Status for ${id}"]`)).toBeVisible();
-      }
-
-      await page.locator(`[data-task-title="${id}"]`).dblclick();
-      const input = page.locator('input[data-inline-edit="title"]');
-      await expect(input).toBeFocused();
-
-      if (id === 'LOC-308') {
-        await expect(page.locator(`[data-inline-menu="Status for ${id}"]`)).toHaveCount(0);
-      }
-
-      await expect(warning(id)).toHaveCount(0);
-      // Status dot is hidden during title rename so inline rename gets the remaining room (~60+px even at depth 7)
-      await expect(page.locator(`[data-status-bubble="${id}"]`)).toHaveCount(0);
-      const inputBox = (await input.boundingBox())!;
-      expect(inputBox.width).toBeGreaterThanOrEqual(minInput);
-      expect(inputBox.x + inputBox.width).toBeLessThanOrEqual(cellBox.x + cellBox.width);
-      renameWidths[id] = inputBox.width;
-
-      if (id === 'LOC-306') {
-        // Exercise Enter save
-        await input.fill('Depth five with warning renamed');
-        await page.keyboard.press('Enter');
-        await expect(input).toHaveCount(0);
-        await expect(page.locator(`[data-task-title="${id}"]`)).toHaveText('Depth five with warning renamed');
-      } else {
-        await page.keyboard.press('Escape');
-        await expect(input).toHaveCount(0);
-      }
-
-      await expect(warning(id)).toHaveCount(hasWarning ? 1 : 0);
-      await expect(page.locator(`[data-status-bubble="${id}"]`)).toBeVisible();
-    }
-    // The warning costs a rename nothing: depth five with one gets the same width as depth five without
-    expect(Math.abs(renameWidths['LOC-306'] - renameWidths['LOC-305'])).toBeLessThanOrEqual(1);
-
-    // Saving LOC-306 dispatched an issue update
-    await expect.poll(() => stateUpdates).toEqual(['uuid-306']);
-
-    // Enabling external write mode unlocks inline editing for external rows
-    const editExternalBtn = page.getByRole('button', { name: 'Edit external' });
-    await editExternalBtn.click();
-    await expect(page.getByRole('button', { name: 'Editing external' })).toHaveAttribute('aria-pressed', 'true');
-
-    // Renaming an external row hides its status dot so the input gets the room
-    await expect(page.locator('[data-status-bubble="CTRL-42"]')).toBeVisible();
-    await page.locator('[data-task-title="CTRL-42"]').dblclick();
-    const ctrlInput = page.locator('input[data-inline-edit="title"]');
-    await expect(ctrlInput).toBeFocused();
-    await expect(page.locator('[data-status-bubble="CTRL-42"]')).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    await expect(ctrlInput).toHaveCount(0);
-    await expect(page.locator('[data-status-bubble="CTRL-42"]')).toBeVisible();
-
-    // Lock external editing again
-    await page.getByRole('button', { name: 'Editing external' }).click();
-    await expect(page.getByRole('button', { name: 'Edit external' })).toBeVisible();
-
-    const dismissToasts = () => dismissToastsHelper(page);
-
-    // Changing status via the dot menu works from the deepest rows
-    await dismissToasts();
-    await page.locator('[data-status-bubble="LOC-303"]').click();
-    const menu303 = page.locator('[data-inline-menu="Status for LOC-303"]');
-    await expect(menu303).toBeVisible();
-    await menu303.getByRole('option', { name: 'In Progress' }).click();
-    await expect.poll(() => stateUpdates).toEqual(['uuid-306', 'uuid-303']);
-    await dismissToasts();
-    await page.locator('[data-status-bubble="LOC-305"]').click();
-    const menu305 = page.locator('[data-inline-menu="Status for LOC-305"]');
-    await expect(menu305).toBeVisible();
-    await menu305.getByRole('option', { name: 'Done' }).click();
-    await expect.poll(() => stateUpdates).toEqual(['uuid-306', 'uuid-303', 'uuid-305']);
-    // Deepest row (depth 7 with warning) opens status menu and updates status without toast obstruction
-    await dismissToasts();
-    await page.locator('[data-status-bubble="LOC-308"]').click();
-    const menu308 = page.locator('[data-inline-menu="Status for LOC-308"]');
-    await expect(menu308).toBeVisible();
-    await menu308.getByRole('option', { name: 'In Progress' }).click();
-    await expect.poll(() => stateUpdates).toEqual(['uuid-306', 'uuid-303', 'uuid-305', 'uuid-308']);
 
     expect(errors).toEqual([]);
   });
@@ -2974,137 +2367,6 @@ test.describe('GanttSmart GCP app', () => {
       el.scrollLeft = 150;
     });
     await expect(dialog).toHaveCount(0);
-
-    expect(errors).toEqual([]);
-  });
-
-  test('renders compact mobile Filter menu on narrow viewports (< 768px)', async ({ page }) => {
-    const errors = trackErrors(page);
-
-    await page.addInitScript(() => {
-      localStorage.setItem('gantt_onboarding_done', '1');
-      localStorage.setItem('gantt_theme', 'dark');
-      localStorage.setItem('linear_selected_project', 'proj-1');
-    });
-
-    await page.route('**/api/me', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ email: 'dev@bluecore.energy', linearConnected: true }),
-      });
-    });
-
-    await page.route('**/api/linear/graphql', async (route) => {
-      const payload = route.request().postDataJSON() as { query?: string } | null;
-      const query = payload?.query ?? '';
-      if (await defaultScheduleMock.handle(route, payload)) return;
-
-      if (query.includes('projects(')) {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({ data: { projects: { nodes: [{ id: 'proj-1', name: 'Demo Project' }] } } }),
-        });
-        return;
-      }
-
-      if (query.includes('project(id:')) {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            data: {
-              project: {
-                name: 'Demo Project',
-                startDate: isoOffsetDays(-10),
-                targetDate: isoOffsetDays(20),
-                projectMilestones: { nodes: [] },
-                issues: {
-                  nodes: [
-                    {
-                      id: 'uuid-1',
-                      identifier: 'ENG-101',
-                      title: 'Design valve manifold',
-                      description: `${startTagOffsetDays(-2)}\nManifold details`,
-                      dueDate: isoOffsetDays(5),
-                      url: 'https://linear.app/bluecoreenergy/issue/ENG-101',
-                      priority: 2,
-                      state: { name: 'In Progress', type: 'started' },
-                      createdAt: '2026-01-01T00:00:00Z',
-                      completedAt: null,
-                      assignee: { name: 'Andrew Phillips' },
-                      team: { id: 'team-1' },
-                      projectMilestone: null,
-                    },
-                  ],
-                },
-                doneIssues: { nodes: [] },
-              },
-            },
-          }),
-        });
-        return;
-      }
-
-      if (query.includes('relations')) {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({ data: { issues: { nodes: [] } } }),
-        });
-        return;
-      }
-
-      if (query.includes('workflowStates')) {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            data: {
-              workflowStates: {
-                nodes: [{ id: 'st-1', name: 'In Progress', type: 'started', position: 0 }],
-              },
-            },
-          }),
-        });
-        return;
-      }
-
-      await route.fulfill({ status: 400, body: JSON.stringify({ errors: [{ message: 'Unexpected query' }] }) });
-    });
-
-    // Set narrow mobile viewport
-    await page.setViewportSize({ width: 375, height: 667 });
-    await page.goto('/app');
-    await expect(page.locator('tr[data-task-id="ENG-101"]')).toBeVisible();
-
-    // On narrow screens, optional column headers are hidden (only id and task are shown)
-    await expect(page.locator('th[data-column-key="assignee"]')).toHaveCount(0);
-    await expect(page.locator('th[data-column-key="status"]')).toHaveCount(0);
-    await expect(page.locator('th[data-column-key="due"]')).toHaveCount(0);
-
-    // Compact Filter button is shown in FilterBar
-    const mobileFilterBtn = page.getByTestId('filter-bar').getByRole('button', { name: /^Filter/ });
-    await expect(mobileFilterBtn).toBeVisible();
-
-    await mobileFilterBtn.click();
-    const mobilePanel = page.getByRole('group', { name: 'Filters' });
-    await expect(mobilePanel).toBeVisible();
-
-    // Verify it stays within the 375px mobile viewport bounds
-    const box = (await mobilePanel.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(375);
-
-    // Contains Assignee, Status, Date range, and Completed controls
-    await expect(mobilePanel.getByText('Assignee', { exact: true })).toBeVisible();
-    await expect(mobilePanel.getByText('Status', { exact: true })).toBeVisible();
-    await expect(mobilePanel.getByRole('button', { name: 'Date range', exact: true })).toBeVisible();
-    await expect(mobilePanel.getByRole('button', { name: 'Completed' })).toBeVisible();
-
-    await page.keyboard.press('Escape');
-    await expect(mobilePanel).toHaveCount(0);
 
     expect(errors).toEqual([]);
   });

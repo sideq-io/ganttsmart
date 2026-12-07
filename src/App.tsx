@@ -1,14 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import AuthPage from '@/components/AuthPage';
 import ErrorBoundary from '@/components/ErrorBoundary';
-import KeycloakAuthPage from '@/components/KeycloakAuthPage';
 import FilterBar from '@/components/FilterBar';
 import GanttChart from '@/components/GanttChart';
 import Header from '@/components/Header';
 import LinearConnect from '@/components/LinearConnect';
 import Onboarding from '@/components/Onboarding';
-import StatsRow from '@/components/StatsRow';
 import SessionExpired from '@/components/SessionExpired';
 import ToastContainer from '@/components/Toast';
 import { toastError, toastSuccess } from '@/components/toastStore';
@@ -16,7 +13,6 @@ import {
   closeDetailPanel,
   mountDetailPanelHost,
   openDetailPanel,
-  setBaselinesForPanel,
   setDetailPanelExternalEditState,
   setDetailPanelDaysOff,
   setDetailPanelInitiativeMap,
@@ -32,12 +28,10 @@ import {
   setMilestoneDateHandler,
 } from '@/components/milestonePanelStore';
 import { classifyMilestones } from '@/utils/milestones';
-import { backend } from '@/backend';
 import { fetchViewer } from '@/api/linear';
 import { useAuth } from '@/hooks/useAuth';
 import { useLinearData } from '@/hooks/useLinearData';
 import { useDaysOff } from '@/hooks/useDaysOff';
-import { usePlanningHistory } from '@/hooks/usePlanningHistory';
 import { useTheme } from '@/hooks/useTheme';
 import type {
   GanttRowItem,
@@ -50,12 +44,7 @@ import type {
   Task,
   WorkflowState,
 } from '@/types';
-import {
-  clearPendingOAuthProject,
-  peekPendingOAuthProject,
-  readRequestedScope,
-  syncScopeQueryParam,
-} from '@/utils/projectDeepLink';
+import { readRequestedScope, syncScopeQueryParam } from '@/utils/projectDeepLink';
 import { loadVisibleColumns, type ColumnKey } from '@/utils/scheduleColumns';
 import { hasActiveRowFilters } from '@/utils/tasks';
 
@@ -79,16 +68,7 @@ function GanttView({
 }) {
   const { theme, setTheme } = useTheme();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [initialRequestedScope] = useState(() => {
-    const req = readRequestedScope(searchParams.toString());
-    if (req) return req;
-    const pendingProj = peekPendingOAuthProject();
-    return pendingProj ? { kind: 'project' as const, value: pendingProj } : null;
-  });
-
-  useEffect(() => {
-    clearPendingOAuthProject();
-  }, []);
+  const [initialRequestedScope] = useState(() => readRequestedScope(searchParams.toString()));
 
   const [showOnboarding, setShowOnboarding] = useState(() => {
     return !localStorage.getItem('gantt_onboarding_done');
@@ -130,12 +110,10 @@ function GanttView({
     rows,
     unscheduledRows,
     hiddenInto,
-    memberProjectIds,
     unloadedProjectIds,
     loadedPrimaryTasks,
     loadingAllProjects,
     loadAllScopeProjects,
-    projects,
     selectedProjectId,
     projectName,
     projectStartDate,
@@ -149,7 +127,6 @@ function GanttView({
     unscheduledTasks,
     externalTasks,
     externalUnscheduledTasks,
-    filteredTasks,
     displayTasks,
     allKnownTasks,
     showExternal,
@@ -210,91 +187,60 @@ function GanttView({
     if (next) setSearchParams(next, { replace: true });
   }, [activeScope, setSearchParams]);
 
-  // Planning history: track baselines keyed by each issue's own task.projectId
-  const historyProjectIds = useMemo(
-    () => (activeScope.kind === 'project' ? (selectedProjectId ? [selectedProjectId] : []) : [...memberProjectIds]),
-    [activeScope.kind, selectedProjectId, memberProjectIds],
-  );
-  const { baselines, syncBaselines, logChange, logStatusTransition } = usePlanningHistory(historyProjectIds);
-
-  // Plan vs Actual overlay (dashed baseline ghost bars) — user preference, persisted
-  const [showBaselines, setShowBaselines] = useState(() => localStorage.getItem('gantt_show_baselines') !== '0');
   const [selectedColumns, setSelectedColumns] = useState<ColumnKey[]>(loadVisibleColumns);
-  const handleShowBaselinesChange = useCallback((show: boolean) => {
-    setShowBaselines(show);
-    localStorage.setItem('gantt_show_baselines', show ? '1' : '0');
-  }, []);
 
-  // Sync baselines whenever primary tasks load
-  useEffect(() => {
-    if (loadedPrimaryTasks.length > 0) syncBaselines(loadedPrimaryTasks);
-  }, [loadedPrimaryTasks, syncBaselines]);
-
-  // Wrap reschedule to log due date changes
-  const rescheduleWithHistory = useCallback(
+  const handleReschedule = useCallback(
     async (taskUuid: string, newDueDate: string) => {
-      const task = allKnownTasks.find((t) => t.uuid === taskUuid);
-      const success = await reschedule(taskUuid, newDueDate);
-      if (success && task) logChange(task.id, 'due_date', task.due, newDueDate, task.projectId);
+      await reschedule(taskUuid, newDueDate);
     },
-    [reschedule, allKnownTasks, logChange],
+    [reschedule],
   );
 
-  // Wrap rescheduleStart to log start date changes
-  const rescheduleStartWithHistory = useCallback(
+  const handleRescheduleStart = useCallback(
     async (taskUuid: string, newStartDate: string | null) => {
-      const task = allKnownTasks.find((t) => t.uuid === taskUuid);
-      const success = await rescheduleStart(taskUuid, newStartDate);
-      if (success && task) logChange(task.id, 'start_date', task.startDate, newStartDate, task.projectId);
+      await rescheduleStart(taskUuid, newStartDate);
     },
-    [rescheduleStart, allKnownTasks, logChange],
+    [rescheduleStart],
   );
 
-  // Wrap rescheduleRange to log both date changes on whole-bar moves
-  const rescheduleRangeWithHistory = useCallback(
+  const handleRescheduleRange = useCallback(
     async (taskUuid: string, newDueDate: string, newStartDate: string | null) => {
-      const task = allKnownTasks.find((t) => t.uuid === taskUuid);
-      const success = await rescheduleRange(taskUuid, newDueDate, newStartDate);
-      if (success && task) {
-        if (task.due !== newDueDate) logChange(task.id, 'due_date', task.due, newDueDate, task.projectId);
-        if (task.startDate !== newStartDate)
-          logChange(task.id, 'start_date', task.startDate, newStartDate, task.projectId);
-      }
+      await rescheduleRange(taskUuid, newDueDate, newStartDate);
     },
-    [rescheduleRange, allKnownTasks, logChange],
+    [rescheduleRange],
   );
 
-  const rescheduleRowWithHistory = useCallback(
+  const handleRescheduleRow = useCallback(
     async (row: GanttRowItem, newDueDate: string) => {
       if (row.kind === 'issue') {
-        await rescheduleWithHistory(row.uuid, newDueDate);
+        await reschedule(row.uuid, newDueDate);
       } else {
         await rescheduleNode(row, newDueDate);
       }
     },
-    [rescheduleWithHistory, rescheduleNode],
+    [reschedule, rescheduleNode],
   );
 
-  const rescheduleStartRowWithHistory = useCallback(
+  const handleRescheduleStartRow = useCallback(
     async (row: GanttRowItem, newStartDate: string | null) => {
       if (row.kind === 'issue') {
-        await rescheduleStartWithHistory(row.uuid, newStartDate);
+        await rescheduleStart(row.uuid, newStartDate);
       } else {
         await rescheduleNodeStart(row, newStartDate);
       }
     },
-    [rescheduleStartWithHistory, rescheduleNodeStart],
+    [rescheduleStart, rescheduleNodeStart],
   );
 
-  const rescheduleRangeRowWithHistory = useCallback(
+  const handleRescheduleRangeRow = useCallback(
     async (row: GanttRowItem, newDueDate: string, newStartDate: string | null) => {
       if (row.kind === 'issue') {
-        await rescheduleRangeWithHistory(row.uuid, newDueDate, newStartDate);
+        await rescheduleRange(row.uuid, newDueDate, newStartDate);
       } else {
         await rescheduleNodeRange(row, newDueDate, newStartDate);
       }
     },
-    [rescheduleRangeWithHistory, rescheduleNodeRange],
+    [rescheduleRange, rescheduleNodeRange],
   );
 
   // Shared days off calendar. Adding an entry snaps affected tasks off the new days.
@@ -309,14 +255,10 @@ function GanttView({
       void snapTasksToDaysOff([...daysOff.entries, added], added)
         .then((snapped) => {
           if (snapped.length === 0) toastSuccess(`Added ${added.label}`);
-          for (const { task, startDate, due } of snapped) {
-            if (due) logChange(task.id, 'due_date', task.due, due, task.projectId);
-            if (startDate) logChange(task.id, 'start_date', task.startDate, startDate, task.projectId);
-          }
         })
         .catch(() => {});
     },
-    [daysOff, snapTasksToDaysOff, logChange],
+    [daysOff, snapTasksToDaysOff],
   );
 
   useEffect(() => {
@@ -324,44 +266,24 @@ function GanttView({
     return () => setDetailPanelDaysOff([]);
   }, [daysOff.entries]);
 
-  // Inline cell edits (status dropdown, assignee dropdown, title rename) log to planning history on success
   const inlineEdit = useMemo<InlineEditHandlers>(
     () => ({
       loadWorkflowStates: loadTeamWorkflowStates,
       loadAssignableUsers,
       setStatus: async (taskUuid, state) => {
-        const task = allKnownTasks.find((t) => t.uuid === taskUuid);
-        const saved = await setTaskStatus(taskUuid, state);
-        if (task && saved) logStatusTransition(task.id, task.status, state.name, task.projectId);
+        await setTaskStatus(taskUuid, state);
       },
       setAssignee: async (taskUuid, user) => {
-        const task = allKnownTasks.find((t) => t.uuid === taskUuid);
-        const saved = await setTaskAssignee(taskUuid, user);
-        if (task && saved) logChange(task.id, 'assignee', task.assignee, user?.name ?? 'Unassigned', task.projectId);
+        await setTaskAssignee(taskUuid, user);
       },
       setPriority: async (taskUuid, priorityVal) => {
-        const task = allKnownTasks.find((t) => t.uuid === taskUuid);
-        const saved = await setTaskPriority(taskUuid, priorityVal);
-        if (task && saved)
-          logChange(task.id, 'priority', String(task.priorityVal), String(priorityVal), task.projectId);
+        await setTaskPriority(taskUuid, priorityVal);
       },
       renameTask: async (taskUuid, title) => {
-        const task = allKnownTasks.find((t) => t.uuid === taskUuid);
-        const saved = await renameTask(taskUuid, title);
-        if (task && saved) logChange(task.id, 'title', task.title, title.trim(), task.projectId);
+        await renameTask(taskUuid, title);
       },
     }),
-    [
-      allKnownTasks,
-      loadTeamWorkflowStates,
-      loadAssignableUsers,
-      setTaskStatus,
-      setTaskAssignee,
-      setTaskPriority,
-      renameTask,
-      logStatusTransition,
-      logChange,
-    ],
+    [loadTeamWorkflowStates, loadAssignableUsers, setTaskStatus, setTaskAssignee, setTaskPriority, renameTask],
   );
 
   const rowInlineEdit = useMemo<RowInlineEditHandlers>(
@@ -455,11 +377,6 @@ function GanttView({
     setMilestoneDateHandler(updateMilestoneDate);
     return () => setMilestoneDateHandler(null);
   }, [updateMilestoneDate]);
-
-  // Keep DetailPanel's baselines, task/project/initiative lookup, scope jump, and external edit toggle in sync
-  useEffect(() => {
-    setBaselinesForPanel(baselines);
-  }, [baselines]);
 
   useEffect(() => {
     setDetailPanelTaskMap(allKnownTasks);
@@ -572,9 +489,6 @@ function GanttView({
         onSignOut={onSignOut}
         theme={theme}
         onThemeChange={setTheme}
-        projectId={selectedProjectId}
-        projects={projects}
-        onSelectProject={selectProject}
         activeScope={activeScope}
         initiatives={initiatives}
         projectNodes={projectNodes}
@@ -590,13 +504,8 @@ function GanttView({
       />
 
       <FilterBar
-        assignees={assignees}
-        statuses={statuses}
-        statusTypeByStatus={statusTypeByStatus}
         filters={filters}
         onFiltersChange={setFilters}
-        showBaselines={showBaselines}
-        onShowBaselinesChange={handleShowBaselinesChange}
         externalCount={externalTasks.length}
         showExternal={showExternal}
         onShowExternalChange={setShowExternal}
@@ -608,14 +517,6 @@ function GanttView({
         loadingAllProjects={loadingAllProjects}
         onLoadAllProjects={loadAllScopeProjects}
         searchPlaceholder={activeScope.kind === 'project' ? 'Search tasks…' : 'Search items…'}
-      />
-
-      <StatsRow
-        tasks={filteredTasks}
-        unscheduledTasks={unscheduledTasks}
-        classifiedMilestones={classifiedMilestones}
-        rows={activeScope.kind !== 'project' ? rows : undefined}
-        unscheduledRows={activeScope.kind !== 'project' ? unscheduledRows : undefined}
       />
 
       <div className="flex-1 min-h-0 overflow-hidden print:overflow-visible">
@@ -636,9 +537,9 @@ function GanttView({
           dayWidth={dayWidth}
           onDayWidthChange={setDayWidth}
           timeScale={timeScale}
-          onReschedule={rescheduleWithHistory}
-          onRescheduleStart={rescheduleStartWithHistory}
-          onRescheduleRange={rescheduleRangeWithHistory}
+          onReschedule={handleReschedule}
+          onRescheduleStart={handleRescheduleStart}
+          onRescheduleRange={handleRescheduleRange}
           inlineEdit={inlineEdit}
           allKnownTasks={allKnownTasks}
           onCreateRelation={createRelation}
@@ -646,7 +547,6 @@ function GanttView({
           onRemoveRelation={removeRelation}
           onReorder={reorderTask}
           onUpdateMilestoneDate={updateMilestoneDate}
-          baselines={showBaselines ? baselines : undefined}
           dateFrom={filters.dateFrom}
           dateTo={filters.dateTo}
           externalTasksForViolations={externalTasks}
@@ -665,9 +565,9 @@ function GanttView({
           unscheduledRows={unscheduledRows}
           hiddenInto={hiddenInto}
           onToggleExpand={toggleExpanded}
-          onRescheduleRow={rescheduleRowWithHistory}
-          onRescheduleStartRow={rescheduleStartRowWithHistory}
-          onRescheduleRangeRow={rescheduleRangeRowWithHistory}
+          onRescheduleRow={handleRescheduleRow}
+          onRescheduleStartRow={handleRescheduleStartRow}
+          onRescheduleRangeRow={handleRescheduleRangeRow}
           rowInlineEdit={rowInlineEdit}
           onOpenRowDetail={handleOpenRowDetail}
           unloadedProjectCount={activeScope.kind !== 'project' ? unloadedProjectIds.length : 0}
@@ -693,7 +593,6 @@ function GanttView({
               entries={daysOff.entries}
               assignees={assignees}
               loaded={daysOff.loaded}
-              shared={backend.capabilities.sharedDaysOff}
               onAdd={handleAddDayOff}
               onRemove={daysOff.remove}
               onClose={closeDaysOff}
@@ -714,10 +613,6 @@ export default function App() {
     linearError,
     signedOutMessage,
     connectLinear,
-    signUp,
-    signIn,
-    signInWithGoogle,
-    signInWithKeycloak,
     signOut,
     refreshLinearToken,
     disconnectLinear,
@@ -749,12 +644,6 @@ export default function App() {
   }
 
   if (!user) {
-    if (backend.capabilities.keycloakLogin && signInWithKeycloak) {
-      return <KeycloakAuthPage onSignIn={signInWithKeycloak} />;
-    }
-    if (backend.capabilities.passwordLogin && signIn && signUp && signInWithGoogle) {
-      return <AuthPage onSignIn={signIn} onSignUp={signUp} onGoogleSignIn={signInWithGoogle} />;
-    }
     return <SessionExpired message={signedOutMessage ?? undefined} />;
   }
 

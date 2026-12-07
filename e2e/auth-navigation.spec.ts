@@ -9,7 +9,7 @@ test.describe('GanttSmart GCP app', () => {
     await blockFonts(page);
   });
 
-  test('redirects / to /app, shows Connect Linear, and blocks share route', async ({ page }) => {
+  test('redirects / to /app and shows Connect Linear', async ({ page }) => {
     const errors = trackErrors(page);
 
     await page.goto('/');
@@ -19,9 +19,6 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.getByRole('button', { name: 'Connect Linear Account' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Sign out of GanttSmart', exact: true })).toBeVisible();
     await expect(page.getByText('Signs out of GanttSmart only, not Google.')).toHaveCount(0);
-
-    await page.goto('/share/some-token');
-    await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
     expect(errors).toEqual([]);
   });
 
@@ -491,7 +488,7 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.locator('header').getByRole('button', { name: 'Beta Mobile' })).toBeVisible();
   });
 
-  test('submits Feature Request and Bug Report issues to Linear and stays accessible on mobile', async ({ page }) => {
+  test('submits Feature Request and Bug Report issues to Linear', async ({ page }) => {
     const errors = trackErrors(page);
     const createdInputs: Array<Record<string, unknown>> = [];
 
@@ -757,29 +754,6 @@ test.describe('GanttSmart GCP app', () => {
     await dialog.getByRole('heading', { name: 'Send Feedback' }).click();
     await page.keyboard.press('+');
     expect((await page.locator('[data-task-bar="ENG-101"]').boundingBox())!.width).toBe(barBefore);
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-
-    // 4. Mobile viewport: header stays single-line without horizontal overflow and unified Feedback button opens dialog
-    await page.setViewportSize({ width: 375, height: 812 });
-    const mobileHeaderBox = await page.locator('header').boundingBox();
-    expect(mobileHeaderBox).not.toBeNull();
-    expect(mobileHeaderBox!.height).toBeLessThanOrEqual(54);
-    const mobileOverflow = await page.locator('header').evaluate((el) => el.scrollWidth > el.clientWidth);
-    expect(mobileOverflow).toBe(false);
-    // The breadcrumb project switcher stays reachable (and inside the header) on narrow screens
-    const mobileProjectBox = await page.locator('header').getByRole('button', { name: 'Demo Project' }).boundingBox();
-    const mobileSyncBox = await page.locator('header').getByTitle('Refresh (R)').boundingBox();
-    expect(mobileProjectBox).not.toBeNull();
-    expect(mobileSyncBox).not.toBeNull();
-    // Not overlapping Sync, and still wide enough to read the project name
-    expect(mobileProjectBox!.x + mobileProjectBox!.width).toBeLessThanOrEqual(mobileSyncBox!.x);
-    expect(mobileProjectBox!.width).toBeGreaterThan(60);
-
-    await page.getByRole('button', { name: 'Feedback' }).click();
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole('tab', { name: 'Bug Report' }).click();
-    await expect(dialog.getByRole('tab', { name: 'Bug Report' })).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
 
@@ -1130,11 +1104,10 @@ test.describe('GanttSmart GCP app', () => {
     const openLink = page.getByRole('link', { name: 'Open in Linear' });
     await expect(openLink).toBeVisible();
 
-    // Verify header fits cleanly without wrapping or horizontal overflow across tablet, laptop, and mobile widths
+    // Verify header fits cleanly without wrapping or horizontal overflow across desktop widths
     for (const vp of [
       { width: 1024, height: 768 },
       { width: 768, height: 900 },
-      { width: 375, height: 812 },
     ]) {
       await page.setViewportSize(vp);
       const metrics = await page.locator('header').evaluate((el) => ({

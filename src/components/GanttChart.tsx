@@ -11,7 +11,6 @@ import type {
   Task,
   TimeScale,
 } from '@/types';
-import type { TaskBaseline } from '@/hooks/usePlanningHistory';
 import { Avatar } from '@/utils/avatar';
 import { priorityClass, priorityColors } from '@/utils/colors';
 import {
@@ -24,7 +23,6 @@ import {
   startOfWeek,
 } from '@/utils/date';
 import { buildArrowPath, resolveDependencyEdges } from '@/utils/dependencyArrows';
-import { loadCollapsedParents, saveCollapsedParents } from '@/utils/collapsedParents';
 import { buildNonWorkSpans, formatDayOffRange } from '@/utils/daysOff';
 import {
   buildCollapsedProjectHiddenInto,
@@ -32,6 +30,7 @@ import {
   buildUnscheduledProjectGroups,
   projectBarId,
 } from '@/utils/projectGroups';
+import { taskToRow } from '@/utils/workspaceTree';
 import {
   anchorDayOffset,
   anchoredScrollLeft,
@@ -42,8 +41,6 @@ import {
 } from '@/utils/timelineZoom';
 import {
   computeStickyColumnOffsets,
-  visibleColumnsForViewport,
-  columnWidthsForViewport,
   getColumnDef,
   loadColumnWidths,
   loadVisibleColumns,
@@ -55,7 +52,7 @@ import {
   type ColumnKey,
   type ColumnWidths,
 } from '@/utils/scheduleColumns';
-import { applyCollapsedParents, buildTaskHierarchy, computeDepViolations, filterTasks } from '@/utils/tasks';
+import { computeDepViolations, filterTasks } from '@/utils/tasks';
 import {
   assignMilestoneLanes,
   classifyMilestones,
@@ -95,9 +92,7 @@ interface Props {
   ) => Promise<{ added: string[]; failed: Array<{ id: string; reason: string }> }>;
   onRemoveRelation?: (sourceTaskId: string, targetTaskId: string) => Promise<void>;
   onReorder?: (draggedUuid: string, targetUuid: string, placeAfter: boolean) => void;
-  /** Omit to render milestones read-only (no dragging) — e.g. shared views */
   onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<void>;
-  baselines?: Map<string, TaskBaseline>;
   dateFrom?: string;
   dateTo?: string;
   externalTasksForViolations?: Task[];
@@ -133,7 +128,7 @@ interface Props {
   milestoneTasks?: Task[];
   /** Active project's target date, used as fallback for milestones whose assigned issues are all unscheduled */
   projectTargetDate?: string | null;
-  /** Optional precomputed milestone classification shared with StatsRow */
+  /** Optional precomputed milestone classification */
   classifiedMilestones?: ClassifyMilestonesResult;
   /** Unified tree props for Initiative/Workspace/Project views */
   activeScope?: ActiveScope;
@@ -233,7 +228,6 @@ export default function GanttChart({
   onRemoveRelation,
   onReorder,
   onUpdateMilestoneDate,
-  baselines,
   dateFrom,
   dateTo,
   externalTasksForViolations,
@@ -316,46 +310,27 @@ export default function GanttChart({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const [isNarrowViewport, setIsNarrowViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false,
-  );
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1200));
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(min-width: 768px)');
-    const updateViewport = () => {
-      setIsNarrowViewport(!mq.matches);
-      setViewportWidth(window.innerWidth);
-    };
+    const updateViewport = () => setViewportWidth(window.innerWidth);
     updateViewport();
-    mq.addEventListener('change', updateViewport);
     window.addEventListener('resize', updateViewport);
     return () => {
-      mq.removeEventListener('change', updateViewport);
       window.removeEventListener('resize', updateViewport);
     };
   }, []);
 
-  // What is rendered: the saved selection minus columns that don't fit narrow screens
-  const visibleColumns = useMemo(
-    () => visibleColumnsForViewport(selectedColumns, { isNarrow: isNarrowViewport }),
-    [selectedColumns, isNarrowViewport],
-  );
-
-  // Narrow screens use their own widths; the saved ones are only edited by resizing on a wide screen
-  const colWidths = useMemo(
-    () => columnWidthsForViewport(savedColWidths, { isNarrow: isNarrowViewport }),
-    [savedColWidths, isNarrowViewport],
-  );
+  const visibleColumns = selectedColumns;
+  const colWidths = savedColWidths;
 
   const stickyColumnInfo = useMemo(
     () =>
       computeStickyColumnOffsets(visibleColumns, colWidths, {
-        isNarrow: isNarrowViewport,
         viewportWidth,
       }),
-    [visibleColumns, colWidths, isNarrowViewport, viewportWidth],
+    [visibleColumns, colWidths, viewportWidth],
   );
 
   const ganttRef = useRef<HTMLDivElement>(null);
@@ -397,22 +372,22 @@ export default function GanttChart({
     [filters, onFiltersChange, onVisibleColumnsChange],
   );
 
-  // Clear stranded active filters on desktop if columns arrive hidden
+  // Clear stranded active filters if columns arrive hidden
   useEffect(() => {
-    if (isNarrowViewport || !filters || !onFiltersChange) return;
+    if (!filters || !onFiltersChange) return;
     const { nextFilters, changed } = reconcileFiltersWithVisibleColumns(filters, selectedColumns);
     if (changed) {
       onFiltersChange(nextFilters);
     }
-  }, [isNarrowViewport, selectedColumns, filters, onFiltersChange]);
+  }, [selectedColumns, filters, onFiltersChange]);
 
   const [hasContentForFilterCheck, setHasContentForFilterCheck] = useState(true);
-  // Close open filter popover if viewport switches to narrow, tasks empty out, or column is hidden
+  // Close open filter popover if tasks empty out or column is hidden
   useEffect(() => {
-    if (openFilterKey && (isNarrowViewport || !hasContentForFilterCheck || !visibleColumns.includes(openFilterKey))) {
+    if (openFilterKey && (!hasContentForFilterCheck || !visibleColumns.includes(openFilterKey))) {
       setOpenFilterKey(null);
     }
-  }, [openFilterKey, isNarrowViewport, hasContentForFilterCheck, visibleColumns]);
+  }, [openFilterKey, hasContentForFilterCheck, visibleColumns]);
 
   // Milestone drag — live pixel offset for the diamond, committed on mouseup
   const [milestoneDrag, setMilestoneDrag] = useState<{ id: string; delta: number } | null>(null);
@@ -716,9 +691,6 @@ export default function GanttChart({
     return computeDepViolations(combined, today);
   }, [tasks, externalTasksForViolations, today]);
 
-  // Sub-issues sit under their parent; collapsing a parent hides its descendants. The chart's date range
-  // and dependency violations still use every task, so toggling never shifts the timeline.
-  const [collapsedParents, setCollapsedParents] = useState<Set<string>>(loadCollapsedParents);
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(() => new Set());
   const toggleProjectCollapsed = useCallback((projId: string) => {
     setCollapsedProjects((prev) => {
@@ -728,7 +700,6 @@ export default function GanttChart({
     });
   }, []);
 
-  const isUnifiedTree = Boolean(propRows);
   const allUnscheduledTasks = useMemo(
     () => (externalUnscheduledTasks.length > 0 ? [...unscheduledTasks, ...externalUnscheduledTasks] : unscheduledTasks),
     [unscheduledTasks, externalUnscheduledTasks],
@@ -788,11 +759,11 @@ export default function GanttChart({
   const unifiedUnscheduledRows = useMemo(() => propUnscheduledRows ?? [], [propUnscheduledRows]);
   const hasAnyExpandableRow = useMemo(() => unifiedRows.some((r) => r.isExpandable), [unifiedRows]);
   const extraExternalUnscheduledTasks = useMemo(() => {
-    if (!isUnifiedTree || externalUnscheduledTasks.length === 0) return EMPTY_TASKS;
+    if (externalUnscheduledTasks.length === 0) return EMPTY_TASKS;
     const filteredExt = filters ? filterTasks(externalUnscheduledTasks, filters) : externalUnscheduledTasks;
     const seen = new Set(unifiedUnscheduledRows.map((r) => r.uuid));
     return filteredExt.filter((t) => !seen.has(t.uuid));
-  }, [isUnifiedTree, externalUnscheduledTasks, filters, unifiedUnscheduledRows]);
+  }, [externalUnscheduledTasks, filters, unifiedUnscheduledRows]);
 
   const unfilteredTasksForMilestones = useMemo(() => {
     const base = milestoneTasks ?? tasks;
@@ -822,7 +793,7 @@ export default function GanttChart({
       tasks: unfilteredTasksForMilestones,
       today,
     });
-    if (!isUnifiedTree || !filters) return groups;
+    if (!filters) return groups;
     return groups
       .map((group) => ({
         ...group,
@@ -839,7 +810,6 @@ export default function GanttChart({
     externalProjects,
     unfilteredTasksForMilestones,
     today,
-    isUnifiedTree,
     filters,
   ]);
   const isUnscheduledGrouped = isProjectScope && unscheduledProjectGroups.length >= 2;
@@ -857,9 +827,7 @@ export default function GanttChart({
   const ungroupedTaskRescheduleHandler = canEditSingleUngroupedExternal ? onReschedule : undefined;
   const totalUnscheduledTasks = isUnscheduledGrouped
     ? unscheduledProjectGroups.reduce((sum, g) => sum + g.unscheduledTasks.length, 0)
-    : isUnifiedTree
-      ? unifiedUnscheduledRows.length + extraExternalUnscheduledTasks.length
-      : allUnscheduledTasks.length;
+    : unifiedUnscheduledRows.length + extraExternalUnscheduledTasks.length;
   const totalUnscheduledMilestones = useMemo(
     () =>
       !isProjectScope
@@ -870,13 +838,8 @@ export default function GanttChart({
     [isProjectScope, unscheduledProjectGroups, unscheduledMilestones],
   );
 
-  const hierarchy = useMemo(() => buildTaskHierarchy(tasks), [tasks]);
-  const { rows: visibleRows, hiddenInto: parentHiddenInto } = useMemo(
-    () => applyCollapsedParents(hierarchy, ignoreCollapsed ? new Set() : collapsedParents),
-    [hierarchy, collapsedParents, ignoreCollapsed],
-  );
   const hiddenInto = useMemo(() => {
-    const base = isUnifiedTree ? (propHiddenInto ?? new Map<string, string>()) : parentHiddenInto;
+    const base = propHiddenInto ?? new Map<string, string>();
     if (!isGroupedByProject || collapsedProjects.size === 0) return base;
     const collapsedGroupHidden = buildCollapsedProjectHiddenInto(projectGroups, collapsedProjects);
     if (collapsedGroupHidden.size === 0) return base;
@@ -885,9 +848,8 @@ export default function GanttChart({
       merged.set(taskId, barId);
     }
     return merged;
-  }, [isUnifiedTree, propHiddenInto, isGroupedByProject, collapsedProjects, projectGroups, parentHiddenInto]);
-  const edgeTasks = useMemo(() => (isUnifiedTree ? tasks : hierarchy.tasks), [isUnifiedTree, tasks, hierarchy.tasks]);
-  const dependencyEdges = useMemo(() => resolveDependencyEdges(edgeTasks, hiddenInto), [edgeTasks, hiddenInto]);
+  }, [propHiddenInto, isGroupedByProject, collapsedProjects, projectGroups]);
+  const dependencyEdges = useMemo(() => resolveDependencyEdges(tasks, hiddenInto), [tasks, hiddenInto]);
   // A selection only stays active while its dependency is still drawn (including rolled-up edges on
   // collapsed parents). Otherwise nothing stays dimmed or highlighted for a missing arrow.
   const activeSelectedArrow = useMemo(() => {
@@ -916,23 +878,8 @@ export default function GanttChart({
     if (!activeSelectedArrow) return undefined;
     return new Set([activeSelectedArrow.sourceId, activeSelectedArrow.targetId]);
   }, [activeSelectedArrow]);
-  const toggleCollapsed = useCallback((taskId: string) => {
-    setCollapsedParents((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(taskId)) next.add(taskId);
-      return next;
-    });
-  }, []);
-  const collapsedSavedRef = useRef(collapsedParents);
-  useEffect(() => {
-    if (collapsedSavedRef.current === collapsedParents) return;
-    collapsedSavedRef.current = collapsedParents;
-    saveCollapsedParents(collapsedParents);
-  }, [collapsedParents]);
 
-  const hasScheduledContent = isUnifiedTree
-    ? unifiedRows.length > 0 || (!isProjectScope && tasks.some((t) => t.isExternal))
-    : tasks.length > 0;
+  const hasScheduledContent = unifiedRows.length > 0 || (!isProjectScope && tasks.some((t) => t.isExternal));
 
   useEffect(() => {
     setHasContentForFilterCheck(hasScheduledContent);
@@ -1456,8 +1403,8 @@ export default function GanttChart({
                     {isProjectScope ? 'Issues' : 'Items'}
                   </div>
                   <UnscheduledList
-                    tasks={isUnifiedTree ? extraExternalUnscheduledTasks : allUnscheduledTasks}
-                    rows={isUnifiedTree ? unifiedUnscheduledRows : undefined}
+                    tasks={extraExternalUnscheduledTasks}
+                    rows={unifiedUnscheduledRows}
                     onReschedule={ungroupedTaskRescheduleHandler}
                     onRescheduleRow={onRescheduleRow}
                     expanded
@@ -1567,46 +1514,6 @@ export default function GanttChart({
       );
     });
 
-  const renderTaskRow = (task: Task) => (
-    <GanttRow
-      key={task.id}
-      task={task}
-      allKnownTasks={knownTasksList}
-      taskByIdMap={taskByIdMap}
-      depth={hierarchy.depthById.get(task.id) ?? 0}
-      childCount={hierarchy.childIdsById.get(task.id)?.length ?? 0}
-      showTreeGutter={hierarchy.childIdsById.size > 0}
-      collapsed={!ignoreCollapsed && collapsedParents.has(task.id)}
-      toggleLocked={ignoreCollapsed}
-      onToggleCollapse={toggleCollapsed}
-      chartStart={chartStart}
-      totalDays={totalDays}
-      today={today}
-      dayWidth={dayWidth}
-      timeScale={timeScale}
-      visibleColumns={visibleColumns}
-      colWidths={colWidths}
-      stickyOffsets={stickyColumnInfo.offsets}
-      lastFrozenColumn={stickyColumnInfo.lastFrozenKey}
-      onReschedule={onReschedule}
-      onRescheduleStart={onRescheduleStart}
-      onRescheduleRange={onRescheduleRange}
-      inlineEdit={inlineEdit}
-      onConnectStart={onCreateRelation ? handleConnectStart : undefined}
-      onCreateRelationsByIdentifiers={onCreateRelationsByIdentifiers}
-      onRemoveRelation={onRemoveRelation}
-      isConnecting={isConnecting}
-      depViolation={depViolations.get(task.id)}
-      baseline={baselines?.get(task.id)}
-      onReorder={onReorder}
-      isExternalReadOnly={Boolean(task.isExternal && !allowExternalEdits)}
-      isHighlighted={highlightedTaskIds?.has(task.id)}
-      isNarrow={isNarrowViewport}
-      daysOff={daysOff}
-      multiYear={isMultiYear}
-    />
-  );
-
   const renderUnifiedRow = (row: GanttRowItem) => {
     const barKey = row.kind === 'issue' ? row.id : row.rowKey;
     const rowMilestoneDrag =
@@ -1650,11 +1557,9 @@ export default function GanttChart({
         onRemoveRelation={onRemoveRelation}
         isConnecting={isConnecting}
         depViolation={row.kind === 'issue' ? depViolations.get(row.id) : undefined}
-        baseline={row.kind === 'issue' ? baselines?.get(row.id) : undefined}
         onReorder={onReorder}
         isExternalReadOnly={Boolean(row.isExternal && !allowExternalEdits)}
         isHighlighted={highlightedTaskIds?.has(barKey)}
-        isNarrow={isNarrowViewport}
         daysOff={daysOff}
         multiYear={isMultiYear}
       />
@@ -1786,8 +1691,8 @@ export default function GanttChart({
                         {isProjectScope ? 'Issues' : 'Items'}
                       </div>
                       <UnscheduledList
-                        tasks={isUnifiedTree ? extraExternalUnscheduledTasks : allUnscheduledTasks}
-                        rows={isUnifiedTree ? unifiedUnscheduledRows : undefined}
+                        tasks={extraExternalUnscheduledTasks}
+                        rows={unifiedUnscheduledRows}
                         onReschedule={ungroupedTaskRescheduleHandler}
                         onRescheduleRow={onRescheduleRow}
                       />
@@ -1853,13 +1758,12 @@ export default function GanttChart({
                       <span className="truncate">
                         {key === 'task' && !isProjectScope ? 'Item' : getColumnDef(key).label}
                       </span>
-                      {/* Keyboard- and touch-reachable way to the same picker */}
+                      {/* Keyboard-reachable way to the same picker */}
                       {i === 0 && (
                         <ColumnPicker
                           open={pickerOpen}
                           onOpenChange={setPickerOpen}
                           visible={selectedColumns}
-                          narrow={isNarrowViewport}
                           onChange={changeVisibleColumns}
                         />
                       )}
@@ -1907,7 +1811,7 @@ export default function GanttChart({
                         </button>
                       )}
                     </div>
-                    {!isNarrowViewport && <ResizeHandle onResize={makeResizeHandler(key)} />}
+                    <ResizeHandle onResize={makeResizeHandler(key)} />
                   </th>
                 );
               })}
@@ -1960,7 +1864,7 @@ export default function GanttChart({
             </tr>
           </thead>
           <tbody>
-            {isUnifiedTree && !isProjectScope ? (
+            {!isProjectScope ? (
               <>
                 {unifiedRows.map(renderUnifiedRow)}
                 {projectGroups
@@ -1975,10 +1879,9 @@ export default function GanttChart({
                       })
                       .filter((m) => m.dayOffset >= 0 && m.dayOffset <= totalDays);
                     const groupLanes = assignMilestoneLanes(groupMilestonesInRange, dayWidth, totalDays * dayWidth);
-                    const groupTaskUuids = new Set(group.tasks.map((t) => t.uuid));
                     const groupVisibleRows = isGroupCollapsed
                       ? []
-                      : visibleRows.filter((t) => t.isExternal && groupTaskUuids.has(t.uuid));
+                      : group.tasks.filter((t) => t.isExternal).map((t) => taskToRow(t, t.id, 0, 0, false, false));
                     const hasSummarySpan = Boolean(group.summaryStart && group.summaryEnd);
                     const summaryStartOffset = hasSummarySpan
                       ? daysBetween(chartStart, new Date(group.summaryStart! + 'T00:00:00'))
@@ -2107,7 +2010,7 @@ export default function GanttChart({
                             </div>
                           </td>
                         </tr>
-                        {groupVisibleRows.map(renderTaskRow)}
+                        {groupVisibleRows.map(renderUnifiedRow)}
                       </Fragment>
                     );
                   })}
@@ -2198,7 +2101,7 @@ export default function GanttChart({
                     </div>
                   </td>
                 </tr>
-                {isUnifiedTree ? unifiedRows.map(renderUnifiedRow) : visibleRows.map(renderTaskRow)}
+                {unifiedRows.map(renderUnifiedRow)}
               </>
             ) : (
               projectGroups.map((group) => {
@@ -2212,11 +2115,7 @@ export default function GanttChart({
                   .filter((m) => m.dayOffset >= 0 && m.dayOffset <= totalDays);
                 const groupLanes = assignMilestoneLanes(groupMilestonesInRange, dayWidth, totalDays * dayWidth);
                 const groupTaskUuids = new Set(group.tasks.map((t) => t.uuid));
-                const groupVisibleRows = isGroupCollapsed
-                  ? []
-                  : isUnifiedTree
-                    ? unifiedRows.filter((r) => groupTaskUuids.has(r.uuid))
-                    : visibleRows.filter((t) => groupTaskUuids.has(t.uuid));
+                const groupVisibleRows = isGroupCollapsed ? [] : unifiedRows.filter((r) => groupTaskUuids.has(r.uuid));
 
                 const hasSummarySpan = Boolean(group.summaryStart && group.summaryEnd);
                 const summaryStartOffset = hasSummarySpan
@@ -2386,9 +2285,7 @@ export default function GanttChart({
                         </div>
                       </td>
                     </tr>
-                    {isUnifiedTree
-                      ? (groupVisibleRows as GanttRowItem[]).map(renderUnifiedRow)
-                      : (groupVisibleRows as Task[]).map(renderTaskRow)}
+                    {groupVisibleRows.map(renderUnifiedRow)}
                   </Fragment>
                 );
               })

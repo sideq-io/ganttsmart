@@ -262,7 +262,7 @@ function matchesRowFilters(
   return true;
 }
 
-function taskToRow(
+export function taskToRow(
   task: Task,
   rowKey: string,
   depth: number,

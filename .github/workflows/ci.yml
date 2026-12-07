@@ -30,7 +30,6 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
       - run: npm run build
-      - run: VITE_BACKEND=gcp npm run build:vite
       - run: npm run build:server
       - run: npm test
       - run: docker build -t ganttsmart-ci .
@@ -71,7 +70,7 @@ jobs:
               npx playwright install chrome
             fi
           fi
-      - run: VITE_BACKEND=gcp npm run build:vite
+      - run: npm run build:vite
       - run: npm run build:server
       - run: npx playwright test --project=chrome
       - uses: actions/upload-artifact@v4
@@ -107,7 +106,7 @@ jobs:
           if ! ls -d /ms-playwright/firefox* >/dev/null 2>&1 && ! ls -d "$HOME/.cache/ms-playwright"/firefox* >/dev/null 2>&1; then
             npx playwright install firefox
           fi
-      - run: VITE_BACKEND=gcp npm run build:vite
+      - run: npm run build:vite
       - run: npm run build:server
       - env:
           HOME: /root
@@ -159,7 +158,7 @@ jobs:
           if ! ls -d /ms-playwright/webkit* >/dev/null 2>&1 && ! ls -d "$HOME/.cache/ms-playwright"/webkit* >/dev/null 2>&1; then
             npx playwright install webkit
           fi
-      - run: VITE_BACKEND=gcp npm run build:vite
+      - run: npm run build:vite
       - run: npm run build:server
       - env:
           HOME: /root

@@ -123,8 +123,8 @@ function saveSelectedScope(scope: ActiveScope): void {
   }
 }
 
-/** Read the persisted custom display order for a scope (uuids). Exported for ShareDialog. */
-export function loadCustomOrder(scopeKey: string): string[] {
+/** Read the persisted custom display order for a scope (uuids). */
+function loadCustomOrder(scopeKey: string): string[] {
   if (!scopeKey) return [];
   try {
     const parsed = JSON.parse(localStorage.getItem(customOrderKey(scopeKey)) || '[]');

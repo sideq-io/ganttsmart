@@ -81,7 +81,7 @@ describe('useGcpAuth', () => {
     fetchMock.mockResolvedValueOnce(json(401, { error: 'session expired' }));
 
     await act(async () => {
-      await expect(apiFetch('/api/history/changes?issueId=ISS-1')).rejects.toThrow();
+      await expect(apiFetch('/api/days-off')).rejects.toThrow();
     });
 
     // The session-expired listener must have fired and cleared user and linearToken
@@ -110,7 +110,7 @@ describe('useGcpAuth', () => {
     fetchMock.mockResolvedValueOnce(redirectRes);
 
     await act(async () => {
-      await expect(apiFetch('/api/history/baselines')).rejects.toThrow();
+      await expect(apiFetch('/api/days-off')).rejects.toThrow();
     });
 
     expect(result.current.user).toBeNull();

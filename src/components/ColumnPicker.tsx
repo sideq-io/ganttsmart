@@ -5,10 +5,7 @@ import { COLUMN_DEFS, DEFAULT_VISIBLE_COLUMNS, type ColumnKey } from '@/utils/sc
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The saved selection, which a narrow screen does not show in full */
   visible: ColumnKey[];
-  /** Narrow screens show only ID and Issue, so the selection can't be edited from here */
-  narrow?: boolean;
   onChange: (next: ColumnKey[]) => void;
 }
 
@@ -35,9 +32,9 @@ function ColumnsIcon() {
 /**
  * Chooses which schedule columns are shown. Opened by right-clicking any column
  * header, or from the button this renders in the first header cell — right-click
- * alone would be out of reach for keyboard and touch users.
+ * alone would be out of reach for keyboard users.
  */
-export default function ColumnPicker({ open, onOpenChange, visible, narrow = false, onChange }: Props) {
+export default function ColumnPicker({ open, onOpenChange, visible, onChange }: Props) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
 
@@ -89,17 +86,12 @@ export default function ColumnPicker({ open, onOpenChange, visible, narrow = fal
           aria-label="Columns"
           className="z-50 w-[196px] bg-bg-card border border-border-secondary rounded-lg shadow-xl py-1 normal-case tracking-normal"
         >
-          {narrow && (
-            <p className="px-3 py-1.5 text-[11px] leading-snug text-text-muted whitespace-normal">
-              Only ID and Issue are shown on narrow screens. Your selection returns on a wider screen.
-            </p>
-          )}
           {COLUMN_DEFS.map((def) => {
             const checked = visible.includes(def.key);
             // The task column alone is unreadable, so the last optional column holds
             // rather than silently snapping the whole set back to the defaults
             const isLastOptional = checked && !def.required && optionalVisibleCount === 1;
-            const locked = def.required || isLastOptional || narrow;
+            const locked = def.required || isLastOptional;
             return (
               <label
                 key={def.key}
@@ -109,7 +101,7 @@ export default function ColumnPicker({ open, onOpenChange, visible, narrow = fal
                 title={
                   def.required
                     ? 'The issue column is always shown'
-                    : isLastOptional && !narrow
+                    : isLastOptional
                       ? 'Keep at least one column besides Issue'
                       : undefined
                 }

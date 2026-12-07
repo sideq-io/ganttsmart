@@ -2,13 +2,6 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/lib/supabase', () => ({
-  supabase: {
-    from: vi.fn(),
-    auth: { getSession: vi.fn(async () => ({ data: { session: null } })) },
-  },
-}));
-
 import { DebounceCancelled } from '@/api/linear';
 import { useLinearData } from './useLinearData';
 import type { Task, WorkflowState } from '@/types';

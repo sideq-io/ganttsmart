@@ -1,5 +1,3 @@
-import { backend } from '@/backend';
-
 interface Props {
   userEmail: string;
   /** Why the last connection attempt failed, if it did. */
@@ -39,16 +37,14 @@ export default function LinearConnect({ userEmail, error, onConnect, onSignOut }
           Connect Linear Account
         </button>
 
-        {backend.capabilities.signOut !== false && (
-          <div className="flex flex-col items-center">
-            <button
-              onClick={onSignOut}
-              className="text-xs text-text-muted hover:text-text-secondary cursor-pointer transition-colors"
-            >
-              Sign out of GanttSmart
-            </button>
-          </div>
-        )}
+        <div className="flex flex-col items-center">
+          <button
+            onClick={onSignOut}
+            className="text-xs text-text-muted hover:text-text-secondary cursor-pointer transition-colors"
+          >
+            Sign out of GanttSmart
+          </button>
+        </div>
       </div>
     </div>
   );

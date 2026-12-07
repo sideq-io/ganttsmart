@@ -1,17 +1,50 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import type { ProjectNode } from '@/types';
 import { Avatar } from '@/utils/avatar';
 import FilterBar from './FilterBar';
 import Header from './Header';
 
-vi.mock('@/backend', () => ({
-  backend: { kind: 'gcp', capabilities: { sharing: false, signOut: true } },
-}));
-
-const projects = [
-  { id: 'proj-1', name: 'Alpha Platform' },
-  { id: 'proj-2', name: 'Beta Mobile' },
+const projectNodes: ProjectNode[] = [
+  {
+    id: 'proj-1',
+    name: 'Alpha Platform',
+    description: '',
+    url: '',
+    startDate: null,
+    startDateResolution: null,
+    targetDate: null,
+    targetDateResolution: null,
+    status: 'In Progress',
+    statusId: 's-1',
+    statusType: 'started',
+    priorityVal: 2,
+    priority: 'High',
+    leadName: '',
+    leadId: null,
+    initiativeIds: [],
+    milestones: [],
+  },
+  {
+    id: 'proj-2',
+    name: 'Beta Mobile',
+    description: '',
+    url: '',
+    startDate: null,
+    startDateResolution: null,
+    targetDate: null,
+    targetDateResolution: null,
+    status: 'In Progress',
+    statusId: 's-1',
+    statusType: 'started',
+    priorityVal: 2,
+    priority: 'High',
+    leadName: '',
+    leadId: null,
+    initiativeIds: [],
+    milestones: [],
+  },
 ];
 
 const headerProps = {
@@ -23,68 +56,18 @@ const headerProps = {
   onSignOut: vi.fn(),
   theme: 'dark' as const,
   onThemeChange: vi.fn(),
-  projectId: 'proj-2',
-  projects,
-  onSelectProject: vi.fn(),
+  activeScope: { kind: 'project' as const, id: 'proj-2' },
+  initiatives: [],
+  projectNodes,
+  onSelectScope: vi.fn(),
 };
 
-describe('Header project switcher', () => {
-  it('renders the breadcrumb project name as a dropdown trigger', () => {
+describe('Header breadcrumb and branding', () => {
+  it('renders the FolderBreadcrumb trigger and never renders a "Roadmap" segment', () => {
     const html = renderToStaticMarkup(createElement(Header, headerProps));
 
-    expect(html).toContain('aria-haspopup="listbox"');
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).toMatch(/<button[^>]*aria-haspopup="listbox"[^>]*>.*Beta Mobile.*<\/button>/);
-  });
-
-  it('still renders the switcher when no project has loaded yet', () => {
-    const html = renderToStaticMarkup(createElement(Header, { ...headerProps, projectName: '', projectId: 'proj-9' }));
-
-    expect(html).toContain('aria-haspopup="listbox"');
-    expect(html).toContain('Select project');
-  });
-
-  it('labels the trigger with the loaded project name when the project is not in the list yet', () => {
-    const html = renderToStaticMarkup(
-      createElement(Header, { ...headerProps, projectName: 'Gamma Controls', projectId: 'proj-9' }),
-    );
-
-    expect(html).toMatch(/<button[^>]*aria-haspopup="listbox"[^>]*>.*Gamma Controls.*<\/button>/);
-    expect(html).toContain('title="Gamma Controls"');
-  });
-
-  it('renders no switcher when there is neither a project name nor any projects', () => {
-    const html = renderToStaticMarkup(
-      createElement(Header, { ...headerProps, projectName: '', projectId: '', projects: [] }),
-    );
-
-    expect(html).not.toContain('aria-haspopup="listbox"');
-  });
-
-  it('does not render a "Roadmap" breadcrumb segment next to the project name', () => {
-    const html = renderToStaticMarkup(createElement(Header, headerProps));
-
-    expect(html).not.toContain('Roadmap');
-    expect(html).not.toMatch(/>\s*Roadmap\s*</);
-  });
-
-  it('truncates long project names cleanly in the breadcrumb trigger', () => {
-    const longProjectName = 'Enterprise Cloud Infrastructure Platform Migration Initiative 2026';
-    const html = renderToStaticMarkup(
-      createElement(Header, {
-        ...headerProps,
-        projectName: longProjectName,
-        projectId: 'proj-long',
-        projects: [{ id: 'proj-long', name: longProjectName }],
-      }),
-    );
-
-    expect(html).toContain('min-w-0');
-    expect(html).toContain('max-w-[240px]');
-    expect(html).toContain('truncate');
-    expect(html).toMatch(
-      /<span class="truncate">Enterprise Cloud Infrastructure Platform Migration Initiative 2026<\/span>/,
-    );
+    expect(html).toContain('data-testid="folder-breadcrumb-trigger"');
+    expect(html).toContain('Beta Mobile');
     expect(html).not.toContain('Roadmap');
   });
 
@@ -100,8 +83,6 @@ describe('FilterBar', () => {
   it('has no project selector', () => {
     const html = renderToStaticMarkup(
       createElement(FilterBar, {
-        assignees: [],
-        statuses: [],
         filters: { search: '', assignee: '', status: '', dateFrom: '', dateTo: '', showCompleted: true },
         onFiltersChange: vi.fn(),
       }),
