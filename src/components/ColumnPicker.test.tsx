@@ -18,6 +18,7 @@ describe('ColumnPicker', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -52,24 +53,32 @@ describe('ColumnPicker', () => {
     const onChangeSpy = vi.fn();
 
     await act(async () => {
-      root!.render(<Harness initialColumns={['task', 'due']} onChangeSpy={onChangeSpy} />);
+      await Promise.resolve();
+      root?.render(<Harness initialColumns={['task', 'due']} onChangeSpy={onChangeSpy} />);
     });
 
-    const trigger = container!.querySelector<HTMLButtonElement>('button[aria-label="Choose columns"]')!;
+    const trigger = container?.querySelector<HTMLButtonElement>('button[aria-label="Choose columns"]');
     expect(trigger).not.toBeNull();
+    if (!trigger) return;
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
 
     await act(async () => {
+      await Promise.resolve();
       trigger.click();
     });
 
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
     const group = document.body.querySelector<HTMLElement>('[role="group"][aria-label="Columns"]');
     expect(group).not.toBeNull();
-    expect(trigger.getAttribute('aria-controls')).toBe(group!.id);
+    if (!group) return;
+    expect(trigger.getAttribute('aria-controls')).toBe(group.id);
 
-    const checkboxes = Array.from(group!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
-    const byLabel = (text: string) => checkboxes.find((cb) => cb.closest('label')?.textContent?.trim() === text)!;
+    const checkboxes = Array.from(group.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    const byLabel = (text: string) => {
+      const cb = checkboxes.find((item) => item.closest('label')?.textContent.trim() === text);
+      if (!cb) throw new Error(`Missing checkbox for ${text}`);
+      return cb;
+    };
 
     // Required 'Issue' and last optional 'Due date' are both locked
     expect(byLabel('Issue').disabled).toBe(true);
@@ -78,20 +87,24 @@ describe('ColumnPicker', () => {
 
     // Enable Priority -> now Due date is no longer the last optional column
     await act(async () => {
+      await Promise.resolve();
       byLabel('Priority').click();
     });
     expect(onChangeSpy).toHaveBeenLastCalledWith(['task', 'due', 'priority']);
     expect(byLabel('Due date').disabled).toBe(false);
 
     // Reset to defaults
-    const resetBtn = Array.from(group!.querySelectorAll('button')).find((b) => b.textContent === 'Reset to defaults')!;
+    const resetBtn = Array.from(group.querySelectorAll('button')).find((b) => b.textContent === 'Reset to defaults');
+    expect(resetBtn).toBeDefined();
     await act(async () => {
-      resetBtn.click();
+      await Promise.resolve();
+      resetBtn?.click();
     });
     expect(onChangeSpy).toHaveBeenLastCalledWith([...DEFAULT_VISIBLE_COLUMNS]);
 
     // Escape closes popover and restores focus to trigger
     await act(async () => {
+      await Promise.resolve();
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(document.body.querySelector('[role="group"][aria-label="Columns"]')).toBeNull();

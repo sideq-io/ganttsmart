@@ -62,8 +62,12 @@ export default function Onboarding({ onComplete }: Props) {
       }
     };
     document.addEventListener('keydown', handler, true);
-    return () => document.removeEventListener('keydown', handler, true);
+    return () => {
+      document.removeEventListener('keydown', handler, true);
+    };
   }, [onComplete]);
+
+  if (!current) return null;
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[300] p-4">
@@ -111,7 +115,9 @@ export default function Onboarding({ onComplete }: Props) {
           <div className="flex gap-2">
             {step > 0 && (
               <button
-                onClick={() => setStep(step - 1)}
+                onClick={() => {
+                  setStep(step - 1);
+                }}
                 className="px-4 py-2 bg-bg-hover border border-border-secondary rounded-md text-sm text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
               >
                 Back

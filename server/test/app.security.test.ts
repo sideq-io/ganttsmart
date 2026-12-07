@@ -24,18 +24,18 @@ const baseConfig: Config = {
   staticDir: 'dist',
 };
 
-const identify: AppDeps['identify'] = async (req) => {
+const identify: AppDeps['identify'] = (req) => {
   const who = req.headers.get('x-test-user');
-  if (who === 'alice') return { sub: 'accounts.google.com:alice', email: 'alice@bluecore.energy' };
-  if (who === 'crash') throw new Error('Simulated crash in identify');
-  throw new UnauthorizedError('Missing IAP assertion');
+  if (who === 'alice') return Promise.resolve({ sub: 'accounts.google.com:alice', email: 'alice@bluecore.energy' });
+  if (who === 'crash') return Promise.reject(new Error('Simulated crash in identify'));
+  return Promise.reject(new UnauthorizedError('Missing IAP assertion'));
 };
 
 const oauth: LinearOAuth = {
   authorizeUrl: (state) => `https://linear.app/oauth/authorize?state=${state}`,
-  exchangeCode: async () => ({ accessToken: 'a', refreshToken: 'r', expiresAt: null }),
-  refresh: async () => ({ accessToken: 'a', refreshToken: 'r', expiresAt: null }),
-  revoke: async () => {},
+  exchangeCode: () => Promise.resolve({ accessToken: 'a', refreshToken: 'r', expiresAt: null }),
+  refresh: () => Promise.resolve({ accessToken: 'a', refreshToken: 'r', expiresAt: null }),
+  revoke: () => Promise.resolve(),
 };
 
 let tmp: string;
@@ -53,7 +53,7 @@ afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-let stdoutSpy: ReturnType<typeof vi.spyOn>;
+let stdoutSpy: { mockRestore(): void };
 beforeEach(() => {
   stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
 });
@@ -64,7 +64,7 @@ afterEach(() => {
 function setup(opts: { store?: Store; config?: Partial<Config>; fetch?: typeof fetch } = {}) {
   const store = opts.store ?? createMemoryStore();
   const config = { ...baseConfig, staticDir, ...opts.config };
-  const app = createApp({ config, identify, store, oauth, fetch: opts.fetch });
+  const app = createApp({ config, identify, store, oauth, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
   return { app, store };
 }
 

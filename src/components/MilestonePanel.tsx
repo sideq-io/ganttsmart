@@ -93,7 +93,9 @@ export default function MilestonePanel() {
         }, 250); // wait for slide-out
       },
     );
-    const unsubscribe = subscribeMilestonePanelContext(() => setContextVersion((v) => v + 1));
+    const unsubscribe = subscribeMilestonePanelContext(() => {
+      setContextVersion((v) => v + 1);
+    });
     return () => {
       clearDetailOpenTimer();
       cancelRaf();
@@ -132,7 +134,9 @@ export default function MilestonePanel() {
       }
     };
     document.addEventListener('keydown', handler, true);
-    return () => document.removeEventListener('keydown', handler, true);
+    return () => {
+      document.removeEventListener('keydown', handler, true);
+    };
   }, [milestone]);
 
   // Close on click outside (ignoring portalled popovers such as SingleDatePicker)
@@ -146,7 +150,9 @@ export default function MilestonePanel() {
         closeMilestonePanel();
       }
     };
-    const timer = setTimeout(() => document.addEventListener('mousedown', handler), 50);
+    const timer = setTimeout(() => {
+      document.addEventListener('mousedown', handler);
+    }, 50);
     return () => {
       clearTimeout(timer);
       document.removeEventListener('mousedown', handler);
@@ -156,15 +162,18 @@ export default function MilestonePanel() {
   if (!milestone) return null;
 
   const liveEntry = getMilestonePanelEntry(milestone.id);
+  const resolvedEffectiveTarget =
+    liveEntry?.milestone.effectiveTargetDate ?? liveEntry?.milestone.targetDate ?? milestone.effectiveTargetDate;
+  const resolvedIsImplicit =
+    liveEntry?.milestone.isTargetImplicit ?? (liveEntry?.milestone.targetDate ? false : milestone.isTargetImplicit);
+  const resolvedDerivedCount = liveEntry?.milestone.derivedIssueCount ?? milestone.derivedIssueCount;
   const currentMilestone: Milestone = liveEntry
     ? {
         ...milestone,
         ...liveEntry.milestone,
-        effectiveTargetDate:
-          liveEntry.milestone.effectiveTargetDate ?? liveEntry.milestone.targetDate ?? milestone.effectiveTargetDate,
-        isTargetImplicit:
-          liveEntry.milestone.isTargetImplicit ?? (liveEntry.milestone.targetDate ? false : milestone.isTargetImplicit),
-        derivedIssueCount: liveEntry.milestone.derivedIssueCount ?? milestone.derivedIssueCount,
+        ...(resolvedEffectiveTarget !== undefined ? { effectiveTargetDate: resolvedEffectiveTarget } : {}),
+        ...(resolvedIsImplicit !== undefined ? { isTargetImplicit: resolvedIsImplicit } : {}),
+        ...(resolvedDerivedCount !== undefined ? { derivedIssueCount: resolvedDerivedCount } : {}),
       }
     : milestone;
 
@@ -211,8 +220,11 @@ export default function MilestonePanel() {
     <>
       {/* Backdrop */}
       <div
+        role="presentation"
         className={`fixed inset-0 z-[150] transition-opacity duration-250 ${visible ? 'bg-black/20 backdrop-blur-[2px]' : 'opacity-0 pointer-events-none'}`}
-        onClick={() => closeMilestonePanel()}
+        onClick={() => {
+          closeMilestonePanel();
+        }}
       />
 
       {/* Panel — bottom sheet on mobile, side panel on desktop */}
@@ -240,7 +252,9 @@ export default function MilestonePanel() {
           </div>
           <button
             type="button"
-            onClick={() => closeMilestonePanel()}
+            onClick={() => {
+              closeMilestonePanel();
+            }}
             aria-label="Close"
             className="p-1.5 rounded-md hover:bg-bg-hover text-text-muted hover:text-text-primary transition-colors cursor-pointer"
           >
@@ -321,8 +335,8 @@ export default function MilestonePanel() {
                         data-testid="milestone-estimated-date"
                         {...tipProps}
                       >
-                        ~{formatDateShort(currentMilestone.effectiveTargetDate!)} (from{' '}
-                        {currentMilestone.derivedIssueCount ?? currentIssues.length}{' '}
+                        ~{formatDateShort(currentMilestone.effectiveTargetDate ?? '')} (from{' '}
+                        {String(currentMilestone.derivedIssueCount ?? currentIssues.length)}{' '}
                         {(currentMilestone.derivedIssueCount ?? currentIssues.length) === 1 ? 'issue' : 'issues'})
                       </span>
                     )}
@@ -344,10 +358,10 @@ export default function MilestonePanel() {
                     }}
                   >
                     {overdue
-                      ? `${Math.abs(daysLeft)}d overdue`
+                      ? `${String(Math.abs(daysLeft))}d overdue`
                       : daysLeft === 0
                         ? 'Due today'
-                        : `${daysLeft}d remaining`}
+                        : `${String(daysLeft)}d remaining`}
                   </span>
                 </div>
               )}
@@ -381,7 +395,7 @@ export default function MilestonePanel() {
                   <div
                     className="h-full rounded-full transition-all"
                     style={{
-                      width: `${progress}%`,
+                      width: `${String(progress)}%`,
                       background: progress === 100 ? 'var(--color-success)' : 'var(--color-accent)',
                     }}
                   />
@@ -411,7 +425,7 @@ export default function MilestonePanel() {
                 <div className="space-y-1.5">
                   {currentIssues.map((t) => {
                     const done = isTaskDone(t);
-                    const hasNoDueDate = Boolean(t.isUnscheduledExternal || t.isUnscheduled || !t.due);
+                    const hasNoDueDate = Boolean(t.isUnscheduledExternal || t.isUnscheduled) || !t.due;
                     return (
                       <button
                         key={t.id}

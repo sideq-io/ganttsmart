@@ -21,6 +21,7 @@ describe('LinearConnect', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -35,32 +36,36 @@ describe('LinearConnect', () => {
     const onSignOut = vi.fn();
 
     await act(async () => {
-      root!.render(<LinearConnect userEmail="user@example.com" onConnect={onConnect} onSignOut={onSignOut} />);
+      await Promise.resolve();
+      root?.render(<LinearConnect userEmail="user@example.com" onConnect={onConnect} onSignOut={onSignOut} />);
     });
 
-    expect(container!.textContent).toContain('user@example.com');
-    expect(container!.textContent).toContain('Connect to Linear');
+    expect(container?.textContent).toContain('user@example.com');
+    expect(container?.textContent).toContain('Connect to Linear');
 
-    const signOutBtn = Array.from(container!.querySelectorAll('button')).find(
-      (btn) => btn.textContent?.trim() === 'Sign out of GanttSmart',
+    const signOutBtn = Array.from(container?.querySelectorAll('button') ?? []).find(
+      (btn) => btn.textContent.trim() === 'Sign out of GanttSmart',
     );
     expect(signOutBtn).toBeDefined();
 
     // Verify old note is absent
-    expect(container!.textContent).not.toContain('Signs out of GanttSmart only, not Google.');
+    expect(container?.textContent).not.toContain('Signs out of GanttSmart only, not Google.');
 
     // Clicking Sign out of GanttSmart calls onSignOut
     await act(async () => {
-      signOutBtn!.click();
+      await Promise.resolve();
+      signOutBtn?.click();
     });
     expect(onSignOut).toHaveBeenCalledTimes(1);
 
     // Clicking Connect Linear Account calls onConnect and enters busy state
-    const connectBtn = Array.from(container!.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('Connect Linear Account'),
-    )!;
+    const connectBtn = Array.from(container?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent.includes('Connect Linear Account'),
+    );
     expect(connectBtn).toBeDefined();
+    if (!connectBtn) return;
     await act(async () => {
+      await Promise.resolve();
       connectBtn.click();
     });
     expect(onConnect).toHaveBeenCalledTimes(1);
@@ -70,6 +75,7 @@ describe('LinearConnect', () => {
 
     // Duplicate click while connecting is ignored
     await act(async () => {
+      await Promise.resolve();
       connectBtn.click();
     });
     expect(onConnect).toHaveBeenCalledTimes(1);
@@ -78,12 +84,13 @@ describe('LinearConnect', () => {
   it('renders clean Linear SVG paths within [0, 100] bounds and clears busy state on error', async () => {
     const onConnect = vi.fn();
     await act(async () => {
-      root!.render(<LinearConnect userEmail="user@example.com" onConnect={onConnect} onSignOut={vi.fn()} />);
+      await Promise.resolve();
+      root?.render(<LinearConnect userEmail="user@example.com" onConnect={onConnect} onSignOut={vi.fn()} />);
     });
 
-    const svg = container!.querySelector('svg[viewBox="0 0 100 100"]');
+    const svg = container?.querySelector('svg[viewBox="0 0 100 100"]');
     expect(svg).not.toBeNull();
-    const paths = Array.from(svg!.querySelectorAll('path'));
+    const paths = Array.from(svg?.querySelectorAll('path') ?? []);
     expect(paths).toHaveLength(4);
     for (const p of paths) {
       const d = p.getAttribute('d') ?? '';
@@ -91,15 +98,19 @@ describe('LinearConnect', () => {
       expect(d).not.toMatch(/-\d/);
     }
 
-    const connectBtn = container!.querySelector<HTMLButtonElement>('button[aria-busy]')!;
+    const connectBtn = container?.querySelector<HTMLButtonElement>('button[aria-busy]');
+    expect(connectBtn).not.toBeNull();
+    if (!connectBtn) return;
     await act(async () => {
+      await Promise.resolve();
       connectBtn.click();
     });
     expect(connectBtn.disabled).toBe(true);
 
     // Providing an error clears connecting busy state
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <LinearConnect userEmail="user@example.com" error="OAuth denied" onConnect={onConnect} onSignOut={vi.fn()} />,
       );
     });
@@ -110,7 +121,8 @@ describe('LinearConnect', () => {
 
   it('renders error message when error prop is provided', async () => {
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <LinearConnect
           userEmail="user@example.com"
           error="Failed to connect Linear account"
@@ -120,8 +132,8 @@ describe('LinearConnect', () => {
       );
     });
 
-    const errorAlert = container!.querySelector('[role="alert"]');
+    const errorAlert = container?.querySelector('[role="alert"]');
     expect(errorAlert).not.toBeNull();
-    expect(errorAlert!.textContent).toBe('Failed to connect Linear account');
+    expect(errorAlert?.textContent).toBe('Failed to connect Linear account');
   });
 });

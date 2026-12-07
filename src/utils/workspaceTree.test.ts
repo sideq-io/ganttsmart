@@ -154,15 +154,15 @@ describe('workspaceTree', () => {
 
       const initSegs = buildBreadcrumbSegments({ kind: 'initiative', id: 'init-ops' }, initiativesById, projectsById);
       expect(initSegs.map((s) => s.label)).toEqual(['BC15 Gen 1', 'Operations Software']);
-      expect(initSegs[0].scope).toEqual({ kind: 'initiative', id: 'init-root' });
+      expect(initSegs[0]?.scope).toEqual({ kind: 'initiative', id: 'init-root' });
 
       const projSegs = buildBreadcrumbSegments({ kind: 'project', id: 'proj-ops' }, initiativesById, projectsById);
       expect(projSegs.map((s) => s.label)).toEqual(['BC15 Gen 1', 'Operations Software', 'Ops MVP']);
-      expect(projSegs[0].scope).toEqual({ kind: 'initiative', id: 'init-root' });
+      expect(projSegs[0]?.scope).toEqual({ kind: 'initiative', id: 'init-root' });
 
       const soloSegs = buildBreadcrumbSegments({ kind: 'project', id: 'proj-solo' }, initiativesById, projectsById);
       expect(soloSegs.map((s) => s.label)).toEqual(['None', 'Standalone Tool']);
-      expect(soloSegs[0].scope).toEqual({ kind: 'none', id: '' });
+      expect(soloSegs[0]?.scope).toEqual({ kind: 'none', id: '' });
     });
 
     it('uses preferredInitiativePath when a project belongs to multiple initiatives', () => {
@@ -230,8 +230,8 @@ describe('workspaceTree', () => {
       });
 
       expect(collapsed.rows.map((r) => r.id)).toEqual(['ENG-1']);
-      expect(collapsed.rows[0].isExpandable).toBe(true);
-      expect(collapsed.rows[0].isExpanded).toBe(false);
+      expect(collapsed.rows[0]?.isExpandable).toBe(true);
+      expect(collapsed.rows[0]?.isExpanded).toBe(false);
       expect(collapsed.hiddenInto.get('ENG-2')).toBe('ENG-1');
 
       const expanded = buildWorkspaceTreeRows({

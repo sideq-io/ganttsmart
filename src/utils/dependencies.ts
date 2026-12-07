@@ -48,6 +48,7 @@ export function computeCycleForbiddenIds(
   let head = 0;
   while (head < queue.length) {
     const current = queue[head++];
+    if (current === undefined) continue;
     const neighbors = adjacency.get(current);
     if (!neighbors) continue;
     for (const next of neighbors) {

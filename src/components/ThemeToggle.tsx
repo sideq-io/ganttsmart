@@ -91,7 +91,9 @@ export default function ThemeToggle({ theme, onThemeChange }: Props) {
             key={opt.value}
             type="button"
             aria-pressed={active}
-            onClick={() => onThemeChange(opt.value)}
+            onClick={() => {
+              onThemeChange(opt.value);
+            }}
             className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
               active
                 ? 'bg-bg-card text-text-primary shadow-sm border border-border-secondary'

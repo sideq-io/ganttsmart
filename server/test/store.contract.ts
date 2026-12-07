@@ -21,7 +21,7 @@ export function runStoreContract(name: string, makeStore: () => Store, enabled =
       store = makeStore();
       // Unique subs per test so a shared backend (the Firestore emulator) never leaks state between tests.
       counter += 1;
-      const run = `${Date.now()}-${Math.random().toString(36).slice(2)}-${counter}`;
+      const run = `${String(Date.now())}-${Math.random().toString(36).slice(2)}-${String(counter)}`;
       alice = `alice-${run}`;
       bob = `bob-${run}`;
     });
@@ -264,8 +264,9 @@ export function runStoreContract(name: string, makeStore: () => Store, enabled =
           assigneeName: null,
         });
         added.label = 'changed';
-        (await mine())[0].label = 'changed too';
-        expect((await mine())[0].label).toBe(`${tag} immutable`);
+        const first = (await mine())[0];
+        if (first) first.label = 'changed too';
+        expect((await mine())[0]?.label).toBe(`${tag} immutable`);
       });
 
       it('enforces maxEntries atomically in addDayOff including under concurrency', async () => {
@@ -281,7 +282,12 @@ export function runStoreContract(name: string, makeStore: () => Store, enabled =
           Array.from({ length: 5 }, (_, i) =>
             store.addDayOff(
               alice,
-              { label: `${tag} cap-race-${i}`, startDate: '2026-11-27', endDate: '2026-11-27', assigneeName: null },
+              {
+                label: `${tag} cap-race-${String(i)}`,
+                startDate: '2026-11-27',
+                endDate: '2026-11-27',
+                assigneeName: null,
+              },
               { maxEntries: cap },
             ),
           ),

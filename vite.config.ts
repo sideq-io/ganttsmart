@@ -15,7 +15,7 @@ export default defineConfig({
   build: {
     target: 'es2023',
     sourcemap: 'hidden',
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         manualChunks(id) {
           if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/')) {
@@ -24,6 +24,7 @@ export default defineConfig({
           if (id.includes('node_modules/react-router')) {
             return 'router';
           }
+          return undefined;
         },
       },
     },

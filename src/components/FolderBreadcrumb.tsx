@@ -197,8 +197,11 @@ export default function FolderBreadcrumb({
       };
     }
 
+    const firstSeg = segments[0];
+    const lastSeg = segments[segments.length - 1];
+
     if (activeScope.kind === 'initiative') {
-      if (segments.length === 0 || segments[0].scope.kind !== 'initiative') {
+      if (!firstSeg || !lastSeg || firstSeg.scope.kind !== 'initiative') {
         return {
           ancestorSegments: [],
           triggerLabel: placeholder || 'Initiative',
@@ -220,8 +223,9 @@ export default function FolderBreadcrumb({
         };
       }
       const ancestors = segments.slice(0, -1);
-      const leafLabel = segments[segments.length - 1].label;
-      if (ancestors.length === 0) {
+      const leafLabel = lastSeg.label;
+      const parentSeg = ancestors[ancestors.length - 1];
+      if (!parentSeg) {
         return {
           ancestorSegments: [],
           triggerLabel: leafLabel,
@@ -229,7 +233,6 @@ export default function FolderBreadcrumb({
           dropdownMode: { kind: 'root' },
         };
       }
-      const parentSeg = ancestors[ancestors.length - 1];
       return {
         ancestorSegments: ancestors,
         triggerLabel: leafLabel,
@@ -243,7 +246,7 @@ export default function FolderBreadcrumb({
     }
 
     // activeScope.kind === 'project'
-    if (segments.length === 0 || segments[0].scope.kind === 'workspace') {
+    if (!firstSeg || !lastSeg || firstSeg.scope.kind === 'workspace') {
       return {
         ancestorSegments: [],
         triggerLabel: placeholder || 'Initiative',
@@ -253,7 +256,7 @@ export default function FolderBreadcrumb({
     }
 
     const ancestors = segments.slice(0, -1);
-    const projLabel = segments[segments.length - 1].label;
+    const projLabel = lastSeg.label;
     const parentSeg = ancestors[ancestors.length - 1];
     if (parentSeg?.scope.kind === 'initiative') {
       return {
@@ -299,7 +302,9 @@ export default function FolderBreadcrumb({
       }
     };
     document.addEventListener('mousedown', onMouseDown);
-    return () => document.removeEventListener('mousedown', onMouseDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+    };
   }, [open, closePopover]);
 
   const rootInitiativeTree = useMemo(() => {
@@ -337,7 +342,7 @@ export default function FolderBreadcrumb({
         init: node,
         depth,
         path,
-        subtitle: ancestorNames.length > 0 ? ancestorNames.join(' / ') : undefined,
+        ...(ancestorNames.length > 0 ? { subtitle: ancestorNames.join(' / ') } : {}),
       });
       const nextNames = [...ancestorNames, node.name];
       for (const child of childrenByParent.get(node.id) ?? []) {
@@ -367,7 +372,7 @@ export default function FolderBreadcrumb({
           kind: 'initiative' as const,
           id: init.id,
           name: init.name,
-          subtitle,
+          ...(subtitle !== undefined ? { subtitle } : {}),
           depth: trimmed ? 0 : depth,
           health: init.health,
           childCount: childCountByInitId.get(init.id) ?? 0,
@@ -452,11 +457,11 @@ export default function FolderBreadcrumb({
   );
 
   const safeHighlightIndex = flatItems.length === 0 ? -1 : Math.min(highlightedIndex, flatItems.length - 1);
-  const activeOptionId = safeHighlightIndex >= 0 ? `${listboxId}-opt-${safeHighlightIndex}` : undefined;
+  const activeOptionId = safeHighlightIndex >= 0 ? `${listboxId}-opt-${String(safeHighlightIndex)}` : undefined;
 
   useEffect(() => {
     if (!open || safeHighlightIndex < 0) return;
-    optionRefs.current[safeHighlightIndex]?.scrollIntoView?.({ block: 'nearest' });
+    optionRefs.current[safeHighlightIndex]?.scrollIntoView({ block: 'nearest' });
   }, [open, safeHighlightIndex]);
 
   const selectItem = useCallback(
@@ -494,11 +499,13 @@ export default function FolderBreadcrumb({
         onSelectScope({ kind: 'workspace', id: '' });
       } else {
         const parentSeg = ancestorSegments[idx - 1];
-        const parentPath = ancestorSegments
-          .slice(0, idx)
-          .filter((s) => s.scope.kind === 'initiative')
-          .map((s) => s.scope.id);
-        onSelectScope(parentSeg.scope, parentPath.length > 0 ? parentPath : undefined);
+        if (parentSeg) {
+          const parentPath = ancestorSegments
+            .slice(0, idx)
+            .filter((s) => s.scope.kind === 'initiative')
+            .map((s) => s.scope.id);
+          onSelectScope(parentSeg.scope, parentPath.length > 0 ? parentPath : undefined);
+        }
       }
       closePopover();
     },
@@ -538,14 +545,15 @@ export default function FolderBreadcrumb({
       }
       return;
     }
-    if (e.key === 'Enter' && safeHighlightIndex >= 0 && flatItems[safeHighlightIndex]) {
+    const highlightedItem = safeHighlightIndex >= 0 ? flatItems[safeHighlightIndex] : undefined;
+    if (e.key === 'Enter' && highlightedItem) {
       e.preventDefault();
-      selectItem(flatItems[safeHighlightIndex]);
+      selectItem(highlightedItem);
     }
   };
 
   return (
-    <div ref={containerRef} className="flex items-center gap-0.5 min-w-0" onKeyDown={handleKeyDown}>
+    <div ref={containerRef} role="presentation" className="flex items-center gap-0.5 min-w-0" onKeyDown={handleKeyDown}>
       <nav aria-label="Workspace navigation" className="flex items-center gap-0.5 min-w-0">
         {ancestorSegments.map((seg, idx) => {
           const isActiveSegment = seg.scope.kind === activeScope.kind && seg.scope.id === activeScope.id;
@@ -559,7 +567,9 @@ export default function FolderBreadcrumb({
               {idx > 0 && <span className="text-text-muted text-xs select-none px-0.5">/</span>}
               <button
                 type="button"
-                onClick={() => handleAncestorClick(idx)}
+                onClick={() => {
+                  handleAncestorClick(idx);
+                }}
                 className="flex items-center gap-1 h-7 px-1.5 rounded text-xs text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors cursor-pointer max-w-[140px] md:max-w-[180px] min-w-0 truncate"
                 title={ancestorTitle}
               >
@@ -579,7 +589,10 @@ export default function FolderBreadcrumb({
             data-testid="folder-breadcrumb-trigger"
             aria-expanded={open}
             aria-controls={open ? popoverId : undefined}
-            onClick={() => (open ? closePopover() : openPopover())}
+            onClick={() => {
+              if (open) closePopover();
+              else openPopover();
+            }}
             className="flex items-center gap-1.5 h-8 px-2 rounded-md text-sm font-medium text-text-primary hover:bg-bg-hover transition-colors cursor-pointer max-w-[240px] min-w-0"
             title={triggerLabel}
           >
@@ -677,13 +690,15 @@ export default function FolderBreadcrumb({
                           ref={(el) => {
                             optionRefs.current[idx] = el;
                           }}
-                          id={`${listboxId}-opt-${idx}`}
+                          id={`${listboxId}-opt-${String(idx)}`}
                           key={item.id}
                           type="button"
                           tabIndex={-1}
                           role="option"
                           aria-selected={isActive}
-                          onClick={() => selectItem(item)}
+                          onClick={() => {
+                            selectItem(item);
+                          }}
                           className={`w-[calc(100%-8px)] mx-1 px-2 py-1.5 rounded-md flex items-center gap-2 text-left cursor-pointer ${
                             isHighlighted ? 'bg-bg-hover' : 'hover:bg-bg-hover/70'
                           }`}
@@ -721,14 +736,16 @@ export default function FolderBreadcrumb({
                               ref={(el) => {
                                 optionRefs.current[flatIdx] = el;
                               }}
-                              id={`${listboxId}-opt-${flatIdx}`}
+                              id={`${listboxId}-opt-${String(flatIdx)}`}
                               key={`init:${item.id}`}
                               type="button"
                               tabIndex={-1}
                               role="option"
                               aria-selected={isActive}
-                              onClick={() => selectItem(item)}
-                              style={indentPx > 0 ? { paddingLeft: `${8 + indentPx}px` } : undefined}
+                              onClick={() => {
+                                selectItem(item);
+                              }}
+                              style={indentPx > 0 ? { paddingLeft: `${String(8 + indentPx)}px` } : undefined}
                               className={`w-[calc(100%-8px)] mx-1 px-2 py-1.5 rounded-md flex items-center gap-2 text-left cursor-pointer ${
                                 isHighlighted ? 'bg-bg-hover' : 'hover:bg-bg-hover/70'
                               }`}
@@ -781,13 +798,15 @@ export default function FolderBreadcrumb({
                               ref={(el) => {
                                 optionRefs.current[flatIdx] = el;
                               }}
-                              id={`${listboxId}-opt-${flatIdx}`}
+                              id={`${listboxId}-opt-${String(flatIdx)}`}
                               key={`proj:${item.id}`}
                               type="button"
                               tabIndex={-1}
                               role="option"
                               aria-selected={isActive}
-                              onClick={() => selectItem(item)}
+                              onClick={() => {
+                                selectItem(item);
+                              }}
                               className={`w-[calc(100%-8px)] mx-1 px-2 py-1.5 rounded-md flex items-center gap-2 text-left cursor-pointer ${
                                 isHighlighted ? 'bg-bg-hover' : 'hover:bg-bg-hover/70'
                               }`}

@@ -91,7 +91,7 @@ export default function GanttView({
     fetchViewer(linearToken)
       .then((viewer) => {
         if (!cancelled) {
-          setUserName(viewer?.name ?? '');
+          setUserName(viewer.name);
         }
       })
       .catch(() => {
@@ -103,6 +103,10 @@ export default function GanttView({
       cancelled = true;
     };
   }, [linearToken]);
+
+  const handleLinearAuthError = useCallback(() => {
+    void onLinearAuthError();
+  }, [onLinearAuthError]);
 
   const {
     initiatives,
@@ -182,7 +186,7 @@ export default function GanttView({
     createRelationsByIdentifiers,
     removeRelation,
     reorderTask,
-  } = useLinearData(linearToken, onLinearAuthError, initialRequestedScope);
+  } = useLinearData(linearToken, handleLinearAuthError, initialRequestedScope);
 
   // Keep ?project= / ?initiative= / ?scope=workspace|none synchronized in the URL
   const searchParamsRef = useRef(searchParams);
@@ -258,8 +262,12 @@ export default function GanttView({
   daysOffAddRef.current = daysOff.add;
 
   const [showDaysOff, setShowDaysOff] = useState(false);
-  const openDaysOff = useCallback(() => setShowDaysOff(true), []);
-  const closeDaysOff = useCallback(() => setShowDaysOff(false), []);
+  const openDaysOff = useCallback(() => {
+    setShowDaysOff(true);
+  }, []);
+  const closeDaysOff = useCallback(() => {
+    setShowDaysOff(false);
+  }, []);
 
   const handleAddDayOff = useCallback(
     async (input: NewDayOff) => {
@@ -285,7 +293,9 @@ export default function GanttView({
 
   useEffect(() => {
     setDetailPanelDaysOff(daysOff.entries);
-    return () => setDetailPanelDaysOff([]);
+    return () => {
+      setDetailPanelDaysOff([]);
+    };
   }, [daysOff.entries]);
 
   const inlineEdit = useMemo<InlineEditHandlers>(
@@ -392,12 +402,12 @@ export default function GanttView({
   useEffect(() => mountDetailPanelHost(), []);
   useEffect(() => mountMilestonePanelHost(), []);
   useEffect(() => {
-    setDetailPanelHostErrorHandler(() =>
-      toastReload('Failed to load detail panel — reload to get the latest version.'),
-    );
-    setMilestonePanelHostErrorHandler(() =>
-      toastReload('Failed to load milestone panel — reload to get the latest version.'),
-    );
+    setDetailPanelHostErrorHandler(() => {
+      toastReload('Failed to load detail panel — reload to get the latest version.');
+    });
+    setMilestonePanelHostErrorHandler(() => {
+      toastReload('Failed to load milestone panel — reload to get the latest version.');
+    });
     return () => {
       setDetailPanelHostErrorHandler(null);
       setMilestonePanelHostErrorHandler(null);
@@ -407,13 +417,17 @@ export default function GanttView({
   // Register the remove handler for DetailPanel's × buttons
   useEffect(() => {
     setRemoveRelationHandler(removeRelation);
-    return () => setRemoveRelationHandler(null);
+    return () => {
+      setRemoveRelationHandler(null);
+    };
   }, [removeRelation]);
 
   // Register the date handler for MilestonePanel's date picker
   useEffect(() => {
     setMilestoneDateHandler(updateMilestoneDate);
-    return () => setMilestoneDateHandler(null);
+    return () => {
+      setMilestoneDateHandler(null);
+    };
   }, [updateMilestoneDate]);
 
   useEffect(() => {
@@ -446,7 +460,9 @@ export default function GanttView({
 
   useEffect(() => {
     setMilestonePanelTasks(allKnownTasks);
-    return () => setMilestonePanelTasks(null);
+    return () => {
+      setMilestonePanelTasks(null);
+    };
   }, [allKnownTasks]);
 
   useEffect(() => {
@@ -487,7 +503,9 @@ export default function GanttView({
       for (const m of classifiedMilestones.unscheduled) entries.push({ milestone: m, isExternal: false });
     }
     setMilestonePanelMilestoneMap(entries);
-    return () => setMilestonePanelMilestoneMap([]);
+    return () => {
+      setMilestonePanelMilestoneMap([]);
+    };
   }, [
     projectNodes,
     activeScope.kind,
@@ -550,7 +568,7 @@ export default function GanttView({
       }
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
-        if (e.key === 'Escape' && tag === 'INPUT' && target?.dataset.searchInput === 'true') {
+        if (e.key === 'Escape' && tag === 'INPUT' && target?.dataset['searchInput'] === 'true') {
           e.preventDefault();
           if (filters.search) setFilters({ ...filters, search: '' });
           target.blur();
@@ -562,7 +580,9 @@ export default function GanttView({
       if (e.key === '-' || e.key === '_') zoomOut();
     };
     document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
+    return () => {
+      document.removeEventListener('keydown', handler);
+    };
   }, [refresh, filters, setFilters, zoomIn, zoomOut]);
 
   const ganttTasks = useMemo(
@@ -577,6 +597,14 @@ export default function GanttView({
     setShowOnboarding(false);
     localStorage.setItem('gantt_onboarding_done', '1');
   };
+
+  const handleAddProjectLinkToLinear = useCallback(() => {
+    void addProjectLinkToLinear();
+  }, [addProjectLinkToLinear]);
+
+  const handleLoadAllScopeProjects = useCallback(() => {
+    void loadAllScopeProjects();
+  }, [loadAllScopeProjects]);
 
   return (
     <div className="h-screen flex flex-col bg-bg-primary overflow-hidden print:h-auto print:block print:overflow-visible">
@@ -602,7 +630,7 @@ export default function GanttView({
         linearProjectUrl={linearProjectUrl}
         isLinkedInLinear={isLinkedInLinear}
         linkingToLinear={linkingToLinear}
-        onAddToLinear={addProjectLinkToLinear}
+        onAddToLinear={handleAddProjectLinkToLinear}
         onOpenDaysOff={openDaysOff}
         daysOffCount={daysOff.entries.length}
       />
@@ -618,7 +646,7 @@ export default function GanttView({
         statusColumnHidden={!selectedColumns.includes('status')}
         unloadedProjectCount={activeScope.kind !== 'project' ? unloadedProjectIds.length : 0}
         loadingAllProjects={loadingAllProjects}
-        onLoadAllProjects={loadAllScopeProjects}
+        onLoadAllProjects={handleLoadAllScopeProjects}
       />
 
       <div className="flex-1 min-h-0 overflow-hidden print:overflow-visible">
@@ -675,7 +703,7 @@ export default function GanttView({
           onOpenRowDetail={handleOpenRowDetail}
           unloadedProjectCount={activeScope.kind !== 'project' ? unloadedProjectIds.length : 0}
           loadingAllProjects={loadingAllProjects}
-          onLoadAllProjects={loadAllScopeProjects}
+          onLoadAllProjects={handleLoadAllScopeProjects}
           onSwitchScope={handleSwitchScope}
         />
       </div>

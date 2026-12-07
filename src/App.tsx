@@ -43,6 +43,14 @@ export default function App() {
     if (newToken === null) await disconnectLinear();
   }, [refreshLinearToken, disconnectLinear]);
 
+  const handleSignOut = useCallback(() => {
+    void signOut();
+  }, [signOut]);
+
+  const handleDisconnectLinear = useCallback(() => {
+    void disconnectLinear();
+  }, [disconnectLinear]);
+
   // Initialize theme on app load (applies class to <html> even on auth pages)
   const { theme, setTheme } = useTheme();
 
@@ -51,16 +59,16 @@ export default function App() {
       {loading ? (
         <Spinner />
       ) : !user ? (
-        <SessionExpired message={signedOutMessage ?? undefined} />
+        <SessionExpired {...(signedOutMessage ? { message: signedOutMessage } : {})} />
       ) : !linearToken ? (
-        <LinearConnect userEmail={user.email} error={linearError} onConnect={connectLinear} onSignOut={signOut} />
+        <LinearConnect userEmail={user.email} error={linearError} onConnect={connectLinear} onSignOut={handleSignOut} />
       ) : (
         <Suspense fallback={<Spinner />}>
           <GanttView
             linearToken={linearToken}
-            onDisconnectLinear={disconnectLinear}
+            onDisconnectLinear={handleDisconnectLinear}
             onLinearAuthError={handleLinearAuthError}
-            onSignOut={signOut}
+            onSignOut={handleSignOut}
             theme={theme}
             setTheme={setTheme}
           />

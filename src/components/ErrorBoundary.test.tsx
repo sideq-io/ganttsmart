@@ -14,7 +14,7 @@ function ThrowingChild({ shouldThrow, message = 'Chunk failed' }: { shouldThrow:
 describe('ErrorBoundary', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
-  let consoleErrorSpy: ReturnType<typeof vi.spyOn> | null = null;
+  let consoleErrorSpy: { mockRestore: () => void } | null = null;
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -26,6 +26,7 @@ describe('ErrorBoundary', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -38,55 +39,59 @@ describe('ErrorBoundary', () => {
 
   it('renders children normally when no error occurs', async () => {
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <ErrorBoundary fallback={null}>
           <ThrowingChild shouldThrow={false} />
         </ErrorBoundary>,
       );
     });
 
-    expect(container!.querySelector('[data-testid="healthy-child"]')?.textContent).toBe('Loaded cleanly');
+    expect(container?.querySelector('[data-testid="healthy-child"]')?.textContent).toBe('Loaded cleanly');
   });
 
   it('renders empty output when fallback={null} and a child throws', async () => {
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <ErrorBoundary fallback={null}>
           <ThrowingChild shouldThrow message="Lazy panel failed" />
         </ErrorBoundary>,
       );
     });
 
-    expect(container!.innerHTML).toBe('');
-    expect(container!.textContent).toBe('');
-    expect(container!.textContent).not.toContain('Something went wrong');
+    expect(container?.innerHTML).toBe('');
+    expect(container?.textContent).toBe('');
+    expect(container?.textContent).not.toContain('Something went wrong');
   });
 
   it('renders the default error card when fallback is omitted', async () => {
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <ErrorBoundary>
           <ThrowingChild shouldThrow message="Unexpected crash" />
         </ErrorBoundary>,
       );
     });
 
-    expect(container!.textContent).toContain('Something went wrong');
-    expect(container!.textContent).toContain('Unexpected crash');
-    expect(container!.querySelector('button')?.textContent).toBe('Try Again');
+    expect(container?.textContent).toContain('Something went wrong');
+    expect(container?.textContent).toContain('Unexpected crash');
+    expect(container?.querySelector('button')?.textContent).toBe('Try Again');
   });
 
   it('renders a custom fallback element when provided', async () => {
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <ErrorBoundary fallback={<div data-testid="custom-fallback">Unavailable</div>}>
           <ThrowingChild shouldThrow />
         </ErrorBoundary>,
       );
     });
 
-    expect(container!.querySelector('[data-testid="custom-fallback"]')?.textContent).toBe('Unavailable');
-    expect(container!.textContent).not.toContain('Something went wrong');
+    expect(container?.querySelector('[data-testid="custom-fallback"]')?.textContent).toBe('Unavailable');
+    expect(container?.textContent).not.toContain('Something went wrong');
   });
 
   it('recovers when Try Again is clicked and child stops throwing', async () => {
@@ -96,21 +101,24 @@ describe('ErrorBoundary', () => {
     }
 
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <ErrorBoundary>
           <FlakyChild />
         </ErrorBoundary>,
       );
     });
 
-    expect(container!.textContent).toContain('Something went wrong');
+    expect(container?.textContent).toContain('Something went wrong');
     shouldThrow = false;
 
-    const retryBtn = container!.querySelector('button')!;
+    const retryBtn = container?.querySelector('button');
+    expect(retryBtn).not.toBeNull();
     await act(async () => {
-      retryBtn.click();
+      await Promise.resolve();
+      retryBtn?.click();
     });
 
-    expect(container!.querySelector('[data-testid="healthy-child"]')?.textContent).toBe('Loaded cleanly');
+    expect(container?.querySelector('[data-testid="healthy-child"]')?.textContent).toBe('Loaded cleanly');
   });
 });

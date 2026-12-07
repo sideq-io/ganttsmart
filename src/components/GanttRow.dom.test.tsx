@@ -55,6 +55,7 @@ describe('GanttRow keyboard shortcuts & inline milestones (happy-dom)', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -75,18 +76,19 @@ describe('GanttRow keyboard shortcuts & inline milestones (happy-dom)', () => {
 
   it('opens DetailPanel on Enter and i, and starts inline title rename on F2 without conflicting with s or Alt+Arrow', async () => {
     const onOpenDetail = vi.fn();
-    const renameTask = vi.fn(async () => {});
+    const renameTask = vi.fn(() => Promise.resolve());
     const onReorder = vi.fn();
     const inlineEdit: InlineEditHandlers = {
-      loadWorkflowStates: vi.fn(async () => []),
-      loadAssignableUsers: vi.fn(async () => []),
-      setStatus: vi.fn(async () => {}),
-      setAssignee: vi.fn(async () => {}),
+      loadWorkflowStates: vi.fn(() => Promise.resolve([])),
+      loadAssignableUsers: vi.fn(() => Promise.resolve([])),
+      setStatus: vi.fn(() => Promise.resolve()),
+      setAssignee: vi.fn(() => Promise.resolve()),
       renameTask,
     };
 
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <>
           <GanttRow
             {...baseProps}
@@ -106,24 +108,28 @@ describe('GanttRow keyboard shortcuts & inline milestones (happy-dom)', () => {
       );
     });
 
-    const row1 = tbody!.querySelector('tr[data-task-id="ENG-1"]') as HTMLTableRowElement;
+    const row1 = tbody?.querySelector<HTMLTableRowElement>('tr[data-task-id="ENG-1"]') ?? null;
     expect(row1).not.toBeNull();
+    if (!row1) return;
     row1.focus();
 
     // Enter opens DetailPanel
     await act(async () => {
+      await Promise.resolve();
       row1.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onOpenDetail).toHaveBeenCalledTimes(1);
 
     // 'i' opens DetailPanel
     await act(async () => {
+      await Promise.resolve();
       row1.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }));
     });
     expect(onOpenDetail).toHaveBeenCalledTimes(2);
 
     // 's' opens Status menu without opening DetailPanel
     await act(async () => {
+      await Promise.resolve();
       row1.dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }));
     });
     expect(onOpenDetail).toHaveBeenCalledTimes(2);
@@ -131,41 +137,48 @@ describe('GanttRow keyboard shortcuts & inline milestones (happy-dom)', () => {
 
     // Close menu with Escape before testing F2
     await act(async () => {
+      await Promise.resolve();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
 
     // Alt+ArrowDown still reorders
     await act(async () => {
+      await Promise.resolve();
       row1.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }));
     });
     expect(onReorder).toHaveBeenCalledWith('ENG-1', 'ENG-2', true);
 
     // F2 starts inline rename and Enter saves
     await act(async () => {
+      await Promise.resolve();
       row1.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
     });
-    const titleInput = row1.querySelector('input[data-inline-edit="title"]') as HTMLInputElement | null;
+    const titleInput = row1.querySelector<HTMLInputElement>('input[data-inline-edit="title"]');
     expect(titleInput).not.toBeNull();
+    if (!titleInput) return;
 
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-      setter.call(titleInput, 'Renamed Task');
-      titleInput!.dispatchEvent(new Event('input', { bubbles: true }));
+      await Promise.resolve();
+      Reflect.set(HTMLInputElement.prototype, 'value', 'Renamed Task', titleInput);
+      titleInput.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => {
-      titleInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await Promise.resolve();
+      titleInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(renameTask).toHaveBeenCalledWith('uuid-1', 'Renamed Task');
 
     // F2 followed by Escape cancels rename and restores focus to the row
     await act(async () => {
+      await Promise.resolve();
       row1.focus();
       row1.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
     });
-    const cancelInput = row1.querySelector('input[data-inline-edit="title"]') as HTMLInputElement | null;
+    const cancelInput = row1.querySelector<HTMLInputElement>('input[data-inline-edit="title"]');
     expect(cancelInput).not.toBeNull();
     await act(async () => {
-      cancelInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await Promise.resolve();
+      cancelInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(row1.querySelector('input[data-inline-edit="title"]')).toBeNull();
     expect(document.activeElement).toBe(row1);
@@ -187,7 +200,8 @@ describe('GanttRow keyboard shortcuts & inline milestones (happy-dom)', () => {
     });
 
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <GanttRow
           {...baseProps}
           row={projectRow}
@@ -199,20 +213,24 @@ describe('GanttRow keyboard shortcuts & inline milestones (happy-dom)', () => {
       );
     });
 
-    const diamond = tbody!.querySelector('[data-milestone-diamond="ms-inline"]') as HTMLElement;
+    const diamond = tbody?.querySelector<HTMLElement>('[data-milestone-diamond="ms-inline"]') ?? null;
     expect(diamond).not.toBeNull();
+    if (!diamond) return;
 
     await act(async () => {
+      await Promise.resolve();
       diamond.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     });
     expect(onMilestoneKeyReschedule).toHaveBeenCalledWith(expect.objectContaining({ id: 'ms-inline' }), 1);
 
     await act(async () => {
+      await Promise.resolve();
       diamond.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     });
     expect(onMilestoneKeyReschedule).toHaveBeenCalledWith(expect.objectContaining({ id: 'ms-inline' }), -1);
 
     await act(async () => {
+      await Promise.resolve();
       diamond.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onMilestoneClick).toHaveBeenCalledTimes(1);

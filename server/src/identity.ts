@@ -76,5 +76,5 @@ export function createIapVerifier(opts: {
 /** Local-development identity; config.ts refuses to load DEV_USER_EMAIL in production. */
 export function createDevIdentity(email: string): () => Promise<Identity> {
   const identity: Identity = { sub: 'dev:' + email, email };
-  return async () => ({ ...identity });
+  return () => Promise.resolve({ ...identity });
 }

@@ -18,6 +18,7 @@ describe('FilterBar', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -37,6 +38,7 @@ describe('FilterBar', () => {
 
   it('renders filter-bar without standalone search input, mobile Filter drawer, or Plan vs Actual button', async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.render(<FilterBar filters={baseFilters} onFiltersChange={vi.fn()} />);
     });
 
@@ -44,8 +46,8 @@ describe('FilterBar', () => {
     expect(bar).not.toBeNull();
     expect(container?.querySelector('input')).toBeNull();
     const buttons = Array.from(container?.querySelectorAll('button') ?? []);
-    expect(buttons.find((b) => b.textContent?.trim() === 'Filter')).toBeUndefined();
-    expect(buttons.find((b) => b.textContent?.includes('Plan vs Actual'))).toBeUndefined();
+    expect(buttons.find((b) => b.textContent.trim() === 'Filter')).toBeUndefined();
+    expect(buttons.find((b) => b.textContent.includes('Plan vs Actual'))).toBeUndefined();
     expect(buttons).toHaveLength(0);
   });
 
@@ -53,15 +55,17 @@ describe('FilterBar', () => {
     const onFiltersChange = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(<FilterBar filters={baseFilters} onFiltersChange={onFiltersChange} statusColumnHidden={true} />);
     });
 
     const completedBtn = Array.from(container?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Completed',
+      (b) => b.textContent.trim() === 'Completed',
     );
     expect(completedBtn).toBeDefined();
 
     await act(async () => {
+      await Promise.resolve();
       completedBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -83,6 +87,7 @@ describe('FilterBar', () => {
     };
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(<FilterBar filters={activeFilters} onFiltersChange={onFiltersChange} />);
     });
 
@@ -93,11 +98,12 @@ describe('FilterBar', () => {
     expect(container?.textContent).toContain('Completed hidden');
 
     const clearAllBtn = Array.from(container?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Clear all',
+      (b) => b.textContent.trim() === 'Clear all',
     );
     expect(clearAllBtn).toBeDefined();
 
     await act(async () => {
+      await Promise.resolve();
       clearAllBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -113,6 +119,7 @@ describe('FilterBar', () => {
 
   it('does not render a Legend button (moved to Header)', async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.render(<FilterBar filters={baseFilters} onFiltersChange={vi.fn()} />);
     });
 
@@ -124,16 +131,17 @@ describe('FilterBar', () => {
     const onFiltersChange = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(<FilterBar filters={{ ...baseFilters, search: 'valve' }} onFiltersChange={onFiltersChange} />);
     });
 
     expect(container?.textContent).toContain('"valve"');
-    const clearChipBtn = container?.querySelector(
-      'button[aria-label="Clear search filter"]',
-    ) as HTMLButtonElement | null;
+    const clearChipBtn =
+      container?.querySelector<HTMLButtonElement>('button[aria-label="Clear search filter"]') ?? null;
     expect(clearChipBtn).not.toBeNull();
 
     await act(async () => {
+      await Promise.resolve();
       clearChipBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -147,6 +155,7 @@ describe('FilterBar', () => {
     const onLoadAllProjects = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <FilterBar
           filters={{ ...baseFilters, search: '   ', showCompleted: false }}
@@ -159,6 +168,7 @@ describe('FilterBar', () => {
     expect(container?.querySelector('[data-testid="load-all-projects-btn"]')).toBeNull();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <FilterBar
           filters={{ ...baseFilters, search: 'auth' }}
@@ -169,17 +179,19 @@ describe('FilterBar', () => {
       );
     });
 
-    const btn = container?.querySelector('[data-testid="load-all-projects-btn"]') as HTMLButtonElement | null;
+    const btn = container?.querySelector<HTMLButtonElement>('[data-testid="load-all-projects-btn"]') ?? null;
     expect(btn).not.toBeNull();
     expect(btn?.textContent).toBe('Load all 4 projects to search issues');
     expect(btn?.disabled).toBe(false);
 
     await act(async () => {
+      await Promise.resolve();
       btn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(onLoadAllProjects).toHaveBeenCalledTimes(1);
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <FilterBar
           filters={{ ...baseFilters, assignee: 'Alice' }}
@@ -191,12 +203,13 @@ describe('FilterBar', () => {
       );
     });
 
-    const loadingBtn = container?.querySelector('[data-testid="load-all-projects-btn"]') as HTMLButtonElement | null;
+    const loadingBtn = container?.querySelector<HTMLButtonElement>('[data-testid="load-all-projects-btn"]') ?? null;
     expect(loadingBtn).not.toBeNull();
     expect(loadingBtn?.textContent).toBe('Loading projects…');
     expect(loadingBtn?.disabled).toBe(true);
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <FilterBar
           filters={{ ...baseFilters, status: 'Done' }}
@@ -221,6 +234,7 @@ describe('FilterBar', () => {
     };
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(<FilterBar filters={activeFilters} onFiltersChange={onFiltersChange} />);
     });
 
@@ -239,7 +253,8 @@ describe('FilterBar', () => {
     expect(clearCompleted).not.toBeNull();
 
     await act(async () => {
-      clearAssignee!.click();
+      await Promise.resolve();
+      clearAssignee?.click();
     });
     expect(onFiltersChange).toHaveBeenCalledWith({
       ...activeFilters,
@@ -247,7 +262,8 @@ describe('FilterBar', () => {
     });
 
     await act(async () => {
-      clearDate!.click();
+      await Promise.resolve();
+      clearDate?.click();
     });
     expect(onFiltersChange).toHaveBeenCalledWith({
       ...activeFilters,
@@ -258,6 +274,7 @@ describe('FilterBar', () => {
 
   it('shows styled InfoTooltips on Cross-project and Edit external toggles without native title', async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <FilterBar
           filters={baseFilters}
@@ -272,19 +289,23 @@ describe('FilterBar', () => {
     });
 
     const buttons = Array.from(container?.querySelectorAll('button') ?? []);
-    const crossBtn = buttons.find((b) => b.textContent?.includes('Cross-project'))!;
-    const editExtBtn = buttons.find((b) => b.textContent?.includes('Edit external'))!;
-    expect(crossBtn.getAttribute('title')).toBeNull();
-    expect(editExtBtn.getAttribute('title')).toBeNull();
+    const crossBtn = buttons.find((b) => b.textContent.includes('Cross-project'));
+    const editExtBtn = buttons.find((b) => b.textContent.includes('Edit external'));
+    expect(crossBtn).toBeDefined();
+    expect(editExtBtn).toBeDefined();
+    expect(crossBtn?.getAttribute('title')).toBeNull();
+    expect(editExtBtn?.getAttribute('title')).toBeNull();
 
     await act(async () => {
-      crossBtn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      await Promise.resolve();
+      crossBtn?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     });
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('cross-project dependency arrows');
 
     await act(async () => {
-      crossBtn.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-      editExtBtn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      await Promise.resolve();
+      crossBtn?.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      editExtBtn?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     });
     expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('inline editing directly in Linear');
   });

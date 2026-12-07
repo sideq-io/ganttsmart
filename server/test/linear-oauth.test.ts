@@ -13,15 +13,17 @@ interface Call {
 /** A stub fetch that records each call and replies with the given status and body. */
 function stubFetch(status: number, body: unknown) {
   const calls: Call[] = [];
-  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const rawBody = typeof init?.body === 'string' ? init.body : '';
     calls.push({
-      url: String(input),
+      url,
       method: init?.method,
       contentType: new Headers(init?.headers).get('content-type'),
-      form: new URLSearchParams(String(init?.body)),
+      form: new URLSearchParams(rawBody),
     });
     const text = typeof body === 'string' ? body : JSON.stringify(body);
-    return new Response(text, { status, headers: { 'content-type': 'application/json' } });
+    return Promise.resolve(new Response(text, { status, headers: { 'content-type': 'application/json' } }));
   }) as typeof globalThis.fetch;
   return { fetch, calls };
 }
@@ -76,10 +78,11 @@ describe('createLinearOAuth', () => {
       expiresAt: NOW + 86399 * 1000,
     });
     expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe('https://api.linear.app/oauth/token');
-    expect(calls[0].method).toBe('POST');
-    expect(calls[0].contentType).toBe('application/x-www-form-urlencoded');
-    expect(Object.fromEntries(calls[0].form)).toEqual({
+    const call = calls[0];
+    expect(call?.url).toBe('https://api.linear.app/oauth/token');
+    expect(call?.method).toBe('POST');
+    expect(call?.contentType).toBe('application/x-www-form-urlencoded');
+    expect(Object.fromEntries(call?.form ?? [])).toEqual({
       grant_type: 'authorization_code',
       code: 'the-code',
       redirect_uri: 'https://app.example.com/api/linear/callback',
@@ -96,7 +99,7 @@ describe('createLinearOAuth', () => {
     });
     await oauth(fetch).exchangeCode('the-code', 'verifier-xyz');
     expect(calls).toHaveLength(1);
-    expect(Object.fromEntries(calls[0].form)).toEqual({
+    expect(Object.fromEntries(calls[0]?.form ?? [])).toEqual({
       grant_type: 'authorization_code',
       code: 'the-code',
       redirect_uri: 'https://app.example.com/api/linear/callback',
@@ -136,9 +139,9 @@ describe('createLinearOAuth', () => {
       refreshToken: 'refresh-2',
       expiresAt: NOW + 86399 * 1000,
     });
-    expect(calls[0].url).toBe('https://api.linear.app/oauth/token');
-    expect(calls[0].contentType).toBe('application/x-www-form-urlencoded');
-    expect(Object.fromEntries(calls[0].form)).toEqual({
+    expect(calls[0]?.url).toBe('https://api.linear.app/oauth/token');
+    expect(calls[0]?.contentType).toBe('application/x-www-form-urlencoded');
+    expect(Object.fromEntries(calls[0]?.form ?? [])).toEqual({
       grant_type: 'refresh_token',
       refresh_token: 'refresh-1',
       client_id: 'client-id',
@@ -178,10 +181,10 @@ describe('createLinearOAuth', () => {
     const { fetch, calls } = stubFetch(200, {});
     await oauth(fetch).revoke('access-1');
     expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe('https://api.linear.app/oauth/revoke');
-    expect(calls[0].method).toBe('POST');
-    expect(calls[0].contentType).toBe('application/x-www-form-urlencoded');
-    expect(calls[0].form.get('token')).toBe('access-1');
+    expect(calls[0]?.url).toBe('https://api.linear.app/oauth/revoke');
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.contentType).toBe('application/x-www-form-urlencoded');
+    expect(calls[0]?.form.get('token')).toBe('access-1');
   });
 
   it('revoke swallows a 400', async () => {
@@ -190,9 +193,7 @@ describe('createLinearOAuth', () => {
   });
 
   it('revoke swallows a network error', async () => {
-    const fetch = (async () => {
-      throw new TypeError('fetch failed');
-    }) as typeof globalThis.fetch;
+    const fetch = (() => Promise.reject(new TypeError('fetch failed'))) as typeof globalThis.fetch;
     await expect(oauth(fetch).revoke('access-1')).resolves.toBeUndefined();
   });
 
@@ -200,25 +201,25 @@ describe('createLinearOAuth', () => {
     let canceledOk = false;
     let canceledErr = false;
 
-    const okFetch = (async () => {
+    const okFetch = (() => {
       const stream = new ReadableStream({
         cancel() {
           canceledOk = true;
         },
       });
-      return new Response(stream, { status: 200 });
+      return Promise.resolve(new Response(stream, { status: 200 }));
     }) as typeof globalThis.fetch;
 
     await oauth(okFetch).revoke('tok-ok');
     expect(canceledOk).toBe(true);
 
-    const errFetch = (async () => {
+    const errFetch = (() => {
       const stream = new ReadableStream({
         cancel() {
           canceledErr = true;
         },
       });
-      return new Response(stream, { status: 400 });
+      return Promise.resolve(new Response(stream, { status: 400 }));
     }) as typeof globalThis.fetch;
 
     await oauth(errFetch).revoke('tok-err');

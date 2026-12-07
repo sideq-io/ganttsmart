@@ -165,7 +165,7 @@ export function buildProjectGroups({
       tasks: groupTasks,
       unscheduledTasks: groupUnscheduledTasks,
       projectTargetDate: targetDate,
-      today,
+      ...(today !== undefined ? { today } : {}),
     });
     const { summaryStart, summaryEnd } = computeSummarySpan(startDate, targetDate, groupTasks, classified.scheduled);
     externalGroups.push({
@@ -242,7 +242,7 @@ export function buildUnscheduledProjectGroups({
       tasks: groupTasks,
       unscheduledTasks: groupUnscheduledTasks,
       projectTargetDate: targetDate,
-      today,
+      ...(today !== undefined ? { today } : {}),
     });
     if (groupUnscheduledTasks.length === 0 && classified.unscheduled.length === 0) continue;
 

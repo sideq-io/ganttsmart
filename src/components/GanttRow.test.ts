@@ -42,7 +42,7 @@ function makeIssueRow(overrides: Partial<Task> = {}, rowOverrides: Partial<Gantt
     description: t.description,
     startDate: t.startDate,
     due: t.due,
-    isDueImplicit: t.isDueImplicit,
+    ...(t.isDueImplicit !== undefined ? { isDueImplicit: t.isDueImplicit } : {}),
     status: t.status,
     statusType: t.statusType,
     priorityVal: t.priorityVal,
@@ -62,9 +62,9 @@ function makeIssueRow(overrides: Partial<Task> = {}, rowOverrides: Partial<Gantt
     progress: t.progress,
     totalChildren: t.totalChildren,
     completedChildren: t.completedChildren,
-    completedAt: t.completedAt,
-    isExternal: t.isExternal,
-    isUnscheduledExternal: t.isUnscheduledExternal,
+    ...(t.completedAt !== undefined ? { completedAt: t.completedAt } : {}),
+    ...(t.isExternal !== undefined ? { isExternal: t.isExternal } : {}),
+    ...(t.isUnscheduledExternal !== undefined ? { isUnscheduledExternal: t.isUnscheduledExternal } : {}),
     ...rowOverrides,
   };
 }
@@ -176,11 +176,11 @@ describe('GanttRow - External task Issue cell', () => {
 });
 
 const noopInlineEdit: InlineEditHandlers = {
-  loadWorkflowStates: vi.fn(async () => []),
-  loadAssignableUsers: vi.fn(async () => []),
-  setStatus: vi.fn(async () => {}),
-  setAssignee: vi.fn(async () => {}),
-  renameTask: vi.fn(async () => {}),
+  loadWorkflowStates: vi.fn(() => Promise.resolve([])),
+  loadAssignableUsers: vi.fn(() => Promise.resolve([])),
+  setStatus: vi.fn(() => Promise.resolve()),
+  setAssignee: vi.fn(() => Promise.resolve()),
+  renameTask: vi.fn(() => Promise.resolve()),
 };
 
 describe('GanttRow - Duration cell', () => {
@@ -192,7 +192,7 @@ describe('GanttRow - Duration cell', () => {
         ...defaultProps,
         row,
         visibleColumns: ['id', 'task', 'duration'],
-        onReschedule: vi.fn(async () => {}),
+        onReschedule: vi.fn(() => Promise.resolve()),
       }),
     );
 
@@ -208,7 +208,7 @@ describe('GanttRow - Duration cell', () => {
         ...defaultProps,
         row,
         visibleColumns: ['id', 'task', 'duration'],
-        onReschedule: vi.fn(async () => {}),
+        onReschedule: vi.fn(() => Promise.resolve()),
         isExternalReadOnly: true,
       }),
     );
@@ -225,7 +225,7 @@ describe('GanttRow - Duration cell', () => {
         ...defaultProps,
         row,
         visibleColumns: ['id', 'task', 'duration'],
-        onRescheduleStart: vi.fn(async () => {}),
+        onRescheduleStart: vi.fn(() => Promise.resolve()),
       }),
     );
 
@@ -257,8 +257,8 @@ describe('GanttRow - Duration cell', () => {
         ...defaultProps,
         row,
         visibleColumns: ['id', 'task', 'duration'],
-        onRescheduleStart: vi.fn(async () => {}),
-        onReschedule: vi.fn(async () => {}),
+        onRescheduleStart: vi.fn(() => Promise.resolve()),
+        onReschedule: vi.fn(() => Promise.resolve()),
       }),
     );
 
@@ -292,8 +292,8 @@ describe('GanttRow - Blocked by and Blocks cells', () => {
         taskByIdMap,
         depViolation: ['ENG-10'],
         inlineEdit: noopInlineEdit,
-        onCreateRelationsByIdentifiers: vi.fn(async () => ({ added: [], failed: [] })),
-        onRemoveRelation: vi.fn(async () => {}),
+        onCreateRelationsByIdentifiers: vi.fn(() => Promise.resolve({ added: [], failed: [] })),
+        onRemoveRelation: vi.fn(() => Promise.resolve()),
       }),
     );
 
@@ -332,8 +332,8 @@ describe('GanttRow - Blocked by and Blocks cells', () => {
         taskByIdMap,
         isExternalReadOnly: false,
         inlineEdit: noopInlineEdit,
-        onCreateRelationsByIdentifiers: vi.fn(async () => ({ added: [], failed: [] })),
-        onRemoveRelation: vi.fn(async () => {}),
+        onCreateRelationsByIdentifiers: vi.fn(() => Promise.resolve({ added: [], failed: [] })),
+        onRemoveRelation: vi.fn(() => Promise.resolve()),
       }),
     );
 
@@ -524,12 +524,12 @@ function makeRow(overrides: Partial<GanttRowItem> = {}): GanttRowItem {
 }
 
 const noopRowInlineEdit: RowInlineEditHandlers = {
-  loadWorkflowStates: vi.fn(async () => []),
-  loadAssignableUsers: vi.fn(async () => []),
-  loadProjectStatuses: vi.fn(async () => []),
-  setStatus: vi.fn(async () => {}),
-  setAssignee: vi.fn(async () => {}),
-  renameRow: vi.fn(async () => {}),
+  loadWorkflowStates: vi.fn(() => Promise.resolve([])),
+  loadAssignableUsers: vi.fn(() => Promise.resolve([])),
+  loadProjectStatuses: vi.fn(() => Promise.resolve([])),
+  setStatus: vi.fn(() => Promise.resolve()),
+  setAssignee: vi.fn(() => Promise.resolve()),
+  renameRow: vi.fn(() => Promise.resolve()),
 };
 
 describe('GanttRow - Unified row kinds (initiative and project)', () => {
@@ -550,8 +550,8 @@ describe('GanttRow - Unified row kinds (initiative and project)', () => {
         visibleColumns: ['id', 'task', 'blockedBy', 'blocks'],
         rowInlineEdit: noopRowInlineEdit,
         onConnectStart: vi.fn(),
-        onCreateRelationsByIdentifiers: vi.fn(async () => ({ added: [], failed: [] })),
-        onRemoveRelation: vi.fn(async () => {}),
+        onCreateRelationsByIdentifiers: vi.fn(() => Promise.resolve({ added: [], failed: [] })),
+        onRemoveRelation: vi.fn(() => Promise.resolve()),
       }),
     );
 
@@ -743,13 +743,13 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
         row,
         visibleColumns: ['id', 'task', 'priority'],
         rowInlineEdit: {
-          loadWorkflowStates: vi.fn(async () => []),
-          loadAssignableUsers: vi.fn(async () => []),
-          loadProjectStatuses: vi.fn(async () => []),
-          setStatus: vi.fn(async () => {}),
-          setAssignee: vi.fn(async () => {}),
-          setPriority: vi.fn(async () => {}),
-          renameRow: vi.fn(async () => {}),
+          loadWorkflowStates: vi.fn(() => Promise.resolve([])),
+          loadAssignableUsers: vi.fn(() => Promise.resolve([])),
+          loadProjectStatuses: vi.fn(() => Promise.resolve([])),
+          setStatus: vi.fn(() => Promise.resolve()),
+          setAssignee: vi.fn(() => Promise.resolve()),
+          setPriority: vi.fn(() => Promise.resolve()),
+          renameRow: vi.fn(() => Promise.resolve()),
         },
       }),
     );
@@ -866,7 +866,7 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
         row: projRow,
         visibleColumns: ['id', 'task', 'duration'],
         showInlineMilestones: true,
-        onRescheduleRow: vi.fn(async () => {}),
+        onRescheduleRow: vi.fn(() => Promise.resolve()),
       }),
     );
 
@@ -955,13 +955,14 @@ describe('GanttRow - Bar drag Escape cancel, unmount cleanup, and left-edge clam
 
     const render = async (overrideProps: Partial<React.ComponentProps<typeof GanttRow>> = {}) => {
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(GanttRow, {
             ...defaultProps,
             row,
-            onReschedule: vi.fn(async () => {}),
-            onRescheduleStart: vi.fn(async () => {}),
-            onRescheduleRange: vi.fn(async () => {}),
+            onReschedule: vi.fn(() => Promise.resolve()),
+            onRescheduleStart: vi.fn(() => Promise.resolve()),
+            onRescheduleRange: vi.fn(() => Promise.resolve()),
             ...props,
             ...overrideProps,
           }),
@@ -971,6 +972,7 @@ describe('GanttRow - Bar drag Escape cancel, unmount cleanup, and left-edge clam
 
     const cleanup = async () => {
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       table.remove();
@@ -982,21 +984,27 @@ describe('GanttRow - Bar drag Escape cancel, unmount cleanup, and left-edge clam
 
   it('visually clamps left-edge (start) drag to <= dueDate in bar geometry and preview label', async () => {
     // 2026-05-05 (day 4, left=80) to 2026-05-10 (day 9, right=200), barWidth=120px at dayWidth=20
-    const onRescheduleStart = vi.fn(async () => {});
+    const onRescheduleStart = vi.fn(() => Promise.resolve());
     const { tbody, render, cleanup } = mountRow({ onRescheduleStart });
     try {
       await render();
-      const startHandle = tbody.querySelector('[data-resize-edge="start"]') as HTMLElement;
-      const bar = tbody.querySelector('[data-task-bar="ENG-1"]') as HTMLElement;
-      const barWrapper = bar.parentElement as HTMLElement;
+      const startHandle = tbody.querySelector<HTMLElement>('[data-resize-edge="start"]');
+      const bar = tbody.querySelector<HTMLElement>('[data-task-bar="ENG-1"]');
+      const barWrapper = bar?.parentElement ?? null;
+      expect(startHandle).not.toBeNull();
+      expect(bar).not.toBeNull();
+      expect(barWrapper).not.toBeNull();
+      if (!startHandle || !bar || !barWrapper) return;
 
       await act(async () => {
+        await Promise.resolve();
         startHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 100 }));
       });
       expect(document.body.style.cursor).toBe('col-resize');
 
       // Drag left edge far to the right (+200px = +10 days, past May 10 due date)
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 300 }));
       });
 
@@ -1006,6 +1014,7 @@ describe('GanttRow - Bar drag Escape cancel, unmount cleanup, and left-edge clam
 
       // Release mouse -> onUp guards nextStart > item.due and does not reschedule
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 300 }));
       });
       expect(onRescheduleStart).not.toHaveBeenCalled();
@@ -1013,19 +1022,26 @@ describe('GanttRow - Bar drag Escape cancel, unmount cleanup, and left-edge clam
 
       // Check clamping at dayWidth=30 (6-day bar: day 4..9 -> left=120, width=180, right=300)
       await render({ dayWidth: 30 });
-      const wideHandle = tbody.querySelector('[data-resize-edge="start"]') as HTMLElement;
-      const wideBar = tbody.querySelector('[data-task-bar="ENG-1"]') as HTMLElement;
-      const wideWrapper = wideBar.parentElement as HTMLElement;
+      const wideHandle = tbody.querySelector<HTMLElement>('[data-resize-edge="start"]');
+      const wideBar = tbody.querySelector<HTMLElement>('[data-task-bar="ENG-1"]');
+      const wideWrapper = wideBar?.parentElement ?? null;
+      expect(wideHandle).not.toBeNull();
+      expect(wideBar).not.toBeNull();
+      expect(wideWrapper).not.toBeNull();
+      if (!wideHandle || !wideBar || !wideWrapper) return;
       await act(async () => {
+        await Promise.resolve();
         wideHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 100 }));
       });
       // Drag +4 days (+120px) -> May 9..May 10 (width=60 >= 54, label visible inside bar)
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 220 }));
       });
       expect(wideBar.textContent).toContain('May 9');
       // Drag +10 days (+300px, past May 10) -> clamped to May 10 (left=270, width=30, never shows May 15)
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 400 }));
       });
       expect(wideWrapper.style.left).toBe('270px');
@@ -1033,6 +1049,7 @@ describe('GanttRow - Bar drag Escape cancel, unmount cleanup, and left-edge clam
       expect(wideBar.textContent).not.toContain('May 15');
 
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
       expect(document.body.style.cursor).toBe('');
@@ -1042,69 +1059,86 @@ describe('GanttRow - Bar drag Escape cancel, unmount cleanup, and left-edge clam
   });
 
   it('cancels right-edge, left-edge, and move drags on Escape without calling reschedule handlers', async () => {
-    const onReschedule = vi.fn(async () => {});
-    const onRescheduleStart = vi.fn(async () => {});
-    const onRescheduleRange = vi.fn(async () => {});
+    const onReschedule = vi.fn(() => Promise.resolve());
+    const onRescheduleStart = vi.fn(() => Promise.resolve());
+    const onRescheduleRange = vi.fn(() => Promise.resolve());
     const { tbody, render, cleanup } = mountRow({ onReschedule, onRescheduleStart, onRescheduleRange });
 
     try {
       await render();
-      const bar = tbody.querySelector('[data-task-bar="ENG-1"]') as HTMLElement;
-      const barWrapper = bar.parentElement as HTMLElement;
-      const startHandle = tbody.querySelector('[data-resize-edge="start"]') as HTMLElement;
-      const dueHandle = tbody.querySelector('[data-resize-edge="due"]') as HTMLElement;
+      const bar = tbody.querySelector<HTMLElement>('[data-task-bar="ENG-1"]');
+      const barWrapper = bar?.parentElement ?? null;
+      const startHandle = tbody.querySelector<HTMLElement>('[data-resize-edge="start"]');
+      const dueHandle = tbody.querySelector<HTMLElement>('[data-resize-edge="due"]');
+      expect(bar).not.toBeNull();
+      expect(barWrapper).not.toBeNull();
+      expect(startHandle).not.toBeNull();
+      expect(dueHandle).not.toBeNull();
+      if (!bar || !barWrapper || !startHandle || !dueHandle) return;
 
       // 1. Right-edge drag -> Escape
       await act(async () => {
+        await Promise.resolve();
         dueHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 200 }));
       });
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 260 }));
       });
       expect(bar.style.width).toBe('180px');
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
       expect(bar.style.width).toBe('120px');
       expect(document.body.style.cursor).toBe('');
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 260 }));
       });
       expect(onReschedule).not.toHaveBeenCalled();
 
       // 2. Left-edge drag -> Escape
       await act(async () => {
+        await Promise.resolve();
         startHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 80 }));
       });
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 40 }));
       });
       expect(barWrapper.style.left).toBe('40px');
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
       expect(barWrapper.style.left).toBe('80px');
       expect(document.body.style.cursor).toBe('');
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 40 }));
       });
       expect(onRescheduleStart).not.toHaveBeenCalled();
 
       // 3. Whole-bar move -> Escape
       await act(async () => {
+        await Promise.resolve();
         bar.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 120 }));
       });
       expect(document.body.style.cursor).toBe('grabbing');
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 180 }));
       });
       expect(barWrapper.style.left).toBe('140px');
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
       expect(barWrapper.style.left).toBe('80px');
       expect(document.body.style.cursor).toBe('');
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 180 }));
       });
       expect(onRescheduleRange).not.toHaveBeenCalled();
@@ -1114,13 +1148,16 @@ describe('GanttRow - Bar drag Escape cancel, unmount cleanup, and left-edge clam
   });
 
   it('cleans up active drag listeners and restores cursor when GanttRow unmounts mid-drag', async () => {
-    const onReschedule = vi.fn(async () => {});
+    const onReschedule = vi.fn(() => Promise.resolve());
     const { tbody, render, cleanup } = mountRow({ onReschedule });
 
     await render();
-    const dueHandle = tbody.querySelector('[data-resize-edge="due"]') as HTMLElement;
+    const dueHandle = tbody.querySelector<HTMLElement>('[data-resize-edge="due"]');
+    expect(dueHandle).not.toBeNull();
+    if (!dueHandle) return;
 
     await act(async () => {
+      await Promise.resolve();
       dueHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 200 }));
     });
     expect(document.body.style.cursor).toBe('col-resize');
@@ -1130,6 +1167,7 @@ describe('GanttRow - Bar drag Escape cancel, unmount cleanup, and left-edge clam
 
     // Subsequent mouseup after unmount must not trigger reschedule
     await act(async () => {
+      await Promise.resolve();
       document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 260 }));
     });
     expect(onReschedule).not.toHaveBeenCalled();

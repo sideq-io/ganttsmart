@@ -63,7 +63,7 @@ export default function CellMenu({
     [searchable, options, query],
   );
   const activeIndex = highlightedIndex >= filtered.length ? (filtered.length > 0 ? 0 : -1) : highlightedIndex;
-  const activeDescendantId = activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined;
+  const activeDescendantId = activeIndex >= 0 ? `${listboxId}-opt-${String(activeIndex)}` : undefined;
 
   const close = useCallback(
     (returnFocus?: boolean) => {
@@ -75,7 +75,7 @@ export default function CellMenu({
   );
 
   useEffect(() => {
-    if (activeIndex >= 0) optionRefs.current[activeIndex]?.scrollIntoView?.({ block: 'nearest' });
+    if (activeIndex >= 0) optionRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex]);
 
   // Options can arrive after mount (loaded on demand): highlight the active one once they do
@@ -122,7 +122,7 @@ export default function CellMenu({
       className="z-[300] flex flex-col bg-bg-card border border-border-secondary rounded-lg shadow-xl outline-none"
       style={{
         width: MENU_WIDTH,
-        maxWidth: `calc(100vw - ${VIEWPORT_MARGIN * 2}px)`,
+        maxWidth: `calc(100vw - ${String(VIEWPORT_MARGIN * 2)}px)`,
         maxHeight: MENU_MAX_HEIGHT,
       }}
     >
@@ -151,7 +151,7 @@ export default function CellMenu({
         ref={listboxRef}
         id={listboxId}
         role="listbox"
-        tabIndex={searchable ? undefined : -1}
+        tabIndex={-1}
         aria-label={ariaLabel}
         aria-activedescendant={!searchable ? activeDescendantId : undefined}
         className="overflow-y-auto py-1 flex-1 outline-none"
@@ -174,13 +174,15 @@ export default function CellMenu({
                 ref={(el) => {
                   optionRefs.current[idx] = el;
                 }}
-                id={`${listboxId}-opt-${idx}`}
+                id={`${listboxId}-opt-${String(idx)}`}
                 type="button"
                 role="option"
                 tabIndex={-1}
                 aria-selected={selected}
                 title={opt.label}
-                onMouseEnter={() => setHighlightedIndex(idx)}
+                onMouseEnter={() => {
+                  setHighlightedIndex(idx);
+                }}
                 onClick={() => {
                   onSelect(opt.value);
                   close(true);

@@ -78,10 +78,10 @@ export function createScheduleMock(
       return true;
     }
     if (query.includes('commentCreate')) {
-      const body = String(variables.body ?? '');
+      const body = typeof variables['body'] === 'string' ? variables['body'] : '';
       state.creates.push(body);
       state.comments.push({
-        id: `comment-${state.comments.length + 1}`,
+        id: `comment-${String(state.comments.length + 1)}`,
         body,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -90,9 +90,9 @@ export function createScheduleMock(
       return true;
     }
     if (query.includes('commentUpdate')) {
-      const body = String(variables.body ?? '');
+      const body = typeof variables['body'] === 'string' ? variables['body'] : '';
       state.updates.push(body);
-      const target = state.comments.find((c) => c.id === variables.commentId);
+      const target = state.comments.find((c) => c.id === variables['commentId']);
       if (target) {
         target.body = body;
         target.updatedAt = new Date().toISOString();
@@ -101,7 +101,7 @@ export function createScheduleMock(
       return true;
     }
     if (query.includes('commentDelete')) {
-      const id = String(variables.id ?? '');
+      const id = typeof variables['id'] === 'string' ? variables['id'] : '';
       state.comments = state.comments.filter((c) => c.id !== id);
       await respond(route, { commentDelete: { success: true } });
       return true;

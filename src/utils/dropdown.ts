@@ -22,8 +22,8 @@ export function filterDropdownOptions<T extends FilterableOption>(options: reado
  * Determine the initial keyboard-highlighted index in the rendered option list.
  * When `showClearOption` is true, index 0 is the "All"/clear option and `options` start at index 1.
  */
-export function getInitialHighlightIndex<T extends { value: string }>(
-  options: readonly T[],
+export function getInitialHighlightIndex(
+  options: readonly { value: string }[],
   selectedValue: string,
   showClearOption: boolean,
 ): number {

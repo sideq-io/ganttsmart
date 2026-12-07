@@ -33,6 +33,7 @@ jobs:
       - run: npm run build
       - run: npm run build:server
       - run: npm run typecheck:server
+      - run: npm run typecheck:e2e
       - name: Run tests with Firestore emulator
         env:
           FIRESTORE_EMULATOR_HOST: 127.0.0.1:8085

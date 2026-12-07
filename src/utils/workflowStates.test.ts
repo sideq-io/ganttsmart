@@ -40,7 +40,7 @@ const fullTeamStates: WorkflowState[] = [
 
 describe('applyWorkflowStateToTask & isTaskDone', () => {
   it('sets completedAt optimistically when transitioning into completed so isTaskDone is true', () => {
-    const active = makeTask({ status: 'In Progress', statusType: 'started', completedAt: undefined });
+    const active = makeTask({ status: 'In Progress', statusType: 'started' });
     expect(isTaskDone(active)).toBe(false);
 
     const updated = applyWorkflowStateToTask(active, { name: 'Done', type: 'completed' }, '2026-11-12T10:00:00.000Z');
@@ -91,6 +91,6 @@ describe('sortWorkflowStatesForMenu', () => {
       'cancel',
       'dup',
     ]);
-    expect(states[0].id).toBe('dup');
+    expect(states[0]?.id).toBe('dup');
   });
 });

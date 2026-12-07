@@ -52,7 +52,10 @@ export function redactSensitive(text: string): string {
   return text
     .replace(/Bearer\s+[A-Za-z0-9_\-.~+/]+=*/gi, 'Bearer [REDACTED]')
     .replace(/https?:\/\/[^\s"'<>]+/gi, (match) => redactUrl(match))
-    .replace(/(^|[\s"'`([])(\/(?!\/)[A-Za-z0-9_.~/-]*\?[^\s"'`<>)]+)/g, (_all, prefix, url) => prefix + redactUrl(url))
+    .replace(
+      /(^|[\s"'`([])(\/(?!\/)[A-Za-z0-9_.~/-]*\?[^\s"'`<>)]+)/g,
+      (_all, prefix: string, url: string) => prefix + redactUrl(url),
+    )
     .replace(/#[A-Za-z0-9_.~/-]*=(?:[^\s"'<>]+)?/gi, (match) => {
       try {
         const params = new URLSearchParams(match.slice(1));
@@ -156,7 +159,13 @@ export function writeLog(severity: LogSeverity, message: string, fields?: Record
 }
 
 export const log = {
-  info: (message: string, fields?: Record<string, unknown>): void => writeLog('INFO', message, fields),
-  warn: (message: string, fields?: Record<string, unknown>): void => writeLog('WARNING', message, fields),
-  error: (message: string, fields?: Record<string, unknown>): void => writeLog('ERROR', message, fields),
+  info: (message: string, fields?: Record<string, unknown>): void => {
+    writeLog('INFO', message, fields);
+  },
+  warn: (message: string, fields?: Record<string, unknown>): void => {
+    writeLog('WARNING', message, fields);
+  },
+  error: (message: string, fields?: Record<string, unknown>): void => {
+    writeLog('ERROR', message, fields);
+  },
 };

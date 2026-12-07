@@ -21,6 +21,7 @@ describe('ColumnFilterPopover', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -45,6 +46,7 @@ describe('ColumnFilterPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="assignee"
@@ -64,11 +66,12 @@ describe('ColumnFilterPopover', () => {
     expect(popover?.textContent).toContain('Bob Jones');
 
     const bobButton = Array.from(popover?.querySelectorAll('button[role="option"]') ?? []).find((b) =>
-      b.textContent?.includes('Bob Jones'),
+      b.textContent.includes('Bob Jones'),
     );
     expect(bobButton).toBeDefined();
 
     await act(async () => {
+      await Promise.resolve();
       bobButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -84,6 +87,7 @@ describe('ColumnFilterPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="assignee"
@@ -97,10 +101,11 @@ describe('ColumnFilterPopover', () => {
       );
     });
 
-    const clearBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Clear');
+    const clearBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Clear');
     expect(clearBtn).toBeDefined();
 
     await act(async () => {
+      await Promise.resolve();
       clearBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -116,6 +121,7 @@ describe('ColumnFilterPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="status"
@@ -136,9 +142,10 @@ describe('ColumnFilterPopover', () => {
 
     // Select Done
     const doneOption = Array.from(popover?.querySelectorAll('button[role="option"]') ?? []).find((b) =>
-      b.textContent?.includes('Done'),
+      b.textContent.includes('Done'),
     );
     await act(async () => {
+      await Promise.resolve();
       doneOption?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -149,9 +156,10 @@ describe('ColumnFilterPopover', () => {
 
     // Toggle completed
     const completedBtn = Array.from(popover?.querySelectorAll('button') ?? []).find((b) =>
-      b.textContent?.includes('Completed tasks'),
+      b.textContent.includes('Completed tasks'),
     );
     await act(async () => {
+      await Promise.resolve();
       completedBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -166,6 +174,7 @@ describe('ColumnFilterPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="status"
@@ -184,7 +193,7 @@ describe('ColumnFilterPopover', () => {
     expect(popover?.textContent).toContain('QA Ready');
     // Started icon renders a path (the filled half-circle)
     const qaOption = Array.from(popover?.querySelectorAll('button[role="option"]') ?? []).find((b) =>
-      b.textContent?.includes('QA Ready'),
+      b.textContent.includes('QA Ready'),
     );
     expect(qaOption?.querySelector('path')).not.toBeNull();
   });
@@ -194,6 +203,7 @@ describe('ColumnFilterPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="due"
@@ -212,11 +222,12 @@ describe('ColumnFilterPopover', () => {
     expect(popover?.textContent).toContain('Date range');
 
     const clearBtn = Array.from(popover?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Clear',
+      (b) => b.textContent.trim() === 'Clear',
     );
     expect(clearBtn).toBeDefined();
 
     await act(async () => {
+      await Promise.resolve();
       clearBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -230,6 +241,7 @@ describe('ColumnFilterPopover', () => {
 
   it('disables Apply button in Date Range popover until both from and to dates are selected', async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="due"
@@ -245,7 +257,7 @@ describe('ColumnFilterPopover', () => {
 
     const popover = document.querySelector('[data-popover="date-range"]');
     const applyBtn = Array.from(popover?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Apply',
+      (b) => b.textContent.trim() === 'Apply',
     );
     expect(applyBtn).toBeDefined();
     expect(applyBtn?.hasAttribute('disabled')).toBe(true);
@@ -255,6 +267,7 @@ describe('ColumnFilterPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="assignee"
@@ -269,6 +282,7 @@ describe('ColumnFilterPopover', () => {
     });
 
     await act(async () => {
+      await Promise.resolve();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
 
@@ -279,6 +293,7 @@ describe('ColumnFilterPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="status"
@@ -293,6 +308,7 @@ describe('ColumnFilterPopover', () => {
     });
 
     await act(async () => {
+      await Promise.resolve();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
 
@@ -304,6 +320,7 @@ describe('ColumnFilterPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="assignee"
@@ -317,27 +334,32 @@ describe('ColumnFilterPopover', () => {
       );
     });
 
-    const listbox = document.querySelector('[data-popover="filter-assignee"] [role="listbox"]') as HTMLElement;
+    const listbox = document.querySelector<HTMLElement>('[data-popover="filter-assignee"] [role="listbox"]');
     expect(listbox).not.toBeNull();
+    if (!listbox) return;
     const options = Array.from(listbox.querySelectorAll<HTMLButtonElement>('button[role="option"]'));
     expect(document.activeElement).toBe(options[0]); // All assignees
 
     await act(async () => {
+      await Promise.resolve();
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
     expect(document.activeElement).toBe(options[1]); // Alice Smith
 
     await act(async () => {
+      await Promise.resolve();
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
     expect(document.activeElement).toBe(options[2]); // Bob Jones
 
     await act(async () => {
+      await Promise.resolve();
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
     });
     expect(document.activeElement).toBe(options[1]); // Alice Smith
 
     await act(async () => {
+      await Promise.resolve();
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onFiltersChange).toHaveBeenCalledWith({
@@ -352,6 +374,7 @@ describe('ColumnFilterPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="assignee"
@@ -365,11 +388,13 @@ describe('ColumnFilterPopover', () => {
       );
     });
 
-    const searchInput = document.querySelector('input[aria-label="Search assignees"]') as HTMLInputElement;
+    const searchInput = document.querySelector<HTMLInputElement>('input[aria-label="Search assignees"]');
+    expect(searchInput).not.toBeNull();
     expect(document.activeElement).toBe(searchInput);
 
     await act(async () => {
-      searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      await Promise.resolve();
+      searchInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
     const assigneeOpts = Array.from(
       document.querySelectorAll<HTMLButtonElement>('[data-popover="filter-assignee"] button[role="option"]'),
@@ -378,6 +403,7 @@ describe('ColumnFilterPopover', () => {
 
     // Status listbox ArrowDown + Enter
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="status"
@@ -397,11 +423,13 @@ describe('ColumnFilterPopover', () => {
     expect(document.activeElement).toBe(statusOpts[0]);
 
     await act(async () => {
+      await Promise.resolve();
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
     expect(document.activeElement).toBe(statusOpts[1]);
 
     await act(async () => {
+      await Promise.resolve();
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onFiltersChange).toHaveBeenCalledWith({
@@ -416,6 +444,7 @@ describe('ColumnFilterPopover', () => {
 
     // Multi-year active range starting in August 2025
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           columnKey="due"
@@ -429,14 +458,16 @@ describe('ColumnFilterPopover', () => {
       );
     });
 
-    const popover = document.querySelector('[data-popover="date-range"]')!;
-    expect(popover.textContent).toContain('August 2025');
-    expect(popover.textContent).toContain('Aug 10, 2025 – Jan 15, 2026');
-    const clearBtn = popover.querySelector('button[aria-label="Clear date range filter"]');
+    const popover = document.querySelector('[data-popover="date-range"]');
+    expect(popover).not.toBeNull();
+    expect(popover?.textContent).toContain('August 2025');
+    expect(popover?.textContent).toContain('Aug 10, 2025 – Jan 15, 2026');
+    const clearBtn = popover?.querySelector('button[aria-label="Clear date range filter"]');
     expect(clearBtn).not.toBeNull();
 
     // Open-ended from-only range can be applied
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           key="open-from"
@@ -451,15 +482,18 @@ describe('ColumnFilterPopover', () => {
       );
     });
 
-    const fromPopover = document.querySelector('[data-popover="date-range"]')!;
-    expect(fromPopover.textContent).toContain('September 2026');
-    expect(fromPopover.textContent).toContain('From Sep 1');
-    const applyFromBtn = Array.from(fromPopover.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Apply',
-    ) as HTMLButtonElement;
-    expect(applyFromBtn.disabled).toBe(false);
+    const fromPopover = document.querySelector('[data-popover="date-range"]');
+    expect(fromPopover).not.toBeNull();
+    expect(fromPopover?.textContent).toContain('September 2026');
+    expect(fromPopover?.textContent).toContain('From Sep 1');
+    const applyFromBtn = Array.from(fromPopover?.querySelectorAll('button') ?? []).find(
+      (b) => b.textContent.trim() === 'Apply',
+    );
+    expect(applyFromBtn).toBeDefined();
+    expect(applyFromBtn?.disabled).toBe(false);
     await act(async () => {
-      applyFromBtn.click();
+      await Promise.resolve();
+      applyFromBtn?.click();
     });
     expect(onFiltersChange).toHaveBeenCalledWith({
       ...baseFilters,
@@ -469,6 +503,7 @@ describe('ColumnFilterPopover', () => {
 
     // Open-ended to-only range can be applied
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <ColumnFilterPopover
           key="open-to"
@@ -483,15 +518,18 @@ describe('ColumnFilterPopover', () => {
       );
     });
 
-    const toPopover = document.querySelector('[data-popover="date-range"]')!;
-    expect(toPopover.textContent).toContain('October 2026');
-    expect(toPopover.textContent).toContain('Until Oct 20');
-    const applyToBtn = Array.from(toPopover.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Apply',
-    ) as HTMLButtonElement;
-    expect(applyToBtn.disabled).toBe(false);
+    const toPopover = document.querySelector('[data-popover="date-range"]');
+    expect(toPopover).not.toBeNull();
+    expect(toPopover?.textContent).toContain('October 2026');
+    expect(toPopover?.textContent).toContain('Until Oct 20');
+    const applyToBtn = Array.from(toPopover?.querySelectorAll('button') ?? []).find(
+      (b) => b.textContent.trim() === 'Apply',
+    );
+    expect(applyToBtn).toBeDefined();
+    expect(applyToBtn?.disabled).toBe(false);
     await act(async () => {
-      applyToBtn.click();
+      await Promise.resolve();
+      applyToBtn?.click();
     });
     expect(onFiltersChange).toHaveBeenCalledWith({
       ...baseFilters,

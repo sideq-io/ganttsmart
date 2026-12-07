@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isValidTheme, useTheme, type ThemePreference } from './useTheme';
+import { isValidTheme, useTheme } from './useTheme';
 
 function createMatchMediaStub(initialMatches: boolean) {
   let matches = initialMatches;
@@ -51,6 +51,7 @@ describe('useTheme', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -75,7 +76,8 @@ describe('useTheme', () => {
 
     // Missing storage -> defaults to 'dark'
     await act(async () => {
-      root!.render(<Harness />);
+      await Promise.resolve();
+      root?.render(<Harness />);
     });
     expect(latest?.theme).toBe('dark');
     expect(latest?.resolved).toBe('dark');
@@ -83,12 +85,16 @@ describe('useTheme', () => {
 
     // Invalid stored value -> falls back to 'dark'
     await act(async () => {
-      root!.unmount();
+      await Promise.resolve();
+      root?.unmount();
     });
     localStorage.setItem('gantt_theme', 'invalid-value');
-    root = createRoot(container!);
+    expect(container).not.toBeNull();
+    if (!container) return;
+    root = createRoot(container);
     await act(async () => {
-      root!.render(<Harness />);
+      await Promise.resolve();
+      root?.render(<Harness />);
     });
     expect(latest?.theme).toBe('dark');
     expect(latest?.resolved).toBe('dark');
@@ -115,13 +121,15 @@ describe('useTheme', () => {
     });
 
     await act(async () => {
-      root!.render(<Harness />);
+      await Promise.resolve();
+      root?.render(<Harness />);
     });
     expect(latest?.theme).toBe('dark');
     expect(latest?.resolved).toBe('dark');
 
     await act(async () => {
-      latest!.setTheme('light');
+      await Promise.resolve();
+      latest?.setTheme('light');
     });
     expect(latest?.theme).toBe('light');
     expect(latest?.resolved).toBe('light');
@@ -137,7 +145,8 @@ describe('useTheme', () => {
     localStorage.setItem('gantt_theme', 'system');
 
     await act(async () => {
-      root!.render(<Harness />);
+      await Promise.resolve();
+      root?.render(<Harness />);
     });
     expect(latest?.theme).toBe('system');
     expect(latest?.resolved).toBe('light');
@@ -146,6 +155,7 @@ describe('useTheme', () => {
 
     // OS switches to dark -> resolved updates live
     await act(async () => {
+      await Promise.resolve();
       mq.trigger(true);
     });
     expect(latest?.theme).toBe('system');
@@ -155,6 +165,7 @@ describe('useTheme', () => {
 
     // OS switches back to light -> resolved updates live
     await act(async () => {
+      await Promise.resolve();
       mq.trigger(false);
     });
     expect(latest?.resolved).toBe('light');
@@ -162,7 +173,8 @@ describe('useTheme', () => {
 
     // Switching to explicit 'dark' removes the matchMedia listener
     await act(async () => {
-      latest!.setTheme('dark');
+      await Promise.resolve();
+      latest?.setTheme('dark');
     });
     expect(latest?.theme).toBe('dark');
     expect(latest?.resolved).toBe('dark');
@@ -172,7 +184,8 @@ describe('useTheme', () => {
     // Switching back to 'system' re-attaches and syncs current mq.matches
     mq.trigger(false);
     await act(async () => {
-      latest!.setTheme('system' as ThemePreference);
+      await Promise.resolve();
+      latest?.setTheme('system');
     });
     expect(latest?.theme).toBe('system');
     expect(latest?.resolved).toBe('light');
@@ -196,7 +209,8 @@ describe('useTheme', () => {
     }
 
     await act(async () => {
-      root!.render(<TwoConsumers />);
+      await Promise.resolve();
+      root?.render(<TwoConsumers />);
     });
     expect(first.theme).toBe('system');
     expect(second.theme).toBe('system');
@@ -204,6 +218,7 @@ describe('useTheme', () => {
 
     // Second consumer picks explicit Dark; first consumer syncs too and matchMedia listeners detach
     await act(async () => {
+      await Promise.resolve();
       second.setTheme('dark');
     });
     expect(first.theme).toBe('dark');
@@ -212,6 +227,7 @@ describe('useTheme', () => {
 
     // Subsequent OS change to light must NOT override explicit Dark
     await act(async () => {
+      await Promise.resolve();
       mq.trigger(false);
     });
     expect(document.documentElement.classList.contains('dark')).toBe(true);

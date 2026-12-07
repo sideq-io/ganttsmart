@@ -29,8 +29,7 @@ function makeTask(overrides: Partial<Task> & Pick<Task, 'id'>): Task {
 }
 
 function setInputValue(input: HTMLInputElement, value: string) {
-  const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-  nativeSetter?.call(input, value);
+  Reflect.set(HTMLInputElement.prototype, 'value', value, input);
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
@@ -38,11 +37,11 @@ describe('DependencyCellPopover', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
   let anchorEl: HTMLButtonElement | null = null;
-  let originalScrollIntoView: typeof HTMLElement.prototype.scrollIntoView;
+  let originalScrollIntoViewDesc: PropertyDescriptor | undefined;
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    originalScrollIntoViewDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
     HTMLElement.prototype.scrollIntoView = vi.fn();
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -57,6 +56,7 @@ describe('DependencyCellPopover', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -64,7 +64,9 @@ describe('DependencyCellPopover', () => {
     container = null;
     anchorEl?.remove();
     anchorEl = null;
-    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    if (originalScrollIntoViewDesc) {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalScrollIntoViewDesc);
+    }
     vi.unstubAllGlobals();
   });
 
@@ -77,6 +79,7 @@ describe('DependencyCellPopover', () => {
     const allKnownTasks = [task, t1, t2, t20];
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <DependencyCellPopover
           task={task}
@@ -104,6 +107,7 @@ describe('DependencyCellPopover', () => {
     expect(chip2?.className).toContain('text-high');
 
     await act(async () => {
+      await Promise.resolve();
       removeBtn2?.click();
     });
     expect(onRemoveRelation).toHaveBeenCalledWith('ENG-2', 'ENG-10');
@@ -111,6 +115,7 @@ describe('DependencyCellPopover', () => {
     // Now render with direction="blocks"
     onRemoveRelation.mockClear();
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <DependencyCellPopover
           task={task}
@@ -127,6 +132,7 @@ describe('DependencyCellPopover', () => {
     const removeBtn20 = document.querySelector<HTMLButtonElement>('[data-remove-dep="ENG-20"]');
     expect(removeBtn20).not.toBeNull();
     await act(async () => {
+      await Promise.resolve();
       removeBtn20?.click();
     });
     expect(onRemoveRelation).toHaveBeenCalledWith('ENG-10', 'ENG-20');
@@ -144,6 +150,7 @@ describe('DependencyCellPopover', () => {
     const t5 = makeTask({ id: 'ENG-5', title: 'Independent task' });
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <DependencyCellPopover
           task={t1}
@@ -159,11 +166,12 @@ describe('DependencyCellPopover', () => {
 
     const options = Array.from(document.querySelectorAll('[role="option"]'));
     expect(options).toHaveLength(1);
-    expect(options[0].textContent).toContain('ENG-5');
-    expect(options[0].textContent).toContain('Independent task');
+    expect(options[0]?.textContent).toContain('ENG-5');
+    expect(options[0]?.textContent).toContain('Independent task');
 
     // Now remove ENG-5 so there are zero loaded candidates
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <DependencyCellPopover
           task={t1}
@@ -196,6 +204,7 @@ describe('DependencyCellPopover', () => {
     const c3 = makeTask({ id: 'ENG-4', title: 'Third candidate' });
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <DependencyCellPopover
           task={task}
@@ -209,49 +218,56 @@ describe('DependencyCellPopover', () => {
       );
     });
 
-    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]');
     expect(input).not.toBeNull();
+    if (!input) return;
     expect(document.activeElement).toBe(input);
 
     // Initially index 0 is highlighted
     let opts = document.querySelectorAll('[role="option"]');
-    expect(opts[0].getAttribute('aria-selected')).toBe('true');
+    expect(opts[0]?.getAttribute('aria-selected')).toBe('true');
 
     // End -> highlights last (ENG-4)
     await act(async () => {
+      await Promise.resolve();
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
     });
     opts = document.querySelectorAll('[role="option"]');
-    expect(opts[2].getAttribute('aria-selected')).toBe('true');
+    expect(opts[2]?.getAttribute('aria-selected')).toBe('true');
 
     // Home -> highlights first (ENG-2)
     await act(async () => {
+      await Promise.resolve();
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
     });
     opts = document.querySelectorAll('[role="option"]');
-    expect(opts[0].getAttribute('aria-selected')).toBe('true');
+    expect(opts[0]?.getAttribute('aria-selected')).toBe('true');
 
     // ArrowDown -> highlights second (ENG-3)
     await act(async () => {
+      await Promise.resolve();
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
     opts = document.querySelectorAll('[role="option"]');
-    expect(opts[1].getAttribute('aria-selected')).toBe('true');
+    expect(opts[1]?.getAttribute('aria-selected')).toBe('true');
 
     // Enter -> submits highlighted option (ENG-3)
     await act(async () => {
+      await Promise.resolve();
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onAddIdentifiers).toHaveBeenCalledWith(['ENG-3']);
 
     // Backspace on empty input -> removes last chip (ENG-10)
     await act(async () => {
+      await Promise.resolve();
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
     });
     expect(onRemoveRelation).toHaveBeenCalledWith('ENG-10', 'ENG-1');
 
     // Escape -> closes and restores focus to trigger
     await act(async () => {
+      await Promise.resolve();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(onClose).toHaveBeenCalled();
@@ -264,6 +280,7 @@ describe('DependencyCellPopover', () => {
     const c101 = makeTask({ id: 'ENG-101', title: 'Subtask match' });
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <DependencyCellPopover
           task={task}
@@ -277,31 +294,36 @@ describe('DependencyCellPopover', () => {
       );
     });
 
-    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]');
+    expect(input).not.toBeNull();
+    if (!input) return;
 
     // Type partial token ENG-10
     await act(async () => {
+      await Promise.resolve();
       setInputValue(input, 'ENG-10');
     });
 
     let opts = Array.from(document.querySelectorAll('[role="option"]'));
     expect(opts).toHaveLength(2);
-    expect(opts[0].textContent).toContain('ENG-101');
-    expect(opts[0].getAttribute('aria-selected')).toBe('true');
-    expect(opts[1].textContent).toContain('Look up & add ENG-10 from Linear');
-    expect(opts[1].getAttribute('aria-selected')).toBe('false');
+    expect(opts[0]?.textContent).toContain('ENG-101');
+    expect(opts[0]?.getAttribute('aria-selected')).toBe('true');
+    expect(opts[1]?.textContent).toContain('Look up & add ENG-10 from Linear');
+    expect(opts[1]?.getAttribute('aria-selected')).toBe('false');
 
     // Type unknown full ID EXT-99
     await act(async () => {
+      await Promise.resolve();
       setInputValue(input, 'EXT-99');
     });
 
     opts = Array.from(document.querySelectorAll('[role="option"]'));
     expect(opts).toHaveLength(1);
-    expect(opts[0].textContent).toBe('Look up & add EXT-99 from Linear');
-    expect(opts[0].getAttribute('aria-selected')).toBe('true');
+    expect(opts[0]?.textContent).toBe('Look up & add EXT-99 from Linear');
+    expect(opts[0]?.getAttribute('aria-selected')).toBe('true');
 
     await act(async () => {
+      await Promise.resolve();
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onAddIdentifiers).toHaveBeenCalledWith(['EXT-99']);
@@ -316,6 +338,7 @@ describe('DependencyCellPopover', () => {
     const t2 = makeTask({ id: 'ENG-2', title: 'Known task' });
 
     await act(async () => {
+      await Promise.resolve();
       root?.render(
         <DependencyCellPopover
           task={task}
@@ -329,9 +352,12 @@ describe('DependencyCellPopover', () => {
       );
     });
 
-    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]');
+    expect(input).not.toBeNull();
+    if (!input) return;
 
     await act(async () => {
+      await Promise.resolve();
       setInputValue(input, 'ENG-2, EXT-404');
     });
 
@@ -339,6 +365,7 @@ describe('DependencyCellPopover', () => {
     expect(listbox?.textContent).toContain('Add 2 issues: ENG-2, EXT-404');
 
     await act(async () => {
+      await Promise.resolve();
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
 

@@ -84,7 +84,7 @@ export function buildBreadcrumbSegments(
     return chain.map((init) => ({
       scope: { kind: 'initiative', id: init.id },
       label: init.name,
-      slugId: init.slugId,
+      ...(init.slugId !== undefined ? { slugId: init.slugId } : {}),
     }));
   }
 
@@ -94,7 +94,7 @@ export function buildBreadcrumbSegments(
   let parentInitId: string | null = null;
   if (preferredInitiativePath && preferredInitiativePath.length > 0) {
     const lastId = preferredInitiativePath[preferredInitiativePath.length - 1];
-    if (project.initiativeIds.includes(lastId) && initiativesById.has(lastId)) {
+    if (lastId && project.initiativeIds.includes(lastId) && initiativesById.has(lastId)) {
       parentInitId = lastId;
     }
   }
@@ -109,7 +109,7 @@ export function buildBreadcrumbSegments(
       segments.push({
         scope: { kind: 'initiative', id: init.id },
         label: init.name,
-        slugId: init.slugId,
+        ...(init.slugId !== undefined ? { slugId: init.slugId } : {}),
       });
     }
   } else {
@@ -166,8 +166,8 @@ export function getDescendantInitiativeIds(
   const result = new Set<string>();
   const stack = [...(childrenByParent.get(rootInitiativeId) ?? [])];
   while (stack.length > 0) {
-    const id = stack.pop()!;
-    if (id === rootInitiativeId || result.has(id)) continue;
+    const id = stack.pop();
+    if (!id || id === rootInitiativeId || result.has(id)) continue;
     result.add(id);
     for (const childId of childrenByParent.get(id) ?? []) {
       stack.push(childId);
@@ -294,8 +294,8 @@ export function taskToRow(
     description: task.description,
     startDate: task.startDate,
     due: isUnscheduled ? '' : task.due,
-    isDueImplicit: task.isDueImplicit,
-    isUnscheduled: isUnscheduled || undefined,
+    ...(task.isDueImplicit !== undefined ? { isDueImplicit: task.isDueImplicit } : {}),
+    ...(isUnscheduled ? { isUnscheduled: true } : {}),
     status: task.status,
     statusType: task.statusType,
     priorityVal: task.priorityVal,
@@ -316,9 +316,9 @@ export function taskToRow(
     progress: task.progress,
     totalChildren: task.totalChildren,
     completedChildren: task.completedChildren,
-    completedAt: task.completedAt,
-    isExternal: task.isExternal,
-    isUnscheduledExternal: task.isUnscheduledExternal,
+    ...(task.completedAt !== undefined ? { completedAt: task.completedAt } : {}),
+    ...(task.isExternal !== undefined ? { isExternal: task.isExternal } : {}),
+    ...(task.isUnscheduledExternal !== undefined ? { isUnscheduledExternal: task.isUnscheduledExternal } : {}),
   };
 }
 
@@ -357,9 +357,9 @@ function projectToRow(
     description: project.description,
     startDate,
     due,
-    isDueImplicit: isDueImplicit || undefined,
-    isDuePlaceholder: isDuePlaceholder || undefined,
-    isUnscheduled: !due || undefined,
+    ...(isDueImplicit ? { isDueImplicit: true } : {}),
+    ...(isDuePlaceholder ? { isDuePlaceholder: true } : {}),
+    ...(!due ? { isUnscheduled: true } : {}),
     status: project.status,
     statusType: project.statusType,
     statusId: project.statusId,
@@ -383,7 +383,7 @@ function projectToRow(
     progress,
     totalChildren,
     completedChildren,
-    completedAt: project.completedAt,
+    ...(project.completedAt !== undefined ? { completedAt: project.completedAt } : {}),
   };
 }
 
@@ -422,10 +422,10 @@ function initiativeToRow(
     description: init.description,
     startDate,
     due,
-    isStartImplicit: isStartImplicit || undefined,
-    isDueImplicit: isDueImplicit || undefined,
-    isDuePlaceholder: isDuePlaceholder || undefined,
-    isUnscheduled: !due || undefined,
+    ...(isStartImplicit ? { isStartImplicit: true } : {}),
+    ...(isDueImplicit ? { isDueImplicit: true } : {}),
+    ...(isDuePlaceholder ? { isDuePlaceholder: true } : {}),
+    ...(!due ? { isUnscheduled: true } : {}),
     status: init.status,
     statusType: init.statusType,
     health: init.health,
@@ -447,7 +447,7 @@ function initiativeToRow(
     progress,
     totalChildren: directChildCount,
     completedChildren,
-    completedAt: init.completedAt,
+    ...(init.completedAt !== undefined ? { completedAt: init.completedAt } : {}),
   };
 }
 

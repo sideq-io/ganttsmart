@@ -210,8 +210,11 @@ test.describe('GanttSmart GCP app', () => {
     await expect(exportGroup.getByRole('button', { name: 'Print' })).toBeVisible();
 
     // Assert inline placement: submenu renders directly below Export disclosure button
-    const exportBtnBox = (await exportButton.boundingBox())!;
-    const submenuBox = (await exportGroup.boundingBox())!;
+    const exportBtnBox = await exportButton.boundingBox();
+    const submenuBox = await exportGroup.boundingBox();
+    expect(exportBtnBox).not.toBeNull();
+    expect(submenuBox).not.toBeNull();
+    if (!exportBtnBox || !submenuBox) return;
     expect(submenuBox.y).toBeGreaterThanOrEqual(exportBtnBox.y + exportBtnBox.height - 1);
 
     // Keyboard Escape closes only the Export submenu and returns focus to Export
@@ -273,12 +276,13 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.getByRole('button', { name: 'week', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'day', exact: true })).toHaveCount(0);
     await expect(page.locator('button[title^="Zoom "]')).toHaveCount(0);
-    const barBeforeKeyZoom = (await page.locator('[data-task-bar="ENG-101"]').boundingBox())!.width;
+    const barBeforeKeyZoom = (await page.locator('[data-task-bar="ENG-101"]').boundingBox())?.width ?? 0;
+    expect(barBeforeKeyZoom).toBeGreaterThan(0);
     await page.keyboard.press('+');
-    const barAfterKeyZoom = (await page.locator('[data-task-bar="ENG-101"]').boundingBox())!.width;
+    const barAfterKeyZoom = (await page.locator('[data-task-bar="ENG-101"]').boundingBox())?.width ?? 0;
     expect(barAfterKeyZoom).toBeGreaterThan(barBeforeKeyZoom);
     await page.keyboard.press('-');
-    expect((await page.locator('[data-task-bar="ENG-101"]').boundingBox())!.width).toBeCloseTo(barBeforeKeyZoom, 0);
+    expect((await page.locator('[data-task-bar="ENG-101"]').boundingBox())?.width).toBeCloseTo(barBeforeKeyZoom, 0);
 
     // Clicking a task bar opens DetailPanel and Escape closes it
     await page.locator('[data-task-bar="ENG-101"]').click();
@@ -583,8 +587,11 @@ test.describe('GanttSmart GCP app', () => {
     const headerBox = await page.locator('thead').boundingBox();
     const firstRowBox = await page.locator('[data-task-bar="ENG-101"]').boundingBox();
     expect(sectionBox).not.toBeNull();
-    expect(sectionBox!.y + sectionBox!.height).toBeLessThanOrEqual(headerBox!.y + 1);
-    expect(headerBox!.y).toBeLessThan(firstRowBox!.y);
+    expect(headerBox).not.toBeNull();
+    expect(firstRowBox).not.toBeNull();
+    if (!sectionBox || !headerBox || !firstRowBox) return;
+    expect(sectionBox.y + sectionBox.height).toBeLessThanOrEqual(headerBox.y + 1);
+    expect(headerBox.y).toBeLessThan(firstRowBox.y);
     await unscheduledToggle.click();
     await expect(page.getByText('Unscheduled active task')).toHaveCount(0);
     await expect(unscheduledSection.getByTestId('unscheduled-count')).toHaveText('1');
@@ -810,9 +817,9 @@ test.describe('GanttSmart GCP app', () => {
       const num = idx + 1;
       const idStr = `ENG-2${String(num).padStart(2, '0')}`;
       return {
-        id: `uuid-unscheduled-${num}`,
+        id: `uuid-unscheduled-${String(num)}`,
         identifier: idStr,
-        title: `Unscheduled backlog item ${num}`,
+        title: `Unscheduled backlog item ${String(num)}`,
         description: '',
         dueDate: null,
         url: `https://linear.app/bluecoreenergy/issue/${idStr}`,
@@ -905,17 +912,20 @@ test.describe('GanttSmart GCP app', () => {
     const thead = page.locator('thead');
     await expect(thead).toBeVisible();
     const theadBox = await thead.boundingBox();
-    const viewport = page.viewportSize()!;
+    const viewport = page.viewportSize();
     expect(theadBox).not.toBeNull();
-    expect(theadBox!.y).toBeGreaterThan(0);
-    expect(theadBox!.y + theadBox!.height).toBeLessThan(viewport.height);
+    expect(viewport).not.toBeNull();
+    if (!theadBox || !viewport) return;
+    expect(theadBox.y).toBeGreaterThan(0);
+    expect(theadBox.y + theadBox.height).toBeLessThan(viewport.height);
 
     // Scheduled task bar is also visible in initial viewport
     const taskBar = page.locator('[data-task-bar="ENG-101"]');
     await expect(taskBar).toBeVisible();
     const taskBarBox = await taskBar.boundingBox();
     expect(taskBarBox).not.toBeNull();
-    expect(taskBarBox!.y + taskBarBox!.height).toBeLessThan(viewport.height);
+    if (!taskBarBox) return;
+    expect(taskBarBox.y + taskBarBox.height).toBeLessThan(viewport.height);
 
     // Collapsing toggle hides the list and expands back
     const unscheduledToggle = unscheduledSection.getByRole('button', { name: /Unscheduled/ });
@@ -1140,15 +1150,17 @@ test.describe('GanttSmart GCP app', () => {
     });
     expect(arrowLayers.svg).not.toBeNull();
     expect(arrowLayers.bar).not.toBeNull();
-    expect(arrowLayers.svg!).toBeLessThan(arrowLayers.bar!);
+    if (arrowLayers.svg === null || arrowLayers.bar === null) return;
+    expect(arrowLayers.svg).toBeLessThan(arrowLayers.bar);
 
     // ...and re-measured when zooming moves the bars, so its arrowhead keeps landing 3px clear of its target
     const arrowEndsOnTarget = async () => {
       const d = await arrow.getAttribute('d');
       const headD = await arrowHead.getAttribute('d');
-      const tipX = Number(headD!.match(/-?[\d.]+/g)![2]);
-      const barBox = (await page.locator('[data-task-bar="ENG-101"]').boundingBox())!;
-      const innerBox = (await exportTarget.locator('> div').boundingBox())!;
+      const tipX = Number(headD?.match(/-?[\d.]+/g)?.[2]);
+      const barBox = await page.locator('[data-task-bar="ENG-101"]').boundingBox();
+      const innerBox = await exportTarget.locator('> div').boundingBox();
+      if (!barBox || !innerBox) throw new Error('Missing bar/inner box');
       return { tipX, barLeft: barBox.x - innerBox.x, d };
     };
     const beforeZoom = await arrowEndsOnTarget();
@@ -1171,7 +1183,8 @@ test.describe('GanttSmart GCP app', () => {
       const point = await hitTarget.evaluate((el) => {
         const path = el as unknown as SVGPathElement;
         const mid = path.getPointAtLength(path.getTotalLength() / 2);
-        const matrix = path.getScreenCTM()!;
+        const matrix = path.getScreenCTM();
+        if (!matrix) throw new Error('Missing CTM');
         return { x: mid.x * matrix.a + matrix.e, y: mid.y * matrix.d + matrix.f };
       });
       await page.mouse.click(point.x, point.y);
@@ -1217,7 +1230,9 @@ test.describe('GanttSmart GCP app', () => {
     // Drag-to-pan on timeline background still works
     const initialScroll = await exportTarget.evaluate((el) => el.scrollLeft);
     const bg = page.locator('[data-timeline-background]').first();
-    const bgBox = (await bg.boundingBox())!;
+    const bgBox = await bg.boundingBox();
+    expect(bgBox).not.toBeNull();
+    if (!bgBox) return;
     await page.mouse.move(bgBox.x + 200, bgBox.y + 10);
     await page.mouse.down();
     await page.mouse.move(bgBox.x + 100, bgBox.y + 10, { steps: 5 });
@@ -1229,14 +1244,17 @@ test.describe('GanttSmart GCP app', () => {
     const filterBar = page.getByTestId('filter-bar');
     const barBox = await filterBar.boundingBox();
     expect(barBox).not.toBeNull();
-    expect(barBox!.x + barBox!.width).toBeLessThanOrEqual(1280);
+    if (!barBox) return;
+    expect(barBox.x + barBox.width).toBeLessThanOrEqual(1280);
     const headerBox = await appHeader.boundingBox();
     expect(headerBox).not.toBeNull();
-    expect(headerBox!.x + headerBox!.width).toBeLessThanOrEqual(1280);
+    if (!headerBox) return;
+    expect(headerBox.x + headerBox.width).toBeLessThanOrEqual(1280);
     const lastHeaderButton = appHeader.getByRole('button').last();
     const lastHeaderButtonBox = await lastHeaderButton.boundingBox();
     expect(lastHeaderButtonBox).not.toBeNull();
-    expect(lastHeaderButtonBox!.x + lastHeaderButtonBox!.width).toBeLessThanOrEqual(1280);
+    if (!lastHeaderButtonBox) return;
+    expect(lastHeaderButtonBox.x + lastHeaderButtonBox.width).toBeLessThanOrEqual(1280);
 
     // DetailPanel shows Completed (not overdue) for past-due completed tasks
     await doneBar.click();
@@ -1391,9 +1409,10 @@ test.describe('GanttSmart GCP app', () => {
     // ENG-301 is Low priority (formerly green) now rendering red, while
     // ENG-302..ENG-304 are Urgent rendering blue/amber/grey, so priority is not what the bar says
     const backgrounds = await page.evaluate(() =>
-      ['ENG-301', 'ENG-302', 'ENG-303', 'ENG-304'].map(
-        (id) => getComputedStyle(document.querySelector(`[data-task-bar="${id}"]`)!).backgroundImage,
-      ),
+      ['ENG-301', 'ENG-302', 'ENG-303', 'ENG-304'].map((id) => {
+        const el = document.querySelector(`[data-task-bar="${id}"]`);
+        return el ? getComputedStyle(el).backgroundImage : '';
+      }),
     );
     expect(backgrounds[0]).toContain('rgb(239, 68, 68)'); // overdue red
     expect(backgrounds[1]).toContain('rgb(59, 130, 246)'); // in-progress blue
@@ -1570,14 +1589,15 @@ test.describe('GanttSmart GCP app', () => {
     expect(box201).not.toBeNull();
     expect(box202).not.toBeNull();
     expect(box203).not.toBeNull();
+    if (!box201 || !box202 || !box203) return;
 
     // ENG-201 spans 7 days (-12d..-6d -> 196px)
-    expect(Math.round(box201!.width)).toBe(196);
+    expect(Math.round(box201.width)).toBe(196);
     // ENG-202 spans 2 days (-6d..-5d -> 56px) and ends 1 day (28px) after ENG-201
-    expect(Math.round(box202!.width)).toBe(56);
-    expect(Math.round(box202!.x + box202!.width - (box201!.x + box201!.width))).toBe(28);
+    expect(Math.round(box202.width)).toBe(56);
+    expect(Math.round(box202.x + box202.width - (box201.x + box201.width))).toBe(28);
     // ENG-203 (-2d..+3d) ends 8 days (224px) after ENG-202 (-5d)
-    expect(Math.round(box203!.x + box203!.width - (box202!.x + box202!.width))).toBe(224);
+    expect(Math.round(box203.x + box203.width - (box202.x + box202.width))).toBe(224);
 
     // Overdue bars keep overdue visual status + verbatim due date in DetailPanel
     await expect(bar201).toHaveClass(/\bbar-overdue\b/);
@@ -1764,17 +1784,20 @@ test.describe('GanttSmart GCP app', () => {
     // ID is listed ahead of Issue, matching the table order
     const pickerLabels = await picker
       .getByRole('checkbox')
-      .evaluateAll((els) => els.map((el) => (el as HTMLInputElement).closest('label')?.textContent?.trim()));
+      .evaluateAll((els) => els.map((el) => el.closest('label')?.textContent.trim()));
     expect(pickerLabels.indexOf('Issue ID')).toBeLessThan(pickerLabels.indexOf('Issue'));
     // The menu is wider than the ID header it hangs from, so it must paint over the Issue header
     // beside it: sample the top-right corner of the menu, which overhangs that header
-    const menuBox = (await picker.boundingBox())!;
+    const menuBox = await picker.boundingBox();
     const topRightHit = await picker.evaluate((el) => {
       const r = el.getBoundingClientRect();
       const hit = document.elementFromPoint(r.right - 6, r.top + 4);
       return !!hit && el.contains(hit);
     });
-    const issueHeaderBox = (await headers.nth(1).boundingBox())!;
+    const issueHeaderBox = await headers.nth(1).boundingBox();
+    expect(menuBox).not.toBeNull();
+    expect(issueHeaderBox).not.toBeNull();
+    if (!menuBox || !issueHeaderBox) return;
     expect(menuBox.x + menuBox.width).toBeGreaterThan(issueHeaderBox.x + 20);
     expect(menuBox.y).toBeLessThan(issueHeaderBox.y + issueHeaderBox.height);
     expect(topRightHit).toBe(true);
@@ -1833,12 +1856,16 @@ test.describe('GanttSmart GCP app', () => {
 
     // Resizing works for a column that isn't shown by default
     const statusHeader = headers.nth(3);
-    const before = (await statusHeader.boundingBox())!;
+    const before = await statusHeader.boundingBox();
+    expect(before).not.toBeNull();
+    if (!before) return;
     await page.mouse.move(before.x + before.width - 2, before.y + before.height / 2);
     await page.mouse.down();
     await page.mouse.move(before.x + before.width + 60, before.y + before.height / 2, { steps: 8 });
     await page.mouse.up();
-    const after = (await statusHeader.boundingBox())!;
+    const after = await statusHeader.boundingBox();
+    expect(after).not.toBeNull();
+    if (!after) return;
     expect(after.width).toBeGreaterThan(before.width + 40);
 
     // The selection and widths survive a reload
@@ -1854,7 +1881,7 @@ test.describe('GanttSmart GCP app', () => {
       'PRIORITY',
       'SUB-ISSUES',
     ]);
-    expect((await headers.nth(3).boundingBox())!.width).toBeCloseTo(after.width, 0);
+    expect((await headers.nth(3).boundingBox())?.width).toBeCloseTo(after.width, 0);
 
     // Reset puts the defaults back
     await page.getByRole('button', { name: 'Choose columns' }).click();
@@ -2019,12 +2046,12 @@ test.describe('GanttSmart GCP app', () => {
     const scrollContainer = page.locator('#gantt-export-target');
 
     // Record pre-scroll bounding boxes on desktop
-    const taskHeaderBefore = (await page.locator('th[data-column-key="task"]').boundingBox())!;
-    const assigneeHeaderBefore = (await page.locator('th[data-column-key="assignee"]').boundingBox())!;
-    const statusHeaderBefore = (await page.locator('th[data-column-key="status"]').boundingBox())!;
-    const dueHeaderBefore = (await page.locator('th[data-column-key="due"]').boundingBox())!;
-    const taskCellBefore = (await page.locator('tr[data-task-id="ENG-101"] td[data-column-key="task"]').boundingBox())!;
-    const barBefore = (await page.locator('[data-task-bar="ENG-101"]').boundingBox())!;
+    const taskHeaderBefore = await page.locator('th[data-column-key="task"]').boundingBox();
+    const assigneeHeaderBefore = await page.locator('th[data-column-key="assignee"]').boundingBox();
+    const statusHeaderBefore = await page.locator('th[data-column-key="status"]').boundingBox();
+    const dueHeaderBefore = await page.locator('th[data-column-key="due"]').boundingBox();
+    const taskCellBefore = await page.locator('tr[data-task-id="ENG-101"] td[data-column-key="task"]').boundingBox();
+    const barBefore = await page.locator('[data-task-bar="ENG-101"]').boundingBox();
 
     // Scroll horizontally by 250px
     await scrollContainer.evaluate((el) => {
@@ -2033,12 +2060,41 @@ test.describe('GanttSmart GCP app', () => {
     await expect.poll(async () => scrollContainer.evaluate((el) => el.scrollLeft)).toBe(250);
 
     // Verify all frozen schedule column headers and cells stay pinned at their exact offsets
-    const taskHeaderAfter = (await page.locator('th[data-column-key="task"]').boundingBox())!;
-    const assigneeHeaderAfter = (await page.locator('th[data-column-key="assignee"]').boundingBox())!;
-    const statusHeaderAfter = (await page.locator('th[data-column-key="status"]').boundingBox())!;
-    const dueHeaderAfter = (await page.locator('th[data-column-key="due"]').boundingBox())!;
-    const taskCellAfter = (await page.locator('tr[data-task-id="ENG-101"] td[data-column-key="task"]').boundingBox())!;
-    const barAfter = (await page.locator('[data-task-bar="ENG-101"]').boundingBox())!;
+    const taskHeaderAfter = await page.locator('th[data-column-key="task"]').boundingBox();
+    const assigneeHeaderAfter = await page.locator('th[data-column-key="assignee"]').boundingBox();
+    const statusHeaderAfter = await page.locator('th[data-column-key="status"]').boundingBox();
+    const dueHeaderAfter = await page.locator('th[data-column-key="due"]').boundingBox();
+    const taskCellAfter = await page.locator('tr[data-task-id="ENG-101"] td[data-column-key="task"]').boundingBox();
+    const barAfter = await page.locator('[data-task-bar="ENG-101"]').boundingBox();
+
+    expect(taskHeaderBefore).not.toBeNull();
+    expect(assigneeHeaderBefore).not.toBeNull();
+    expect(statusHeaderBefore).not.toBeNull();
+    expect(dueHeaderBefore).not.toBeNull();
+    expect(taskCellBefore).not.toBeNull();
+    expect(barBefore).not.toBeNull();
+    expect(taskHeaderAfter).not.toBeNull();
+    expect(assigneeHeaderAfter).not.toBeNull();
+    expect(statusHeaderAfter).not.toBeNull();
+    expect(dueHeaderAfter).not.toBeNull();
+    expect(taskCellAfter).not.toBeNull();
+    expect(barAfter).not.toBeNull();
+    if (
+      !taskHeaderBefore ||
+      !assigneeHeaderBefore ||
+      !statusHeaderBefore ||
+      !dueHeaderBefore ||
+      !taskCellBefore ||
+      !barBefore ||
+      !taskHeaderAfter ||
+      !assigneeHeaderAfter ||
+      !statusHeaderAfter ||
+      !dueHeaderAfter ||
+      !taskCellAfter ||
+      !barAfter
+    ) {
+      return;
+    }
 
     expect(taskHeaderAfter.x).toBeCloseTo(taskHeaderBefore.x, 1);
     expect(assigneeHeaderAfter.x).toBeCloseTo(assigneeHeaderBefore.x, 1);
@@ -2058,8 +2114,11 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.locator('th[data-column-key="id"]')).toHaveAttribute('data-frozen', 'true');
     await expect(page.locator('th[data-column-key="task"]')).toHaveAttribute('data-frozen', 'true');
     await expect(page.locator('th[data-column-key="assignee"]')).not.toHaveAttribute('data-frozen');
-    const idMidBox = (await page.locator('th[data-column-key="id"]').boundingBox())!;
-    const taskMidBox = (await page.locator('th[data-column-key="task"]').boundingBox())!;
+    const idMidBox = await page.locator('th[data-column-key="id"]').boundingBox();
+    const taskMidBox = await page.locator('th[data-column-key="task"]').boundingBox();
+    expect(idMidBox).not.toBeNull();
+    expect(taskMidBox).not.toBeNull();
+    if (!idMidBox || !taskMidBox) return;
     expect(taskMidBox.x).toBeCloseTo(idMidBox.x + idMidBox.width, 1);
 
     expect(errors).toEqual([]);

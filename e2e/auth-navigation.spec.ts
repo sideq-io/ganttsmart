@@ -75,6 +75,7 @@ test.describe('GanttSmart GCP app', () => {
       if (query.includes('project(id:')) {
         const projectId = payload?.variables?.id ?? 'proj-3';
         const proj = tasksByProject[projectId] ?? tasksByProject['proj-3'];
+        if (!proj) throw new Error(`Missing mock project ${projectId}`);
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -567,7 +568,7 @@ test.describe('GanttSmart GCP app', () => {
         const input = payload?.variables?.input ?? {};
         createdInputs.push(input);
         const index = createdInputs.length;
-        const identifier = `IT-${120 + index - 1}`;
+        const identifier = `IT-${String(120 + index - 1)}`;
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -576,9 +577,9 @@ test.describe('GanttSmart GCP app', () => {
               issueCreate: {
                 success: true,
                 issue: {
-                  id: `issue-uuid-${index}`,
+                  id: `issue-uuid-${String(index)}`,
                   identifier,
-                  title: String(input.title ?? ''),
+                  title: typeof input['title'] === 'string' ? input['title'] : '',
                   url: `https://linear.app/bluecoreenergy/issue/${identifier}`,
                 },
               },
@@ -670,7 +671,7 @@ test.describe('GanttSmart GCP app', () => {
     // Header fits in desktop viewport without wrapping
     const headerBox = await page.locator('header').boundingBox();
     expect(headerBox).not.toBeNull();
-    expect(headerBox!.height).toBeLessThanOrEqual(54);
+    expect(headerBox?.height).toBeLessThanOrEqual(54);
 
     // 1. Open Feedback modal
     await page.getByRole('button', { name: 'Feedback' }).click();
@@ -740,20 +741,23 @@ test.describe('GanttSmart GCP app', () => {
       title: 'Zoom slider jumps on drag',
       labelIds: ['79878471-e70d-405d-83b7-a50dd8a853fe'],
     });
-    expect(String(createdInputs[1].description)).toContain('### What happened?\nTimeline shifted after drag');
-    expect(String(createdInputs[1].description)).toContain('### App context');
-    expect(String(createdInputs[1].description)).toContain('- Route: `/app`');
-    expect(String(createdInputs[1].description)).toContain('- Backend: gcp');
+    const secondDescription =
+      typeof createdInputs[1]?.['description'] === 'string' ? createdInputs[1]['description'] : '';
+    expect(secondDescription).toContain('### What happened?\nTimeline shifted after drag');
+    expect(secondDescription).toContain('### App context');
+    expect(secondDescription).toContain('- Route: `/app`');
+    expect(secondDescription).toContain('- Backend: gcp');
 
     await dialog.getByRole('button', { name: 'Done' }).click();
 
     // 3. Clicking non-focusable dialog heading and pressing global shortcut keys must not trigger background zoom/refresh
-    const barBefore = (await page.locator('[data-task-bar="ENG-101"]').boundingBox())!.width;
+    const barBefore = (await page.locator('[data-task-bar="ENG-101"]').boundingBox())?.width;
+    expect(barBefore).toBeDefined();
     await page.getByRole('button', { name: 'Feedback' }).click();
     await expect(dialog).toBeVisible();
     await dialog.getByRole('heading', { name: 'Send Feedback' }).click();
     await page.keyboard.press('+');
-    expect((await page.locator('[data-task-bar="ENG-101"]').boundingBox())!.width).toBe(barBefore);
+    expect((await page.locator('[data-task-bar="ENG-101"]').boundingBox())?.width).toBe(barBefore);
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
 
@@ -861,7 +865,7 @@ test.describe('GanttSmart GCP app', () => {
     const prefilledLink = alert.getByRole('link', { name: 'Open pre-filled issue in Linear ↗' });
     const href = await prefilledLink.getAttribute('href');
     expect(href).toBeTruthy();
-    const parsed = new URL(href!);
+    const parsed = new URL(href ?? '');
     expect(parsed.origin + parsed.pathname).toBe('https://linear.app/bluecoreenergy/team/IT/new');
     expect(parsed.searchParams.get('title')).toBe('Keyboard shortcut cheat sheet');
     expect(parsed.searchParams.get('description')).toContain('Show a ? shortcut modal');
@@ -951,6 +955,7 @@ test.describe('GanttSmart GCP app', () => {
       if (query.includes('externalLinks')) {
         const projectId = payload?.variables?.id ?? 'proj-2';
         const proj = projectData[projectId] ?? projectData['proj-2'];
+        if (!proj) throw new Error(`Missing mock project ${projectId}`);
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -974,7 +979,7 @@ test.describe('GanttSmart GCP app', () => {
         }
         createdLinks.push(input);
         const created = {
-          id: `link-${createdLinks.length}`,
+          id: `link-${String(createdLinks.length)}`,
           label: input.label,
           url: input.url,
           archivedAt: null,
@@ -998,6 +1003,7 @@ test.describe('GanttSmart GCP app', () => {
       if (query.includes('project(id:')) {
         const projectId = payload?.variables?.id ?? 'proj-2';
         const proj = projectData[projectId] ?? projectData['proj-2'];
+        if (!proj) throw new Error(`Missing mock project ${projectId}`);
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -1094,7 +1100,7 @@ test.describe('GanttSmart GCP app', () => {
     expect(createdLinks).toEqual([
       {
         projectId: 'proj-2',
-        url: `${baseURL}/app?project=proj-2`,
+        url: `${baseURL ?? ''}/app?project=proj-2`,
         label: 'Open in GanttSmart',
       },
     ]);
@@ -1118,7 +1124,7 @@ test.describe('GanttSmart GCP app', () => {
       expect(metrics.height).toBeLessThanOrEqual(54);
       const linkBox = await openLink.boundingBox();
       expect(linkBox).not.toBeNull();
-      expect(linkBox!.height).toBeLessThanOrEqual(34);
+      expect(linkBox?.height).toBeLessThanOrEqual(34);
     }
 
     await page.setViewportSize({ width: 1280, height: 720 });

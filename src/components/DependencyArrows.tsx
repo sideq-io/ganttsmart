@@ -237,7 +237,9 @@ export default memo(function DependencyArrows({
       setIsLightTheme(root.classList.contains('light'));
     });
     observer.observe(root, { attributes: true, attributeFilter: ['class'] });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -254,7 +256,7 @@ export default memo(function DependencyArrows({
     };
 
     const handleMouseOver = (e: MouseEvent) => {
-      const bar = (e.target as Element | null)?.closest?.('[data-task-bar]') ?? null;
+      const bar = (e.target as Element | null)?.closest('[data-task-bar]') ?? null;
       const next = readHovered(bar);
       if (next !== null) {
         setDomHoveredTask((prev) => (prev && prev.id === next.id && prev.rowKey === next.rowKey ? prev : next));
@@ -262,9 +264,9 @@ export default memo(function DependencyArrows({
     };
 
     const handleMouseOut = (e: MouseEvent) => {
-      const targetBar = (e.target as Element | null)?.closest?.('[data-task-bar]');
+      const targetBar = (e.target as Element | null)?.closest('[data-task-bar]');
       if (!targetBar) return;
-      const relatedBar = (e.relatedTarget as Element | null)?.closest?.('[data-task-bar]') ?? null;
+      const relatedBar = (e.relatedTarget as Element | null)?.closest('[data-task-bar]') ?? null;
       if (relatedBar === targetBar) return;
       const next = readHovered(relatedBar);
       setDomHoveredTask((prev) => {
@@ -307,14 +309,15 @@ export default memo(function DependencyArrows({
         : bars;
 
     const rawArrows = buildRawArrows(edges, effectiveBars, depViolations);
-    return routeDependencyArrows(rawArrows, { minX, obstacles });
+    return routeDependencyArrows(rawArrows, {
+      ...(minX !== undefined ? { minX } : {}),
+      ...(obstacles !== undefined ? { obstacles } : {}),
+    });
   }, [bars, edges, activeBarDrag, effectiveTimelineLeft, depViolations, minX, obstacles]);
 
   // DOM fallback measurement (only when `bars` is omitted, e.g. standalone component tests)
   const computeDomArrows = useCallback(() => {
-    void dayWidth;
-    void fixedColsWidth;
-    if (isModelDriven) return;
+    if (isModelDriven || (dayWidth ?? 0) < 0 || (fixedColsWidth ?? 0) < 0) return;
     const container = containerRef.current;
     if (!container) return;
 
@@ -334,7 +337,7 @@ export default memo(function DependencyArrows({
       const rowKey =
         el.getAttribute('data-bar-row-key') ??
         el.closest('[data-row-key]')?.getAttribute('data-row-key') ??
-        `${id}#${idx++}`;
+        `${id}#${String(idx++)}`;
       collectedBars.push({
         rowKey,
         id,
@@ -347,7 +350,10 @@ export default memo(function DependencyArrows({
     }
 
     const rawArrows = buildRawArrows(edges, collectedBars, depViolations);
-    const routed = routeDependencyArrows(rawArrows, { minX, obstacles });
+    const routed = routeDependencyArrows(rawArrows, {
+      ...(minX !== undefined ? { minX } : {}),
+      ...(obstacles !== undefined ? { obstacles } : {}),
+    });
     setDomArrows(routed);
 
     const table = container.querySelector('table');
@@ -503,8 +509,8 @@ export default memo(function DependencyArrows({
                 normalColor={normalColor}
                 isSelected={false}
                 isHighlighted={false}
-                onSelectArrow={onSelectArrow}
-                onRemoveArrow={onRemoveArrow}
+                {...(onSelectArrow ? { onSelectArrow } : {})}
+                {...(onRemoveArrow ? { onRemoveArrow } : {})}
               />
             ))}
           </g>
@@ -520,8 +526,8 @@ export default memo(function DependencyArrows({
               normalColor={normalColor}
               isSelected={isSelected}
               isHighlighted={!isSelected}
-              onSelectArrow={onSelectArrow}
-              onRemoveArrow={onRemoveArrow}
+              {...(onSelectArrow ? { onSelectArrow } : {})}
+              {...(onRemoveArrow ? { onRemoveArrow } : {})}
             />
           );
         })}

@@ -33,7 +33,9 @@ function formatResolutionLabel(resolution: DateResolution): string {
   switch (resolution) {
     case 'halfYear':
       return 'half year';
-    default:
+    case 'month':
+    case 'quarter':
+    case 'year':
       return resolution;
   }
 }
@@ -94,7 +96,9 @@ function HeaderActions({ url }: { url: string }) {
       )}
       <button
         type="button"
-        onClick={() => closeDetailPanel()}
+        onClick={() => {
+          closeDetailPanel();
+        }}
         aria-label="Close"
         className="p-1.5 rounded-md hover:bg-bg-hover text-text-muted hover:text-text-primary transition-colors cursor-pointer"
       >
@@ -175,7 +179,9 @@ export default function DetailPanel() {
         }, 250); // Wait for slide-out animation
       },
     );
-    const unsubscribe = subscribeDetailPanelContext(() => setContextVersion((v) => v + 1));
+    const unsubscribe = subscribeDetailPanelContext(() => {
+      setContextVersion((v) => v + 1);
+    });
     return () => {
       cancelRaf();
       if (closeTimerRef.current) {
@@ -212,7 +218,9 @@ export default function DetailPanel() {
       }
     };
     document.addEventListener('keydown', handler, true);
-    return () => document.removeEventListener('keydown', handler, true);
+    return () => {
+      document.removeEventListener('keydown', handler, true);
+    };
   }, [item]);
 
   // Close on click outside
@@ -224,7 +232,9 @@ export default function DetailPanel() {
       }
     };
     // Delay to prevent the click that opened the panel from closing it
-    const timer = setTimeout(() => document.addEventListener('mousedown', handler), 50);
+    const timer = setTimeout(() => {
+      document.addEventListener('mousedown', handler);
+    }, 50);
     return () => {
       clearTimeout(timer);
       document.removeEventListener('mousedown', handler);
@@ -236,7 +246,9 @@ export default function DetailPanel() {
   const selectProject = getDetailPanelProjectSelectHandler();
   const selectScope = getDetailPanelScopeSelectHandler();
   const jumpToProject = selectScope
-    ? (projectId: string) => selectScope({ kind: 'project', id: projectId })
+    ? (projectId: string) => {
+        selectScope({ kind: 'project', id: projectId });
+      }
     : selectProject;
 
   const renderIssueContent = (taskData: Task) => {
@@ -249,7 +261,7 @@ export default function DetailPanel() {
     today.setHours(0, 0, 0, 0);
     const daysLeft = dueDate ? Math.round((dueDate.getTime() - today.getTime()) / 86400000) : 0;
     const isDone = isTaskDone(currentTask);
-    const hasNoDueDate = Boolean(currentTask.isUnscheduledExternal || currentTask.isUnscheduled || !dueDate);
+    const hasNoDueDate = Boolean(currentTask.isUnscheduledExternal || currentTask.isUnscheduled) || !dueDate;
     const overdue = !isDone && !hasNoDueDate && daysLeft < 0;
     const desc = currentTask.description ? stripMarkdown(currentTask.description) : '';
     const statusDotColor = statusDotColorFor(currentTask.statusType);
@@ -297,7 +309,7 @@ export default function DetailPanel() {
                   <button
                     type="button"
                     onClick={() => {
-                      jumpToProject(currentTask.projectId!);
+                      if (currentTask.projectId) jumpToProject(currentTask.projectId);
                       closeDetailPanel();
                     }}
                     className="px-2.5 py-1 rounded-md bg-accent text-white text-[11px] font-medium hover:bg-accent-light transition-colors cursor-pointer"
@@ -310,7 +322,9 @@ export default function DetailPanel() {
                     {(tipProps) => (
                       <button
                         type="button"
-                        onClick={() => onToggleExternalEdits(!allowExternalEdits)}
+                        onClick={() => {
+                          onToggleExternalEdits(!allowExternalEdits);
+                        }}
                         {...tipProps}
                         className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
                           allowExternalEdits
@@ -394,14 +408,19 @@ export default function DetailPanel() {
                   >
                     {formatDateShort(currentTask.due)}
                     <span className="ml-1.5 text-[11px]">
-                      ({isDone ? 'Completed' : overdue ? `${Math.abs(daysLeft)}d overdue` : `${daysLeft}d left`})
+                      (
+                      {isDone
+                        ? 'Completed'
+                        : overdue
+                          ? `${String(Math.abs(daysLeft))}d overdue`
+                          : `${String(daysLeft)}d left`}
+                      )
                     </span>
                   </span>
                 )}
               </div>
               {currentTask.startDate &&
                 !hasNoDueDate &&
-                dueDate &&
                 (() => {
                   const workdays = countWorkdaysInclusive(
                     new Date(currentTask.startDate + 'T00:00:00'),
@@ -442,7 +461,7 @@ export default function DetailPanel() {
                   <div
                     className="h-full rounded-full transition-all"
                     style={{
-                      width: `${currentTask.progress}%`,
+                      width: `${String(currentTask.progress)}%`,
                       background: currentTask.progress === 100 ? 'var(--color-success)' : 'var(--color-accent)',
                     }}
                   />
@@ -475,11 +494,11 @@ export default function DetailPanel() {
                             <button
                               type="button"
                               onClick={() => {
-                                jumpToProject(dep.projectId!);
+                                if (dep.projectId) jumpToProject(dep.projectId);
                                 closeDetailPanel();
                               }}
                               className="px-1 py-0.2 rounded bg-urgent/15 hover:bg-urgent/25 text-[10px] underline underline-offset-2 cursor-pointer"
-                              title={`Open ${dep.projectName} project`}
+                              title={`Open ${dep.projectName ?? 'External'} project`}
                             >
                               {dep.projectName}
                             </button>
@@ -494,7 +513,7 @@ export default function DetailPanel() {
                           className="ml-0.5 p-0.5 rounded hover:bg-urgent/20 transition-colors cursor-pointer"
                           title={`Remove dependency: ${blockerId} → ${currentTask.id}`}
                           onClick={() => {
-                            getRemoveRelationHandler()?.(blockerId, currentTask.id);
+                            void getRemoveRelationHandler()?.(blockerId, currentTask.id);
                             closeDetailPanel();
                           }}
                         >
@@ -534,11 +553,11 @@ export default function DetailPanel() {
                             <button
                               type="button"
                               onClick={() => {
-                                jumpToProject(dep.projectId!);
+                                if (dep.projectId) jumpToProject(dep.projectId);
                                 closeDetailPanel();
                               }}
                               className="px-1 py-0.2 rounded bg-high/15 hover:bg-high/25 text-[10px] underline underline-offset-2 cursor-pointer"
-                              title={`Open ${dep.projectName} project`}
+                              title={`Open ${dep.projectName ?? 'External'} project`}
                             >
                               {dep.projectName}
                             </button>
@@ -553,7 +572,7 @@ export default function DetailPanel() {
                           className="ml-0.5 p-0.5 rounded hover:bg-high/20 transition-colors cursor-pointer"
                           title={`Remove dependency: ${currentTask.id} → ${blockedId}`}
                           onClick={() => {
-                            getRemoveRelationHandler()?.(currentTask.id, blockedId);
+                            void getRemoveRelationHandler()?.(currentTask.id, blockedId);
                             closeDetailPanel();
                           }}
                         >
@@ -690,7 +709,7 @@ export default function DetailPanel() {
                       <InfoTooltip content="Linear fuzzy date precision; the timeline bar spans through the end of this period.">
                         {(tipProps) => (
                           <span className="ml-1.5 text-[10px] font-normal text-text-muted cursor-help" {...tipProps}>
-                            ({formatResolutionLabel(proj.startDateResolution!)})
+                            ({proj.startDateResolution ? formatResolutionLabel(proj.startDateResolution) : ''})
                           </span>
                         )}
                       </InfoTooltip>
@@ -709,7 +728,7 @@ export default function DetailPanel() {
                       <InfoTooltip content="Linear fuzzy date precision; the timeline bar spans through the end of this period.">
                         {(tipProps) => (
                           <span className="ml-1.5 text-[10px] font-normal text-text-muted cursor-help" {...tipProps}>
-                            ({formatResolutionLabel(proj.targetDateResolution!)})
+                            ({proj.targetDateResolution ? formatResolutionLabel(proj.targetDateResolution) : ''})
                           </span>
                         )}
                       </InfoTooltip>
@@ -732,7 +751,7 @@ export default function DetailPanel() {
                   <div className="w-full h-1.5 rounded-full bg-bg-hover overflow-hidden">
                     <div
                       className="h-full rounded-full bg-accent transition-all duration-300"
-                      style={{ width: `${projectProgressPct}%` }}
+                      style={{ width: `${String(projectProgressPct)}%` }}
                     />
                   </div>
                 </div>
@@ -921,7 +940,7 @@ export default function DetailPanel() {
                       <InfoTooltip content="Linear fuzzy date precision; the timeline bar spans through the end of this period.">
                         {(tipProps) => (
                           <span className="ml-1.5 text-[10px] font-normal text-text-muted cursor-help" {...tipProps}>
-                            ({formatResolutionLabel(init.targetDateResolution!)})
+                            ({init.targetDateResolution ? formatResolutionLabel(init.targetDateResolution) : ''})
                           </span>
                         )}
                       </InfoTooltip>
@@ -944,7 +963,7 @@ export default function DetailPanel() {
                   <div className="w-full h-1.5 rounded-full bg-bg-hover overflow-hidden">
                     <div
                       className="h-full rounded-full bg-accent transition-all duration-300"
-                      style={{ width: `${initRollupPct}%` }}
+                      style={{ width: `${String(initRollupPct)}%` }}
                     />
                   </div>
                 </div>
@@ -975,8 +994,11 @@ export default function DetailPanel() {
     <>
       {/* Backdrop */}
       <div
+        role="presentation"
         className={`fixed inset-0 z-[150] transition-opacity duration-250 ${visible ? 'bg-black/20 backdrop-blur-[2px]' : 'opacity-0 pointer-events-none'}`}
-        onClick={() => closeDetailPanel()}
+        onClick={() => {
+          closeDetailPanel();
+        }}
       />
 
       {/* Panel — bottom sheet on mobile, side panel on desktop */}

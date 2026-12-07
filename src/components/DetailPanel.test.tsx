@@ -112,12 +112,14 @@ describe('DetailPanel', () => {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
+      await Promise.resolve();
       root?.render(<DetailPanel />);
     });
   });
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -137,6 +139,7 @@ describe('DetailPanel', () => {
     const task = makeTask();
 
     await act(async () => {
+      await Promise.resolve();
       openDetailPanel(task);
     });
 
@@ -148,7 +151,7 @@ describe('DetailPanel', () => {
     expect(container?.querySelector('a[title="Open in Linear"]')?.getAttribute('href')).toBe(task.url);
 
     // Issue ID uses neutral mono tabular-nums text-text-muted
-    const idEl = Array.from(container?.querySelectorAll('span') ?? []).find((s) => s.textContent?.trim() === 'ENG-101');
+    const idEl = Array.from(container?.querySelectorAll('span') ?? []).find((s) => s.textContent.trim() === 'ENG-101');
     expect(idEl?.className).toContain('font-mono');
     expect(idEl?.className).toContain('tabular-nums');
     expect(idEl?.className).toContain('text-text-muted');
@@ -167,15 +170,17 @@ describe('DetailPanel', () => {
     });
 
     await act(async () => {
+      await Promise.resolve();
       openDetailPanel(extTask);
     });
 
     const btn = Array.from(container?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Open External Core',
+      (b) => b.textContent.trim() === 'Open External Core',
     );
     expect(btn).toBeDefined();
 
     await act(async () => {
+      await Promise.resolve();
       btn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -191,6 +196,7 @@ describe('DetailPanel', () => {
     const project = makeProject();
 
     await act(async () => {
+      await Promise.resolve();
       setDetailPanelProjectMap([project]);
       openDetailPanel({ kind: 'project', data: project });
       vi.advanceTimersByTime(50);
@@ -208,11 +214,12 @@ describe('DetailPanel', () => {
 
     // Click milestone to open MilestonePanel and close DetailPanel
     const milestoneBtn = Array.from(container?.querySelectorAll('button') ?? []).find((b) =>
-      b.textContent?.includes('Alpha Release'),
+      b.textContent.includes('Alpha Release'),
     );
     expect(milestoneBtn).toBeDefined();
 
     await act(async () => {
+      await Promise.resolve();
       milestoneBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -229,21 +236,24 @@ describe('DetailPanel', () => {
 
     // Wait for close animation timeout and re-open project to test "Open Project"
     await act(async () => {
+      await Promise.resolve();
       vi.advanceTimersByTime(300);
     });
     expect(container?.textContent).toBe('');
 
     await act(async () => {
+      await Promise.resolve();
       openDetailPanel({ kind: 'project', data: project });
       vi.advanceTimersByTime(50);
     });
 
     const openProjectBtn = Array.from(container?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Open Project',
+      (b) => b.textContent.trim() === 'Open Project',
     );
     expect(openProjectBtn).toBeDefined();
 
     await act(async () => {
+      await Promise.resolve();
       openProjectBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -254,6 +264,7 @@ describe('DetailPanel', () => {
     const project = makeProject({ slugId: null });
 
     await act(async () => {
+      await Promise.resolve();
       openDetailPanel({ kind: 'project', data: project });
       vi.advanceTimersByTime(50);
     });
@@ -267,6 +278,7 @@ describe('DetailPanel', () => {
     const initiative = makeInitiative();
 
     await act(async () => {
+      await Promise.resolve();
       setDetailPanelScopeSelectHandler(selectScope);
       setDetailPanelInitiativeMap([initiative]);
       openDetailPanel({ kind: 'initiative', data: initiative });
@@ -286,11 +298,12 @@ describe('DetailPanel', () => {
     expect(container?.querySelector('a[title="Open in Linear"]')?.getAttribute('href')).toBe(initiative.url);
 
     const openInitBtn = Array.from(container?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Open Initiative',
+      (b) => b.textContent.trim() === 'Open Initiative',
     );
     expect(openInitBtn).toBeDefined();
 
     await act(async () => {
+      await Promise.resolve();
       openInitBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -306,6 +319,7 @@ describe('DetailPanel', () => {
     });
 
     await act(async () => {
+      await Promise.resolve();
       openDetailPanel({ kind: 'initiative', data: initiative });
     });
 
@@ -332,6 +346,7 @@ describe('DetailPanel', () => {
     });
 
     await act(async () => {
+      await Promise.resolve();
       setDetailPanelTaskMap([
         makeTask({ id: 'ENG-1', projectId: 'proj-1', status: 'Done', statusType: 'completed' }),
         makeTask({ id: 'ENG-2', uuid: 'u-2', projectId: 'proj-1', status: 'Todo', statusType: 'unstarted' }),
@@ -346,6 +361,7 @@ describe('DetailPanel', () => {
     expect(container?.textContent).toContain('1 of 2 completed (50%)');
 
     await act(async () => {
+      await Promise.resolve();
       openDetailPanel({ kind: 'initiative', data: init });
       vi.advanceTimersByTime(50);
     });
@@ -365,6 +381,7 @@ describe('DetailPanel', () => {
     });
 
     await act(async () => {
+      await Promise.resolve();
       openDetailPanel(localUnscheduled);
     });
 
@@ -378,6 +395,7 @@ describe('DetailPanel', () => {
     });
 
     await act(async () => {
+      await Promise.resolve();
       openDetailPanel(emptyDueTask);
     });
 
@@ -398,16 +416,18 @@ describe('DetailPanel', () => {
 
     try {
       await act(async () => {
+        await Promise.resolve();
         openDetailPanel(makeTask({ id: 'ENG-A11Y' }));
       });
 
-      const dialog = container?.querySelector('[role="dialog"]') as HTMLElement | null;
+      const dialog = container?.querySelector<HTMLElement>('[role="dialog"]') ?? null;
       expect(dialog).not.toBeNull();
       expect(dialog?.getAttribute('aria-modal')).toBe('true');
       expect(dialog?.getAttribute('aria-labelledby')).toBe('detail-panel-title');
       expect(document.activeElement).toBe(dialog);
 
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
 
@@ -417,6 +437,7 @@ describe('DetailPanel', () => {
       expect(document.activeElement).toBe(triggerBtn);
 
       await act(async () => {
+        await Promise.resolve();
         vi.advanceTimersByTime(300);
       });
       expect(container?.querySelector('[role="dialog"]')).toBeNull();
@@ -430,13 +451,15 @@ describe('DetailPanel', () => {
     const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame');
 
     await act(async () => {
+      await Promise.resolve();
       openDetailPanel(makeTask({ id: 'ENG-RAF' }));
     });
     expect(cancelSpy).not.toHaveBeenCalled();
 
     // Close before animation frame fires
     await act(async () => {
-      const closeBtn = container?.querySelector('button[aria-label="Close"]') as HTMLButtonElement | null;
+      await Promise.resolve();
+      const closeBtn = container?.querySelector<HTMLButtonElement>('button[aria-label="Close"]') ?? null;
       closeBtn?.click();
     });
     expect(cancelSpy).toHaveBeenCalled();

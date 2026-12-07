@@ -166,7 +166,9 @@ export default function FilterBar({
               onClick={onLoadAllProjects}
               className="h-7 px-2.5 rounded-[5px] text-[11px] font-medium border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait inline-flex items-center gap-1.5 shrink-0"
             >
-              {loadingAllProjects ? 'Loading projects…' : `Load all ${unloadedProjectCount} projects to search issues`}
+              {loadingAllProjects
+                ? 'Loading projects…'
+                : `Load all ${String(unloadedProjectCount ?? 0)} projects to search issues`}
             </button>
           )}
 
@@ -176,7 +178,9 @@ export default function FilterBar({
               {showLoadAllProjects && <div className="w-px h-5 bg-border-primary shrink-0" />}
               <button
                 type="button"
-                onClick={() => onFiltersChange({ ...filters, showCompleted: !filters.showCompleted })}
+                onClick={() => {
+                  onFiltersChange({ ...filters, showCompleted: !filters.showCompleted });
+                }}
                 aria-pressed={filters.showCompleted}
                 title={filters.showCompleted ? 'Hide completed tasks' : 'Show completed tasks'}
                 className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
@@ -199,7 +203,9 @@ export default function FilterBar({
                 {(tipProps) => (
                   <button
                     type="button"
-                    onClick={() => onShowExternalChange!(!showExternal)}
+                    onClick={() => {
+                      onShowExternalChange?.(!showExternal);
+                    }}
                     aria-pressed={showExternal}
                     {...tipProps}
                     className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
@@ -219,7 +225,9 @@ export default function FilterBar({
                   {(tipProps) => (
                     <button
                       type="button"
-                      onClick={() => onAllowExternalEditsChange(!allowExternalEdits)}
+                      onClick={() => {
+                        onAllowExternalEditsChange(!allowExternalEdits);
+                      }}
                       aria-pressed={allowExternalEdits}
                       {...tipProps}
                       className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
@@ -252,35 +260,45 @@ export default function FilterBar({
             <ActiveChip
               label={`"${filters.search}"`}
               clearLabel="Clear search filter"
-              onClear={() => onFiltersChange({ ...filters, search: '' })}
+              onClear={() => {
+                onFiltersChange({ ...filters, search: '' });
+              }}
             />
           )}
           {hasAssignee && (
             <ActiveChip
               label={filters.assignee}
               clearLabel="Clear assignee filter"
-              onClear={() => onFiltersChange({ ...filters, assignee: '' })}
+              onClear={() => {
+                onFiltersChange({ ...filters, assignee: '' });
+              }}
             />
           )}
           {hasStatus && (
             <ActiveChip
               label={filters.status}
               clearLabel="Clear status filter"
-              onClear={() => onFiltersChange({ ...filters, status: '' })}
+              onClear={() => {
+                onFiltersChange({ ...filters, status: '' });
+              }}
             />
           )}
           {hasDateRange && (
             <ActiveChip
               label={`${filters.dateFrom || '…'} → ${filters.dateTo || '…'}`}
               clearLabel="Clear date range filter"
-              onClear={() => onFiltersChange({ ...filters, dateFrom: '', dateTo: '' })}
+              onClear={() => {
+                onFiltersChange({ ...filters, dateFrom: '', dateTo: '' });
+              }}
             />
           )}
           {hasHiddenCompleted && (
             <ActiveChip
               label="Completed hidden"
               clearLabel="Clear completed tasks filter"
-              onClear={() => onFiltersChange({ ...filters, showCompleted: true })}
+              onClear={() => {
+                onFiltersChange({ ...filters, showCompleted: true });
+              }}
             />
           )}
           <button

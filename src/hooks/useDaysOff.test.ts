@@ -55,6 +55,7 @@ describe('useDaysOff', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -70,32 +71,35 @@ describe('useDaysOff', () => {
     mockDaysOff.list.mockResolvedValueOnce([e1, e2]);
 
     await act(async () => {
-      root!.render(createElement(Harness));
+      await Promise.resolve();
+      root?.render(createElement(Harness));
     });
 
     expect(latest?.loaded).toBe(true);
     expect(latest?.entries.map((e) => e.id)).toEqual(['a', 'b']);
-    const initialRef = latest!.entries;
+    const initialRef = latest?.entries;
 
     // Tab becomes visible again with identical entries -> must keep the same entries reference
     mockDaysOff.list.mockResolvedValueOnce([{ ...e2 }, { ...e1 }]);
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
     await act(async () => {
+      await Promise.resolve();
       document.dispatchEvent(new Event('visibilitychange'));
     });
 
     expect(mockDaysOff.list).toHaveBeenCalledTimes(2);
-    expect(latest!.entries).toBe(initialRef);
+    expect(latest?.entries).toBe(initialRef);
 
     // Tab becomes visible with a changed entry -> updates entries reference
     const e3 = makeEntry({ id: 'c', startDate: '2026-12-31', endDate: '2026-12-31', label: 'NYE' });
     mockDaysOff.list.mockResolvedValueOnce([e1, e2, e3]);
     await act(async () => {
+      await Promise.resolve();
       document.dispatchEvent(new Event('visibilitychange'));
     });
 
-    expect(latest!.entries).not.toBe(initialRef);
-    expect(latest!.entries.map((e) => e.id)).toEqual(['a', 'b', 'c']);
+    expect(latest?.entries).not.toBe(initialRef);
+    expect(latest?.entries.map((e) => e.id)).toEqual(['a', 'b', 'c']);
   });
 
   it('snapshots removed item before setEntries so failed remove restores it even under StrictMode', async () => {
@@ -105,13 +109,14 @@ describe('useDaysOff', () => {
     mockDaysOff.remove.mockRejectedValueOnce(new Error('Network down'));
 
     await act(async () => {
-      root!.render(createElement(StrictMode, null, createElement(Harness)));
+      await Promise.resolve();
+      root?.render(createElement(StrictMode, null, createElement(Harness)));
     });
 
     expect(latest?.entries.map((e) => e.id)).toEqual(['d1', 'd2']);
 
     await act(async () => {
-      await latest!.remove('d1');
+      await latest?.remove('d1');
     });
 
     // Restored cleanly without duplicates and surfaced an error toast
@@ -127,17 +132,18 @@ describe('useDaysOff', () => {
     mockDaysOff.remove.mockResolvedValueOnce(undefined);
 
     await act(async () => {
-      root!.render(createElement(Harness));
+      await Promise.resolve();
+      root?.render(createElement(Harness));
     });
 
     await act(async () => {
-      await latest!.add({ label: 'July 4', startDate: '2026-07-04', endDate: '2026-07-04', assigneeName: null });
+      await latest?.add({ label: 'July 4', startDate: '2026-07-04', endDate: '2026-07-04', assigneeName: null });
     });
 
     expect(latest?.entries.map((e) => e.id)).toEqual(['d0', 'd1']);
 
     await act(async () => {
-      await latest!.remove('d0');
+      await latest?.remove('d0');
     });
 
     expect(latest?.entries.map((e) => e.id)).toEqual(['d1']);
@@ -148,7 +154,8 @@ describe('useDaysOff', () => {
     mockDaysOff.list.mockRejectedValue(new Error('Offline'));
 
     await act(async () => {
-      root!.render(createElement(Harness));
+      await Promise.resolve();
+      root?.render(createElement(Harness));
     });
 
     expect(latest?.loaded).toBe(true);
@@ -156,6 +163,7 @@ describe('useDaysOff', () => {
 
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
     await act(async () => {
+      await Promise.resolve();
       document.dispatchEvent(new Event('visibilitychange'));
     });
 

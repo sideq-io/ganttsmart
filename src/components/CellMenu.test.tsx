@@ -20,6 +20,7 @@ describe('CellMenu accessibility (happy-dom)', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -35,7 +36,8 @@ describe('CellMenu accessibility (happy-dom)', () => {
     const onClose = vi.fn();
 
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <CellMenu
           anchorRef={{ current: anchorEl }}
           options={[
@@ -51,19 +53,22 @@ describe('CellMenu accessibility (happy-dom)', () => {
       );
     });
 
-    const listbox = document.querySelector('[role="listbox"]') as HTMLElement;
+    const listbox = document.querySelector<HTMLElement>('[role="listbox"]');
     expect(listbox).not.toBeNull();
+    if (!listbox) return;
     expect(document.activeElement).toBe(listbox);
 
     const options = Array.from(listbox.querySelectorAll('[role="option"]'));
-    expect(listbox.getAttribute('aria-activedescendant')).toBe(options[1].id);
+    expect(listbox.getAttribute('aria-activedescendant')).toBe(options[1]?.id);
 
     await act(async () => {
+      await Promise.resolve();
       listbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
-    expect(listbox.getAttribute('aria-activedescendant')).toBe(options[2].id);
+    expect(listbox.getAttribute('aria-activedescendant')).toBe(options[2]?.id);
 
     await act(async () => {
+      await Promise.resolve();
       listbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onSelect).toHaveBeenCalledWith('3');
@@ -73,10 +78,11 @@ describe('CellMenu accessibility (happy-dom)', () => {
   it('filters options when searchable, supports Home/End/ArrowUp, and restores focus on Escape', async () => {
     const onSelect = vi.fn();
     const onClose = vi.fn();
-    anchorEl!.focus();
+    anchorEl?.focus();
 
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <CellMenu
           anchorRef={{ current: anchorEl }}
           searchable={true}
@@ -94,32 +100,36 @@ describe('CellMenu accessibility (happy-dom)', () => {
       );
     });
 
-    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]');
     expect(input).not.toBeNull();
+    if (!input) return;
     expect(document.activeElement).toBe(input);
 
     // Home/End/ArrowUp move aria-activedescendant
     await act(async () => {
+      await Promise.resolve();
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
     });
     const options = Array.from(document.querySelectorAll('[role="option"]'));
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[2].id);
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[2]?.id);
 
     await act(async () => {
+      await Promise.resolve();
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
     });
-    expect(input.getAttribute('aria-activedescendant')).toBe(options[0].id);
+    expect(input.getAttribute('aria-activedescendant')).toBe(options[0]?.id);
 
     // Filter to Bob
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-      setter.call(input, 'bo');
+      await Promise.resolve();
+      Reflect.set(HTMLInputElement.prototype, 'value', 'bo', input);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
 
     // Escape closes and returns focus to anchorEl
     await act(async () => {
+      await Promise.resolve();
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(onClose).toHaveBeenCalledTimes(1);

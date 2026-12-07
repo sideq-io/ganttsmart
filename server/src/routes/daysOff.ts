@@ -39,25 +39,25 @@ function parseInput(body: unknown): DayOffInput {
   }
   const b = body as Record<string, unknown>;
 
-  if (typeof b.label !== 'string') throw new InvalidInput('label must be a string');
-  const label = b.label.trim();
+  if (typeof b['label'] !== 'string') throw new InvalidInput('label must be a string');
+  const label = b['label'].trim();
   if (label === '' || label.length > MAX_LABEL_LENGTH) {
-    throw new InvalidInput(`label must be 1 to ${MAX_LABEL_LENGTH} characters`);
+    throw new InvalidInput(`label must be 1 to ${String(MAX_LABEL_LENGTH)} characters`);
   }
 
-  const startDate = isoDate(b.startDate, 'startDate');
-  const endDate = b.endDate === undefined || b.endDate === null ? startDate : isoDate(b.endDate, 'endDate');
+  const startDate = isoDate(b['startDate'], 'startDate');
+  const endDate = b['endDate'] === undefined || b['endDate'] === null ? startDate : isoDate(b['endDate'], 'endDate');
   if (endDate < startDate) throw new InvalidInput('endDate must not be before startDate');
   if (dayNumber(endDate) - dayNumber(startDate) + 1 > MAX_RANGE_DAYS) {
-    throw new InvalidInput(`a single entry can cover at most ${MAX_RANGE_DAYS} days`);
+    throw new InvalidInput(`a single entry can cover at most ${String(MAX_RANGE_DAYS)} days`);
   }
 
   let assigneeName: string | null = null;
-  if (b.assigneeName !== undefined && b.assigneeName !== null) {
-    if (typeof b.assigneeName !== 'string' || b.assigneeName.length > MAX_NAME_LENGTH) {
-      throw new InvalidInput(`assigneeName must be a string of at most ${MAX_NAME_LENGTH} characters or null`);
+  if (b['assigneeName'] !== undefined && b['assigneeName'] !== null) {
+    if (typeof b['assigneeName'] !== 'string' || b['assigneeName'].length > MAX_NAME_LENGTH) {
+      throw new InvalidInput(`assigneeName must be a string of at most ${String(MAX_NAME_LENGTH)} characters or null`);
     }
-    assigneeName = b.assigneeName.trim() || null;
+    assigneeName = b['assigneeName'].trim() || null;
   }
 
   return { label, startDate, endDate, assigneeName };

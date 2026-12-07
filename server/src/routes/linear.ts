@@ -69,7 +69,7 @@ async function readBody(req: Request, limit: number): Promise<string | null> {
   if (Number.isFinite(declared) && declared > limit) return null;
   if (!req.body) return '';
 
-  const reader = req.body.getReader();
+  const reader = req.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
@@ -161,8 +161,8 @@ export function linearRoutes(deps: LinearRouteDeps): Hono<AppEnv> {
     const { sub, email } = c.get('identity');
 
     const parts = state?.split('.');
-    const nonce = parts?.length === 2 ? parts[0] : '';
-    const sig = parts?.length === 2 ? parts[1] : '';
+    const nonce = parts?.length === 2 ? (parts[0] ?? '') : '';
+    const sig = parts?.length === 2 ? (parts[1] ?? '') : '';
     const validState =
       typeof expectedState === 'string' &&
       expectedState !== '' &&

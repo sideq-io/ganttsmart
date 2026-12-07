@@ -86,7 +86,7 @@ export function createLinearOAuth(cfg: LinearOAuthConfig): LinearOAuth {
       if (grant === 'refresh_token' && (res.status === 400 || res.status === 401) && code === 'invalid_grant') {
         throw new LinearReauthRequired();
       }
-      throw new Error(`Linear token request (${grant}) failed: HTTP ${res.status}${code ? ` ${code}` : ''}`);
+      throw new Error(`Linear token request (${grant}) failed: HTTP ${String(res.status)}${code ? ` ${code}` : ''}`);
     }
 
     const accessToken = field(body, 'access_token');
@@ -121,7 +121,7 @@ export function createLinearOAuth(cfg: LinearOAuthConfig): LinearOAuth {
     exchangeCode(code, codeVerifier) {
       const form: Record<string, string> = { code, redirect_uri: cfg.redirectUri };
       if (codeVerifier) {
-        form.code_verifier = codeVerifier;
+        form['code_verifier'] = codeVerifier;
       }
       return requestTokens('authorization_code', form);
     },

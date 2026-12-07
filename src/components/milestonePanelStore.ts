@@ -10,7 +10,7 @@ export interface MilestonePanelEntry {
   isExternal: boolean;
 }
 
-export type MilestoneDateHandler = (milestoneId: string, targetDate: string) => Promise<boolean | void>;
+export type MilestoneDateHandler = (milestoneId: string, targetDate: string) => Promise<boolean | undefined>;
 
 let globalOpenPanel: ((milestone: Milestone, issues: Task[], options?: OpenMilestonePanelOptions) => void) | null =
   null;
@@ -108,7 +108,7 @@ export function openMilestonePanel(
       globalOpenPanel(milestone, issues);
     }
   } else if (hostCount > 0) {
-    pendingOpen = { milestone, issues, options };
+    pendingOpen = { milestone, issues, ...(options !== undefined ? { options } : {}) };
   } else if (hostFailed) {
     globalHostErrorHandler?.();
   }

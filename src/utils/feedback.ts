@@ -61,6 +61,7 @@ export function parseLinearProjectUrl(rawUrl: string): ParsedLinearProjectUrl | 
     if (projectIdx < 1 || projectIdx + 1 >= segments.length) return null;
     const workspaceSlug = segments[projectIdx - 1];
     const projectSlug = segments[projectIdx + 1];
+    if (!workspaceSlug || !projectSlug) return null;
     const lastDash = projectSlug.lastIndexOf('-');
     const projectSlugId = lastDash > 0 ? projectSlug.slice(lastDash + 1) : projectSlug;
     const projectNameHint = lastDash > 0 ? projectSlug.slice(0, lastDash).replace(/-/g, ' ') : projectSlug;
@@ -74,7 +75,7 @@ export function getFeedbackConfig(env?: FeedbackEnv): FeedbackConfig {
   const source: FeedbackEnv = env ?? (import.meta.env as FeedbackEnv);
   const rawUrl = source.VITE_FEEDBACK_PROJECT_URL?.trim();
   const hasCustomProjectUrl = Boolean(rawUrl && isSafeUrl(rawUrl));
-  const projectUrl = hasCustomProjectUrl ? rawUrl! : DEFAULT_FEEDBACK_PROJECT_URL;
+  const projectUrl = hasCustomProjectUrl && rawUrl ? rawUrl : DEFAULT_FEEDBACK_PROJECT_URL;
   const parsed = parseLinearProjectUrl(projectUrl);
   const teamKey = source.VITE_FEEDBACK_TEAM_KEY?.trim() || DEFAULT_FEEDBACK_TEAM_KEY;
 
@@ -138,7 +139,7 @@ export function collectSafeAppContext(options?: { backendMode?: string; projectN
   const ctx: FeedbackAppContext = {};
   if (typeof window !== 'undefined') {
     ctx.route = window.location.pathname || '/';
-    ctx.viewport = `${window.innerWidth}×${window.innerHeight}`;
+    ctx.viewport = `${String(window.innerWidth)}×${String(window.innerHeight)}`;
   }
   if (options?.backendMode) {
     ctx.backendMode = options.backendMode;

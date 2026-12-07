@@ -110,7 +110,7 @@ export default function DependencyCellPopover({
     const items: PopoverOption[] = filteredCandidates.map((t) => ({ kind: 'task', task: t }));
     if (parsed.tokens.length === 1) {
       const token = parsed.tokens[0];
-      if (/^[A-Z][A-Z0-9]*-\d+$/.test(token) && !allKnownTasks.some((t) => t.id.toUpperCase() === token)) {
+      if (token && /^[A-Z][A-Z0-9]*-\d+$/.test(token) && !allKnownTasks.some((t) => t.id.toUpperCase() === token)) {
         items.push({ kind: 'lookup', token });
       }
     }
@@ -125,7 +125,7 @@ export default function DependencyCellPopover({
       ? `${listboxId}-opt-0`
       : undefined
     : activeIndex >= 0
-      ? `${listboxId}-opt-${activeIndex}`
+      ? `${listboxId}-opt-${String(activeIndex)}`
       : undefined;
 
   const close = useCallback(
@@ -138,7 +138,7 @@ export default function DependencyCellPopover({
   );
 
   useEffect(() => {
-    if (activeIndex >= 0) optionRefs.current[activeIndex]?.scrollIntoView?.({ block: 'nearest' });
+    if (activeIndex >= 0) optionRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex]);
 
   const submitIdentifiers = useCallback(
@@ -202,7 +202,7 @@ export default function DependencyCellPopover({
     } else if (e.key === 'Backspace' && query === '' && currentIds.length > 0) {
       e.preventDefault();
       const lastId = currentIds[currentIds.length - 1];
-      void handleRemove(lastId);
+      if (lastId) void handleRemove(lastId);
     } else if (e.key === 'Enter') {
       if (parsed.isMultiToken && parsed.tokens.length > 0) {
         e.preventDefault();
@@ -333,7 +333,7 @@ export default function DependencyCellPopover({
             onClick={() => void submitIdentifiers(parsed.tokens)}
             className="w-full flex flex-col gap-0.5 px-2.5 py-2 text-xs text-left cursor-pointer bg-bg-hover text-text-primary transition-colors"
           >
-            <span>{`Add ${parsed.tokens.length} ${parsed.tokens.length === 1 ? 'issue' : 'issues'}: ${parsed.tokens.join(', ')}`}</span>
+            <span>{`Add ${String(parsed.tokens.length)} ${parsed.tokens.length === 1 ? 'issue' : 'issues'}: ${parsed.tokens.join(', ')}`}</span>
             {parsed.truncated && <span className="text-[11px] text-text-muted">Truncated to first 20 issue IDs</span>}
           </button>
         ) : options.length === 0 ? (
@@ -352,13 +352,15 @@ export default function DependencyCellPopover({
                   ref={(el) => {
                     optionRefs.current[idx] = el;
                   }}
-                  id={`${listboxId}-opt-${idx}`}
+                  id={`${listboxId}-opt-${String(idx)}`}
                   type="button"
                   role="option"
                   tabIndex={-1}
                   aria-selected={highlighted}
                   disabled={submitting}
-                  onMouseEnter={() => setHighlightedIndex(idx)}
+                  onMouseEnter={() => {
+                    setHighlightedIndex(idx);
+                  }}
                   onClick={() => void submitIdentifiers([opt.token])}
                   className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-left cursor-pointer transition-colors ${
                     highlighted ? 'bg-bg-hover text-accent' : 'text-accent hover:bg-bg-hover'
@@ -376,14 +378,16 @@ export default function DependencyCellPopover({
                 ref={(el) => {
                   optionRefs.current[idx] = el;
                 }}
-                id={`${listboxId}-opt-${idx}`}
+                id={`${listboxId}-opt-${String(idx)}`}
                 type="button"
                 role="option"
                 tabIndex={-1}
                 aria-selected={highlighted}
                 disabled={submitting}
                 title={`${t.id} · ${t.title}`}
-                onMouseEnter={() => setHighlightedIndex(idx)}
+                onMouseEnter={() => {
+                  setHighlightedIndex(idx);
+                }}
                 onClick={() => void submitIdentifiers([t.id])}
                 className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-left cursor-pointer transition-colors ${
                   highlighted ? 'bg-bg-hover text-text-primary' : 'text-text-primary hover:bg-bg-hover'

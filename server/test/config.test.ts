@@ -114,7 +114,7 @@ describe('loadConfig', () => {
 
   it.each(['APP_ORIGIN', 'LINEAR_CLIENT_ID', 'LINEAR_REDIRECT_URI'] as const)('requires %s', (name) => {
     const env: Record<string, string | undefined> = { ...base, DEV_USER_EMAIL: 'dev@bluecore.energy' };
-    delete env[name];
+    Reflect.deleteProperty(env, name);
     expect(() => loadConfig(env)).toThrow(new RegExp(name));
   });
 

@@ -1,14 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportAsPdf, exportAsPng } from './export';
 
-const mockToPng = vi.fn();
+interface ToPngOptions {
+  height?: number;
+  width?: number;
+  pixelRatio?: number;
+  backgroundColor?: string;
+  filter: (node: HTMLElement) => boolean;
+}
+
+const mockToPng = vi.fn<(_el: HTMLElement, _opts: ToPngOptions) => Promise<string>>();
 vi.mock('html-to-image', () => ({
-  toPng: (...args: unknown[]) => mockToPng(...args),
+  toPng: (el: HTMLElement, opts: ToPngOptions) => mockToPng(el, opts),
 }));
 
-const mockPdfSave = vi.fn();
-const mockPdfAddImage = vi.fn();
-const mockPdfConstructor = vi.fn();
+const mockPdfSave = vi.fn<(filename: string) => void>();
+const mockPdfAddImage = vi.fn<(img: string, fmt: string, x: number, y: number, w: number, h: number) => void>();
+const mockPdfConstructor = vi.fn<(opts: unknown) => void>();
 vi.mock('jspdf', () => ({
   jsPDF: class {
     constructor(opts: unknown) {
@@ -21,10 +29,17 @@ vi.mock('jspdf', () => ({
 
 describe('export utilities', () => {
   let createdElements: HTMLAnchorElement[];
+  let clickSpies: Array<ReturnType<typeof vi.fn>>;
+  let createAnchorMock: (tag: string) => HTMLAnchorElement;
+  let mockBody: {
+    appendChild: (child: HTMLElement) => HTMLElement;
+    removeChild: (child: HTMLElement) => HTMLElement;
+  };
   let bodyChildren: HTMLElement[];
 
   beforeEach(() => {
     createdElements = [];
+    clickSpies = [];
     bodyChildren = [];
     mockToPng.mockReset();
     mockPdfSave.mockReset();
@@ -48,29 +63,34 @@ describe('export utilities', () => {
     }
     vi.stubGlobal('Image', MockImage);
 
+    mockBody = {
+      appendChild: (child: HTMLElement) => {
+        bodyChildren.push(child);
+        return child;
+      },
+      removeChild: (child: HTMLElement) => {
+        const idx = bodyChildren.indexOf(child);
+        if (idx >= 0) bodyChildren.splice(idx, 1);
+        return child;
+      },
+    };
+    createAnchorMock = (tag: string) => {
+      const clickSpy = vi.fn();
+      clickSpies.push(clickSpy);
+      const el = {
+        tagName: tag.toUpperCase(),
+        download: '',
+        href: '',
+        click: clickSpy,
+      } as unknown as HTMLAnchorElement;
+      createdElements.push(el);
+      return el;
+    };
+
     // Stub global document
     vi.stubGlobal('document', {
-      body: {
-        appendChild: (child: HTMLElement) => {
-          bodyChildren.push(child);
-          return child;
-        },
-        removeChild: (child: HTMLElement) => {
-          const idx = bodyChildren.indexOf(child);
-          if (idx >= 0) bodyChildren.splice(idx, 1);
-          return child;
-        },
-      },
-      createElement: (tag: string) => {
-        const el = {
-          tagName: tag.toUpperCase(),
-          download: '',
-          href: '',
-          click: vi.fn(),
-        } as unknown as HTMLAnchorElement;
-        createdElements.push(el);
-        return el;
-      },
+      body: mockBody,
+      createElement: createAnchorMock,
     });
   });
 
@@ -121,7 +141,7 @@ describe('export utilities', () => {
 
   it('exportAsPng hides data-export-hide elements during capture and restores styles', async () => {
     const { target, hiddenChildWithInlineDisplay, hiddenChildWithClassDisplay } = createMockExportTarget();
-    mockToPng.mockImplementation(async (_el, options) => {
+    mockToPng.mockImplementation((_el, options) => {
       // While inside toPng, hidden child displays should have been set to 'none'
       expect(hiddenChildWithInlineDisplay.style.display).toBe('none');
       expect(hiddenChildWithClassDisplay.style.display).toBe('none');
@@ -137,9 +157,9 @@ describe('export utilities', () => {
       const filter = options.filter;
       expect(filter(hiddenChildWithInlineDisplay)).toBe(false);
       expect(filter(hiddenChildWithClassDisplay)).toBe(false);
-      expect(filter({ hasAttribute: () => false })).toBe(true);
+      expect(filter({ hasAttribute: () => false } as unknown as HTMLElement)).toBe(true);
 
-      return 'data:image/png;base64,mockpngdata';
+      return Promise.resolve('data:image/png;base64,mockpngdata');
     });
 
     await exportAsPng(target);
@@ -160,9 +180,9 @@ describe('export utilities', () => {
     // A link was created, configured, clicked, and removed from document.body
     expect(createdElements.length).toBe(1);
     const link = createdElements[0];
-    expect(link.download).toMatch(/^gantt-\d{4}-\d{2}-\d{2}\.png$/);
-    expect(link.href).toBe('data:image/png;base64,mockpngdata');
-    expect(link.click).toHaveBeenCalled();
+    expect(link?.download).toMatch(/^gantt-\d{4}-\d{2}-\d{2}\.png$/);
+    expect(link?.href).toBe('data:image/png;base64,mockpngdata');
+    expect(clickSpies[0]).toHaveBeenCalled();
     expect(bodyChildren.length).toBe(0);
   });
 
@@ -171,14 +191,16 @@ describe('export utilities', () => {
     mockToPng.mockResolvedValue('data:image/png;base64,mockpngdata');
 
     let clickedWhileAttached = false;
-    const origCreateElement = document.createElement;
-    document.createElement = ((tag: string) => {
-      const el = origCreateElement(tag);
-      el.click = vi.fn(() => {
-        clickedWhileAttached = bodyChildren.includes(el);
-      });
-      return el;
-    }) as typeof document.createElement;
+    vi.stubGlobal('document', {
+      body: mockBody,
+      createElement: (tag: string) => {
+        const el = createAnchorMock(tag);
+        el.click = vi.fn(() => {
+          clickedWhileAttached = bodyChildren.includes(el);
+        });
+        return el;
+      },
+    });
 
     await exportAsPng(target);
 
@@ -217,12 +239,12 @@ describe('export utilities', () => {
       hasAttribute: () => false,
       querySelectorAll: () => [],
     } as unknown as HTMLElement;
-    mockToPng.mockImplementationOnce(async (_el, opts) => {
+    mockToPng.mockImplementationOnce((_el, opts) => {
       expect(opts.pixelRatio).toBeCloseTo(16_384 / 20_478, 5);
-      return 'data:image/png;base64,wide';
+      return Promise.resolve('data:image/png;base64,wide');
     });
     await exportAsPng(wide);
-    expect(createdElements[0].click).toHaveBeenCalled();
+    expect(clickSpies[0]).toHaveBeenCalled();
   });
 
   it('exportAsPdf scales pages wider than 10,800px so jsPDF never crops the chart', async () => {
@@ -247,16 +269,18 @@ describe('export utilities', () => {
     mockToPng.mockResolvedValueOnce('data:image/png;base64,widepdf');
 
     await exportAsPdf(wideTarget);
-    const [, , , , addedW, addedH] = mockPdfAddImage.mock.calls[0];
+    const call = mockPdfAddImage.mock.calls[0];
+    expect(call).toBeDefined();
+    const [, , , , addedW, addedH] = call ?? [];
     expect(addedW).toBe(10_800);
     expect(addedH).toBeCloseTo((1_000 * 10_800) / 14_318, 4);
   });
 
   it('exportAsPdf generates and saves a PDF document with hidden elements restored', async () => {
     const { target, hiddenChildWithInlineDisplay, hiddenChildWithClassDisplay } = createMockExportTarget();
-    mockToPng.mockImplementation(async (_el, options) => {
+    mockToPng.mockImplementation((_el, options) => {
       expect(options.height).toBe(560);
-      return 'data:image/png;base64,mockpngdata';
+      return Promise.resolve('data:image/png;base64,mockpngdata');
     });
 
     await exportAsPdf(target);
@@ -301,13 +325,13 @@ describe('export utilities', () => {
     const expectedRatio = 16_384 / 20_478;
     const expectedScale = 1 / expectedRatio;
 
-    mockToPng.mockImplementationOnce(async () => {
+    mockToPng.mockImplementationOnce(() => {
       expect(Number(thinNormal.getAttribute('stroke-width'))).toBeCloseTo(1.5 * expectedScale, 1);
       expect(Number(thinViolated.getAttribute('stroke-width'))).toBeCloseTo(2 * expectedScale, 1);
       // Thick strokes (> 4) and data-export-hide elements are left untouched
       expect(thickStroke.getAttribute('stroke-width')).toBe('8');
       expect(hiddenHitTarget.getAttribute('stroke-width')).toBe('3');
-      return 'data:image/png;base64,wide';
+      return Promise.resolve('data:image/png;base64,wide');
     });
 
     await exportAsPng(wideTarget);
@@ -348,11 +372,11 @@ describe('export utilities', () => {
       querySelectorAll: () => [],
     } as unknown as HTMLElement;
 
-    mockToPng.mockImplementationOnce(async (_el, opts) => {
+    mockToPng.mockImplementationOnce((_el, opts) => {
       expect(rootHidden.style.display).toBe('none');
       expect(opts.backgroundColor).toBe('#08090a');
       expect(opts.filter(rootHidden)).toBe(false);
-      return 'data:image/png;base64,root';
+      return Promise.resolve('data:image/png;base64,root');
     });
 
     await exportAsPng(rootHidden);

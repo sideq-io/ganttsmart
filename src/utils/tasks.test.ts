@@ -61,8 +61,8 @@ describe('isTaskDone', () => {
   });
 
   it('returns false for active tasks', () => {
-    expect(isTaskDone(makeTask({ statusType: 'unstarted', completedAt: undefined }))).toBe(false);
-    expect(isTaskDone(makeTask({ statusType: 'started', completedAt: undefined }))).toBe(false);
+    expect(isTaskDone(makeTask({ statusType: 'unstarted' }))).toBe(false);
+    expect(isTaskDone(makeTask({ statusType: 'started' }))).toBe(false);
   });
 });
 
@@ -219,7 +219,7 @@ describe('computeDepViolations', () => {
 
 /** Task whose uuid mirrors its identifier ('ENG-1' -> 'u-ENG-1'), optionally under a parent */
 function node(id: string, parentId?: string | null, overrides: Partial<Task> = {}): Task {
-  return makeTask({ id, uuid: `u-${id}`, parentId, ...overrides });
+  return makeTask({ id, uuid: `u-${id}`, ...(parentId !== undefined ? { parentId } : {}), ...overrides });
 }
 
 const ids = (tasks: Task[]) => tasks.map((t) => t.id);
@@ -361,15 +361,19 @@ describe('reorderWithinHierarchy', () => {
     it('keeps a promoted sub-issue where it was dropped across consecutive reorders', () => {
       const shown = (order: string[]) => {
         const byUuid = new Map(all.map((t) => [t.uuid, t]));
-        const list = order.map((u) => byUuid.get(u)!).filter((t) => visible.has(t.uuid));
+        const list = order.map((u) => byUuid.get(u)).filter((t): t is Task => t !== undefined && visible.has(t.uuid));
         return ids(buildTaskHierarchy(list).tasks);
       };
-      const first = reorderWithinHierarchy(all, 'u-A1', 'u-C', true, visible)!;
+      const first = reorderWithinHierarchy(all, 'u-A1', 'u-C', true, visible);
+      expect(first).not.toBeNull();
+      if (!first) return;
       expect(shown(first)).toEqual(['A2', 'B', 'C', 'A1']);
 
       const byUuid = new Map(all.map((t) => [t.uuid, t]));
-      const reordered = first.map((u) => byUuid.get(u)!);
-      const second = reorderWithinHierarchy(reordered, 'u-B', 'u-C', true, visible)!;
+      const reordered = first.map((u) => byUuid.get(u)).filter((t): t is Task => t !== undefined);
+      const second = reorderWithinHierarchy(reordered, 'u-B', 'u-C', true, visible);
+      expect(second).not.toBeNull();
+      if (!second) return;
       expect(shown(second)).toEqual(['A2', 'C', 'B', 'A1']);
     });
 

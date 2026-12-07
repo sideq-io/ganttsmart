@@ -20,7 +20,7 @@ export function registerToastHandler(handler: ((item: Omit<ToastItem, 'id'>) => 
 }
 
 export function toast(message: string, type: ToastType = 'info', action?: ToastItem['action']): void {
-  globalAddToast?.({ message, type, action });
+  globalAddToast?.({ message, type, ...(action ? { action } : {}) });
 }
 
 export function toastError(message: string, retry?: () => void): void {
@@ -34,6 +34,8 @@ export function toastSuccess(message: string, action?: ToastItem['action']): voi
 export function toastReload(message = 'Failed to load view — a new version may be available.'): void {
   toast(message, 'error', {
     label: 'Reload',
-    onClick: () => window.location.reload(),
+    onClick: () => {
+      window.location.reload();
+    },
   });
 }

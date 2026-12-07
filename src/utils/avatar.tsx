@@ -32,12 +32,14 @@ function getAvatarProps(name: string): { initials: string; bgColor: string } {
   const parts = trimmed.split(/\s+/);
   let initials: string;
   if (parts.length >= 2) {
-    initials = (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    const first = parts[0]?.[0] ?? '';
+    const last = parts[parts.length - 1]?.[0] ?? '';
+    initials = (first + last).toUpperCase();
   } else {
     initials = trimmed.slice(0, 2).toUpperCase();
   }
 
-  const bgColor = AVATAR_COLORS[hashString(trimmed) % AVATAR_COLORS.length];
+  const bgColor = AVATAR_COLORS[hashString(trimmed) % AVATAR_COLORS.length] ?? '#6366f1';
 
   return { initials, bgColor };
 }

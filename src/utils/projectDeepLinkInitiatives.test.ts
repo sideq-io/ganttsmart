@@ -112,13 +112,17 @@ describe('projectDeepLink initiative & workspace scope helpers', () => {
     const synced = syncScopeQueryParam(
       { kind: 'initiative', id: 'init-1' },
       new URLSearchParams('project=proj-1&foo=bar'),
-    )!;
+    );
+    expect(synced).not.toBeNull();
+    if (!synced) return;
     expect(synced.get('initiative')).toBe('init-1');
     expect(synced.has('project')).toBe(false);
     expect(synced.get('foo')).toBe('bar');
     expect(syncScopeQueryParam({ kind: 'initiative', id: 'init-1' }, synced)).toBeNull();
 
-    const noneSynced = syncScopeQueryParam({ kind: 'none', id: '' }, new URLSearchParams('initiative=init-1'))!;
+    const noneSynced = syncScopeQueryParam({ kind: 'none', id: '' }, new URLSearchParams('initiative=init-1'));
+    expect(noneSynced).not.toBeNull();
+    if (!noneSynced) return;
     expect(noneSynced.get('scope')).toBe('none');
     expect(noneSynced.has('initiative')).toBe(false);
     expect(syncScopeQueryParam({ kind: 'none', id: '' }, noneSynced)).toBeNull();

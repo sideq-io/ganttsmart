@@ -22,13 +22,18 @@ function stubLinear(reply?: () => Reply | Promise<Reply>) {
   let issued = 0;
   const refreshTokensSeen: string[] = [];
   const fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
-    const form = new URLSearchParams(String(init?.body));
+    const rawBody = typeof init?.body === 'string' ? init.body : '';
+    const form = new URLSearchParams(rawBody);
     refreshTokensSeen.push(form.get('refresh_token') ?? '');
     // Yield so concurrent callers really overlap.
     await new Promise((resolve) => setTimeout(resolve, 5));
     const r = (await reply?.()) ?? {
       status: 200,
-      body: { access_token: `access-${++issued}`, refresh_token: `refresh-${issued}`, expires_in: 86399 },
+      body: {
+        access_token: `access-${String(++issued)}`,
+        refresh_token: `refresh-${String(issued)}`,
+        expires_in: 86399,
+      },
     };
     return new Response(JSON.stringify(r.body), { status: r.status });
   }) as typeof globalThis.fetch;
@@ -229,20 +234,21 @@ describe('createTokenService.getAccessToken', () => {
 
   it('revokes orphaned grant and throws LinearReauthRequired when disconnect happens during in-flight refresh', async () => {
     const revoked: string[] = [];
-    let refreshResolve: () => void;
+    let refreshResolve: () => void = () => {};
     const refreshGate = new Promise<void>((resolve) => {
       refreshResolve = resolve;
     });
 
     const oauth = {
       authorizeUrl: () => '',
-      exchangeCode: async () => ({ accessToken: '', refreshToken: null, expiresAt: null }),
+      exchangeCode: () => Promise.resolve({ accessToken: '', refreshToken: null, expiresAt: null }),
       refresh: async () => {
         await refreshGate;
         return { accessToken: 'access-new-orphaned', refreshToken: 'refresh-new-orphaned', expiresAt: null };
       },
-      revoke: async (token: string) => {
+      revoke: (token: string) => {
         revoked.push(token);
+        return Promise.resolve();
       },
     };
 
@@ -254,7 +260,7 @@ describe('createTokenService.getAccessToken', () => {
     await store.clearTokens(SUB);
 
     // Let the in-flight refresh finish:
-    refreshResolve!();
+    refreshResolve();
 
     await expect(inFlight).rejects.toBeInstanceOf(LinearReauthRequired);
     expect(revoked.sort()).toEqual(['access-new-orphaned', 'refresh-new-orphaned']);
@@ -267,7 +273,11 @@ describe('createTokenService.getAccessToken', () => {
       callCount++;
       return {
         status: 200,
-        body: { access_token: `access-${callCount}`, refresh_token: `refresh-${callCount}`, expires_in: 86399 },
+        body: {
+          access_token: `access-${String(callCount)}`,
+          refresh_token: `refresh-${String(callCount)}`,
+          expires_in: 86399,
+        },
       };
     });
     const store = await storeWith(old(4 * MINUTE));
@@ -326,7 +336,11 @@ describe('createTokenService.getAccessToken', () => {
       callCount++;
       return {
         status: 200,
-        body: { access_token: `access-${callCount}`, refresh_token: `refresh-${callCount}`, expires_in: 86399 },
+        body: {
+          access_token: `access-${String(callCount)}`,
+          refresh_token: `refresh-${String(callCount)}`,
+          expires_in: 86399,
+        },
       };
     });
     const store = await storeWith(old(4 * MINUTE));

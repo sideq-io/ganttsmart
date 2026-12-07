@@ -12,7 +12,7 @@ export function createShutdownHandler(
   opts?: { graceMs?: number; exit?: (code: number) => void },
 ): (signal: string) => void {
   const graceMs = opts?.graceMs ?? SHUTDOWN_GRACE_MS;
-  const exit = opts?.exit ?? process.exit;
+  const exit = opts?.exit ?? ((code: number) => process.exit(code));
 
   let shuttingDown = false;
 

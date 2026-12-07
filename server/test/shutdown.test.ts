@@ -3,7 +3,7 @@ import { createShutdownHandler } from '../src/shutdown.js';
 
 describe('shutdown handler', () => {
   let logLines: string[];
-  let stdoutSpy: ReturnType<typeof vi.spyOn>;
+  let stdoutSpy: { mockRestore(): void };
 
   beforeEach(() => {
     vi.useFakeTimers();

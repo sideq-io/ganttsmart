@@ -138,11 +138,15 @@ function sameMilestones(a?: GanttRowItem['milestones'], b?: GanttRowItem['milest
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
+    const ai = a[i];
+    const bi = b[i];
     if (
-      a[i].id !== b[i].id ||
-      a[i].name !== b[i].name ||
-      a[i].targetDate !== b[i].targetDate ||
-      a[i].effectiveTargetDate !== b[i].effectiveTargetDate
+      !ai ||
+      !bi ||
+      ai.id !== bi.id ||
+      ai.name !== bi.name ||
+      ai.targetDate !== bi.targetDate ||
+      ai.effectiveTargetDate !== bi.effectiveTargetDate
     ) {
       return false;
     }
@@ -378,9 +382,9 @@ const GanttRow = memo(function GanttRow({
     () => (item.startDate ? new Date(item.startDate + 'T00:00:00') : null),
     [item.startDate],
   );
-  const canEditDuration = canDragDue && hasReschedule && hasStartDate && hasDueDate;
+  const canEditDuration = canDragDue && hasStartDate;
 
-  const includeYear = Boolean(multiYear || chartStart.getFullYear() !== today.getFullYear());
+  const includeYear = multiYear || chartStart.getFullYear() !== today.getFullYear();
   const todayYear = today.getFullYear();
   const formatCompactDateObj = (d: Date) =>
     formatDateCompact(formatIsoDate(d), includeYear || d.getFullYear() !== todayYear);
@@ -587,7 +591,9 @@ const GanttRow = memo(function GanttRow({
         error={menuErrors.status}
         emptyMessage="No workflow states"
         ariaLabel={`Status for ${item.id}`}
-        onClose={() => setMenu(null)}
+        onClose={() => {
+          setMenu(null);
+        }}
         onSelect={(val) => {
           if (item.kind === 'initiative') {
             const st = INITIATIVE_STATUSES.find((s) => s === val);
@@ -667,13 +673,13 @@ const GanttRow = memo(function GanttRow({
     if (restoreFocus) {
       requestAnimationFrame(() => durationButtonRef.current?.focus());
     }
-    if (!save || !canEditDuration || !hasReschedule || !itemStartDate) return;
+    if (!save || !hasReschedule || !itemStartDate) return;
     const raw = durationDraft.trim().replace(/d$/i, '').trim();
     if (!/^\d+$/.test(raw)) return;
     const n = Number(raw);
     if (n < 1) return;
     if (n > MAX_DURATION_WORKDAYS) {
-      toastError(`Duration cannot exceed ${MAX_DURATION_WORKDAYS} ${durationUnit}s`);
+      toastError(`Duration cannot exceed ${String(MAX_DURATION_WORKDAYS)} ${durationUnit}s`);
       return;
     }
     if (n === workdays && !item.isDueImplicit) return;
@@ -770,18 +776,18 @@ const GanttRow = memo(function GanttRow({
     const dLabel = formatCompactDateObj(movedPreview.due);
     barLabel =
       'workdays' in movedPreview && movedPreview.workdays > 0
-        ? `${sLabel} → ${dLabel} (${movedPreview.workdays}d)`
+        ? `${sLabel} → ${dLabel} (${String(movedPreview.workdays)}d)`
         : `${sLabel} → ${dLabel}`;
   } else if (isMoving && moveDays !== 0) {
-    barLabel = `${moveDays > 0 ? '+' : ''}${moveDays}d`;
+    barLabel = `${moveDays > 0 ? '+' : ''}${String(moveDays)}d`;
   } else if (isDone) {
     barLabel = '✓ Done';
   } else if (item.totalChildren > 0) {
-    barLabel = `${item.completedChildren}/${item.totalChildren}`;
+    barLabel = `${String(item.completedChildren)}/${String(item.totalChildren)}`;
   } else if (item.isDuePlaceholder) {
     barLabel = 'Ongoing';
   } else {
-    barLabel = overdue ? `${Math.abs(daysLeft)}d late` : `${daysLeft}d`;
+    barLabel = overdue ? `${String(Math.abs(daysLeft))}d late` : `${String(daysLeft)}d`;
   }
 
   // When bar is too narrow for text, show label outside. The floor keeps labels
@@ -1087,9 +1093,9 @@ const GanttRow = memo(function GanttRow({
       const satOffsetPx = ((6 - chartStart.getDay() + 7) % 7) * dayWidth;
       const lineStop = Math.max(0, dayWidth - 1);
       return {
-        backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${lineStop}px, ${lineColor} ${lineStop}px, ${lineColor} ${dayWidth}px), repeating-linear-gradient(to right, ${weekendColor} 0, ${weekendColor} ${2 * dayWidth}px, transparent ${2 * dayWidth}px, transparent ${7 * dayWidth}px)`,
-        backgroundSize: `${dayWidth}px 100%, ${7 * dayWidth}px 100%`,
-        backgroundPosition: `0 0, ${satOffsetPx}px 0`,
+        backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${String(lineStop)}px, ${lineColor} ${String(lineStop)}px, ${lineColor} ${String(dayWidth)}px), repeating-linear-gradient(to right, ${weekendColor} 0, ${weekendColor} ${String(2 * dayWidth)}px, transparent ${String(2 * dayWidth)}px, transparent ${String(7 * dayWidth)}px)`,
+        backgroundSize: `${String(dayWidth)}px 100%, ${String(7 * dayWidth)}px 100%`,
+        backgroundPosition: `0 0, ${String(satOffsetPx)}px 0`,
       };
     }
     if (timeScale === 'week') {
@@ -1097,9 +1103,9 @@ const GanttRow = memo(function GanttRow({
       const monOffsetPx = ((1 - chartStart.getDay() + 7) % 7) * dayWidth;
       const lineStop = Math.max(0, weekWidth - 1);
       return {
-        backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${lineStop}px, ${lineColor} ${lineStop}px, ${lineColor} ${weekWidth}px)`,
-        backgroundSize: `${weekWidth}px 100%`,
-        backgroundPosition: `${monOffsetPx}px 0`,
+        backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${String(lineStop)}px, ${lineColor} ${String(lineStop)}px, ${lineColor} ${String(weekWidth)}px)`,
+        backgroundSize: `${String(weekWidth)}px 100%`,
+        backgroundPosition: `${String(monOffsetPx)}px 0`,
       };
     }
     return undefined;
@@ -1160,7 +1166,7 @@ const GanttRow = memo(function GanttRow({
   const showTodayCell = timeScale === 'day' && todayOffset >= 0 && todayOffset < totalDays;
   const showTodayLine = timeScale !== 'day' && todayOffset >= 0 && todayOffset < totalDays;
 
-  const progressWidth = item.totalChildren > 0 ? `${item.progress}%` : undefined;
+  const progressWidth = item.totalChildren > 0 ? `${String(item.progress)}%` : undefined;
   const statusDotColor = statusDotColorFor(item.statusType);
 
   const showsColumn = (key: ColumnKey) => visibleColumns.includes(key);
@@ -1191,7 +1197,9 @@ const GanttRow = memo(function GanttRow({
           e.stopPropagation();
           toggleMenu('status');
         }}
-        onMouseDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => {
+          e.stopPropagation();
+        }}
         className="group/status w-5 h-5 -m-0.5 flex items-center justify-center rounded shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         <span className="transition-transform group-hover/status:scale-110 flex items-center justify-center">
@@ -1249,7 +1257,9 @@ const GanttRow = memo(function GanttRow({
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center hover:opacity-85 shrink-0"
-          onClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+          }}
         >
           {badge}
         </a>
@@ -1270,7 +1280,9 @@ const GanttRow = memo(function GanttRow({
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex items-center hover:opacity-85 shrink-0"
-          onClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+          }}
         >
           {badge}
         </a>
@@ -1285,7 +1297,9 @@ const GanttRow = memo(function GanttRow({
         target="_blank"
         rel="noopener noreferrer"
         className="font-mono text-[10px] text-text-muted tracking-[0.03em] hover:text-accent hover:underline shrink-0"
-        onClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+        }}
       >
         {item.id}
       </a>
@@ -1309,20 +1323,22 @@ const GanttRow = memo(function GanttRow({
       type="button"
       data-collapse-toggle={item.rowKey}
       aria-expanded={!effectiveCollapsed}
-      aria-label={`${effectiveCollapsed ? 'Expand' : 'Collapse'}${effectiveChildCount > 0 ? ` ${effectiveChildCount}` : ''} ${item.kind === 'initiative' ? (effectiveChildCount === 1 ? 'child' : 'children') : item.kind === 'project' ? (effectiveChildCount === 1 ? 'issue' : 'issues') : effectiveChildCount === 1 ? 'sub-issue' : 'sub-issues'} of ${item.id}`}
+      aria-label={`${effectiveCollapsed ? 'Expand' : 'Collapse'}${effectiveChildCount > 0 ? ` ${String(effectiveChildCount)}` : ''} ${item.kind === 'initiative' ? (effectiveChildCount === 1 ? 'child' : 'children') : item.kind === 'project' ? (effectiveChildCount === 1 ? 'issue' : 'issues') : effectiveChildCount === 1 ? 'sub-issue' : 'sub-issues'} of ${item.id}`}
       title={
         toggleLocked
           ? item.kind === 'issue'
             ? 'Sub-issues stay expanded while filtering'
             : 'Matching items stay expanded while filtering'
-          : `${effectiveCollapsed ? 'Expand' : 'Collapse'}${effectiveChildCount > 0 ? ` ${effectiveChildCount}` : ''}`
+          : `${effectiveCollapsed ? 'Expand' : 'Collapse'}${effectiveChildCount > 0 ? ` ${String(effectiveChildCount)}` : ''}`
       }
       disabled={toggleLocked}
       onClick={(e) => {
         e.stopPropagation();
         onToggleCollapse?.(item.rowKey);
       }}
-      onMouseDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => {
+        e.stopPropagation();
+      }}
       className="w-[18px] h-[18px] -ml-0.5 shrink-0 flex items-center justify-center rounded text-text-muted hover:text-text-primary hover:bg-bg-hover disabled:opacity-50 disabled:cursor-default disabled:hover:bg-transparent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
       <svg
@@ -1354,8 +1370,12 @@ const GanttRow = memo(function GanttRow({
             {onReorder && (
               <span
                 className={`shrink-0 -ml-2 text-text-muted opacity-0 group-hover:opacity-60 hover:!opacity-100 transition-opacity ${isRowDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
-                onMouseDown={() => setRowDragEnabled(true)}
-                onMouseUp={() => setRowDragEnabled(false)}
+                onMouseDown={() => {
+                  setRowDragEnabled(true);
+                }}
+                onMouseUp={() => {
+                  setRowDragEnabled(false);
+                }}
                 title="Drag to reorder (Alt+↑/↓)"
                 aria-hidden="true"
               >
@@ -1381,7 +1401,7 @@ const GanttRow = memo(function GanttRow({
                   depViolation &&
                   depViolation.length > 0 &&
                   (() => {
-                    const depViolationMsg = `Starts before ${depViolation.length === 1 ? depViolation[0] + ' is' : depViolation.join(', ') + ' are'} due — dependency may be violated`;
+                    const depViolationMsg = `Starts before ${depViolation.length === 1 ? `${depViolation[0] ?? ''} is` : `${depViolation.join(', ')} are`} due — dependency may be violated`;
                     return (
                       <span
                         role="img"
@@ -1402,8 +1422,12 @@ const GanttRow = memo(function GanttRow({
                     data-inline-edit="title"
                     aria-label={`Rename ${item.kind}`}
                     value={titleDraft}
-                    onChange={(e) => setTitleDraft(e.target.value)}
-                    onBlur={() => finishTitleEdit(true)}
+                    onChange={(e) => {
+                      setTitleDraft(e.target.value);
+                    }}
+                    onBlur={() => {
+                      finishTitleEdit(true);
+                    }}
                     onKeyDown={(e) => {
                       e.stopPropagation();
                       if (e.key === 'Enter') {
@@ -1414,9 +1438,15 @@ const GanttRow = memo(function GanttRow({
                         finishTitleEdit(false, true);
                       }
                     }}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onClick={(e) => e.stopPropagation()}
-                    onDoubleClick={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                    }}
                     className="min-w-0 flex-auto -my-0.5 px-1 py-0.5 rounded bg-bg-primary border border-accent text-[13px] font-medium leading-snug text-text-primary outline-none"
                   />
                 ) : (
@@ -1461,15 +1491,20 @@ const GanttRow = memo(function GanttRow({
         return (
           <div
             ref={assigneeAnchorRef}
+            role="presentation"
             data-assignee-cell={cellAttrId}
             className="flex items-center gap-2 min-w-0 cursor-pointer"
             style={{ paddingBlock: CELL_HIT_PAD, marginBlock: -CELL_HIT_PAD }}
-            onMouseDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+            }}
             onClick={(e) => {
               e.stopPropagation();
               toggleMenu('assignee');
             }}
-            onDoubleClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+            }}
           >
             <Avatar name={item.assignee} size="sm" />
             <button
@@ -1493,7 +1528,9 @@ const GanttRow = memo(function GanttRow({
                 loading={!teamUsers && !menuErrors.assignee}
                 error={menuErrors.assignee}
                 ariaLabel={`Assignee for ${item.id}`}
-                onClose={() => setMenu(null)}
+                onClose={() => {
+                  setMenu(null);
+                }}
                 onSelect={(id) => {
                   const user = id ? (teamUsers?.find((u) => u.id === id) ?? null) : null;
                   if (id && !user) return;
@@ -1525,15 +1562,20 @@ const GanttRow = memo(function GanttRow({
         return (
           <div
             ref={statusAnchorRef}
+            role="presentation"
             data-status-cell={cellAttrId}
             className="flex items-center gap-2 min-w-0 cursor-pointer"
             style={{ paddingBlock: CELL_HIT_PAD, marginBlock: -CELL_HIT_PAD }}
-            onMouseDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+            }}
             onClick={(e) => {
               e.stopPropagation();
               toggleMenu('status');
             }}
-            onDoubleClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+            }}
           >
             <button
               type="button"
@@ -1558,7 +1600,7 @@ const GanttRow = memo(function GanttRow({
         );
 
       case 'start': {
-        const formattedStart = hasStartDate ? formatCompactIso(item.startDate!) : '';
+        const formattedStart = item.startDate ? formatCompactIso(item.startDate) : '';
         const startTitle = hasStartDate ? formattedStart : 'No start date — the bar starts on its due date';
         const implicitStartTooltip = item.isStartImplicit
           ? isIssueRow
@@ -1574,16 +1616,22 @@ const GanttRow = memo(function GanttRow({
         ) : (
           <span className="text-text-muted">—</span>
         );
-        if (canDragStart && hasRescheduleStart) {
+        if (canDragStart) {
           return (
             <SingleDatePicker
               taskId={cellAttrId}
               kind="start"
               value={item.startDate}
               title={startTitle}
-              tooltip={implicitStartTooltip}
-              maxDate={item.due || undefined}
-              onClear={hasStartDate && !item.isStartImplicit ? () => void triggerRescheduleStart(null) : undefined}
+              {...(implicitStartTooltip !== undefined ? { tooltip: implicitStartTooltip } : {})}
+              {...(item.due ? { maxDate: item.due } : {})}
+              {...(hasStartDate && !item.isStartImplicit
+                ? {
+                    onClear: () => {
+                      void triggerRescheduleStart(null);
+                    },
+                  }
+                : {})}
               onChange={(iso) => {
                 if (iso === item.startDate && !item.isStartImplicit) return;
                 if (item.due && iso > item.due) return;
@@ -1614,10 +1662,14 @@ const GanttRow = memo(function GanttRow({
         const hasRealDue = hasDueDate && !item.isDuePlaceholder;
         const formattedDue = hasRealDue ? formatCompactIso(item.due) : '';
         const dueTitle = hasRealDue
-          ? (hasStartDate ? `${formatCompactIso(item.startDate!)} → ` : '') +
+          ? (item.startDate ? `${formatCompactIso(item.startDate)} → ` : '') +
             formattedDue +
             (item.isDueImplicit ? (isIssueRow ? ' (from project target)' : ' (estimated from child dates)') : '') +
-            (isDone ? ' · Completed' : overdue ? ` · ${Math.abs(daysLeft)}d late` : ` · ${daysLeft}d left`)
+            (isDone
+              ? ' · Completed'
+              : overdue
+                ? ` · ${String(Math.abs(daysLeft))}d late`
+                : ` · ${String(daysLeft)}d left`)
           : 'No target date — click to set date';
         const implicitDueTooltip =
           hasRealDue && item.isDueImplicit
@@ -1632,13 +1684,13 @@ const GanttRow = memo(function GanttRow({
         ) : (
           formattedDue
         );
-        if (canDragDue && hasReschedule) {
+        if (canDragDue) {
           return (
             <DueDatePicker
               taskId={cellAttrId}
               value={hasRealDue ? item.due : ''}
               title={dueTitle}
-              tooltip={implicitDueTooltip}
+              {...(implicitDueTooltip !== undefined ? { tooltip: implicitDueTooltip } : {})}
               color={dueColor}
               minDate={item.startDate}
               onChange={(iso) => {
@@ -1678,7 +1730,7 @@ const GanttRow = memo(function GanttRow({
           );
         }
         if (hasStartDate) {
-          const durationTitle = workdays === 1 ? `1 ${durationUnit}` : `${workdays ?? 0} ${durationUnit}s`;
+          const durationTitle = workdays === 1 ? `1 ${durationUnit}` : `${String(workdays ?? 0)} ${durationUnit}s`;
           if (isEditingDuration) {
             return (
               <input
@@ -1688,8 +1740,12 @@ const GanttRow = memo(function GanttRow({
                 data-inline-edit="duration"
                 aria-label={`Duration in ${durationUnit}s for ${item.id}`}
                 value={durationDraft}
-                onChange={(e) => setDurationDraft(e.target.value)}
-                onBlur={() => finishDurationEdit(true, false)}
+                onChange={(e) => {
+                  setDurationDraft(e.target.value);
+                }}
+                onBlur={() => {
+                  finishDurationEdit(true, false);
+                }}
                 onKeyDown={(e) => {
                   e.stopPropagation();
                   if (e.key === 'Enter') {
@@ -1700,9 +1756,15 @@ const GanttRow = memo(function GanttRow({
                     finishDurationEdit(false, true);
                   }
                 }}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                }}
                 className="w-full min-w-0 -my-0.5 px-1 py-0.5 rounded bg-bg-primary border border-accent text-[11.5px] font-mono tabular-nums text-text-primary outline-none"
               />
             );
@@ -1728,7 +1790,9 @@ const GanttRow = memo(function GanttRow({
                       e.stopPropagation();
                       startDurationEdit();
                     }}
-                    onDoubleClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
                     }}
@@ -1754,7 +1818,7 @@ const GanttRow = memo(function GanttRow({
             </InfoTooltip>
           );
         }
-        if (canDragStart && hasRescheduleStart) {
+        if (canDragStart) {
           return (
             <SingleDatePicker
               taskId={cellAttrId}
@@ -1788,7 +1852,7 @@ const GanttRow = memo(function GanttRow({
         const canEditPriority = canInlineEdit && Boolean(rowInlineEdit?.setPriority || inlineEdit?.setPriority);
         const priorityBadge = (
           <span
-            className={`flex w-fit items-center gap-1.5 text-[11px] font-medium py-[2px] px-2 rounded-[4px] ${priorityBadgeClasses[pCls]}`}
+            className={`flex w-fit items-center gap-1.5 text-[11px] font-medium py-[2px] px-2 rounded-[4px] ${priorityBadgeClasses[pCls] ?? ''}`}
           >
             <PriorityIcon priority={item.priorityVal} size={13} className="shrink-0" />
             <span>{item.priority}</span>
@@ -1803,15 +1867,20 @@ const GanttRow = memo(function GanttRow({
         return (
           <div
             ref={priorityAnchorRef}
+            role="presentation"
             data-priority-cell={cellAttrId}
             className="flex items-center cursor-pointer"
             style={{ paddingBlock: CELL_HIT_PAD, marginBlock: -CELL_HIT_PAD }}
-            onMouseDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+            }}
             onClick={(e) => {
               e.stopPropagation();
               setMenu((prev) => (prev === 'priority' ? null : 'priority'));
             }}
-            onDoubleClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+            }}
           >
             <button
               type="button"
@@ -1829,7 +1898,9 @@ const GanttRow = memo(function GanttRow({
                 options={priorityOptions}
                 value={String(item.priorityVal)}
                 ariaLabel={`Priority for ${item.id}`}
-                onClose={() => setMenu(null)}
+                onClose={() => {
+                  setMenu(null);
+                }}
                 onSelect={(id) => {
                   const val = Number(id);
                   if (!Number.isInteger(val)) return;
@@ -1846,13 +1917,13 @@ const GanttRow = memo(function GanttRow({
         return item.totalChildren > 0 ? (
           <div
             className="flex items-center gap-1.5 min-w-0"
-            title={`${item.completedChildren} of ${item.totalChildren} subtasks complete`}
+            title={`${String(item.completedChildren)} of ${String(item.totalChildren)} subtasks complete`}
           >
             <span className="text-[11px] font-mono tabular-nums text-text-secondary shrink-0">
               {item.completedChildren}/{item.totalChildren}
             </span>
             <span className="h-1 flex-1 min-w-[16px] rounded-full bg-bg-hover overflow-hidden">
-              <span className="block h-full rounded-full bg-accent" style={{ width: `${item.progress}%` }} />
+              <span className="block h-full rounded-full bg-accent" style={{ width: `${String(item.progress)}%` }} />
             </span>
           </div>
         ) : (
@@ -1918,15 +1989,20 @@ const GanttRow = memo(function GanttRow({
         return (
           <div
             ref={anchorRef}
+            role="presentation"
             {...cellAttr}
             className="flex items-center min-w-0 cursor-pointer"
             style={{ paddingBlock: CELL_HIT_PAD, marginBlock: -CELL_HIT_PAD }}
-            onMouseDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+            }}
             onClick={(e) => {
               e.stopPropagation();
               toggleDepMenu(key);
             }}
-            onDoubleClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+            }}
           >
             <InfoTooltip
               content="Linear dependency links for this issue. Click to add dependencies, or drag from a bar's edge dot."
@@ -1940,24 +2016,31 @@ const GanttRow = memo(function GanttRow({
                   aria-label={`${isBlockedBy ? 'Edit blockers' : 'Edit blocked issues'} for ${item.id}${ids.length > 0 ? `, currently ${ids.join(', ')}` : ''}`}
                   title={entries.length > 0 ? depTitle : undefined}
                   {...tipProps}
-                  onMouseDown={() => tipMouseDown()}
+                  onMouseDown={() => {
+                    tipMouseDown();
+                  }}
                   className="min-w-0 w-full text-left truncate cursor-pointer outline-none rounded hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   {depContent}
                 </button>
               )}
             </InfoTooltip>
-            {menu === key && (
+            {menu === key && onCreateRelationsByIdentifiers && onRemoveRelation && (
               <DependencyCellPopover
                 task={popoverTask}
                 direction={key}
                 anchorRef={anchorRef}
                 allKnownTasks={getAllKnownTasks ? getAllKnownTasks() : (allKnownTasks ?? [])}
-                taskByIdMap={taskByIdMap ?? getTaskByIdMap?.()}
-                depViolation={depViolation}
-                onAddIdentifiers={(identifiers) => onCreateRelationsByIdentifiers!(item.id, key, identifiers)}
-                onRemoveRelation={onRemoveRelation!}
-                onClose={() => setMenu(null)}
+                {...(() => {
+                  const resolvedMap = taskByIdMap ?? getTaskByIdMap?.();
+                  return resolvedMap ? { taskByIdMap: resolvedMap } : {};
+                })()}
+                {...(depViolation ? { depViolation } : {})}
+                onAddIdentifiers={(identifiers) => onCreateRelationsByIdentifiers(item.id, key, identifiers)}
+                onRemoveRelation={onRemoveRelation}
+                onClose={() => {
+                  setMenu(null);
+                }}
               />
             )}
           </div>
@@ -2008,7 +2091,7 @@ const GanttRow = memo(function GanttRow({
           e.preventDefault();
           return;
         }
-        const reorderKey = row ? item.rowKey : item.uuid;
+        const reorderKey = item.rowKey;
         e.dataTransfer.setData(REORDER_MIME, reorderKey);
         e.dataTransfer.setData('text/plain', reorderKey);
         e.dataTransfer.effectAllowed = 'move';
@@ -2036,7 +2119,7 @@ const GanttRow = memo(function GanttRow({
         const placeAfter = e.clientY >= rect.top + rect.height / 2;
         setDropPosition(null);
         const draggedKey = e.dataTransfer.getData(REORDER_MIME);
-        const targetKey = row ? item.rowKey : item.uuid;
+        const targetKey = item.rowKey;
         if (draggedKey && draggedKey !== targetKey) onReorder(draggedKey, targetKey, placeAfter);
       }}
       onKeyDown={(e) => {
@@ -2069,34 +2152,36 @@ const GanttRow = memo(function GanttRow({
         // Alt+Arrow: move row up/down in the custom order
         if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && onReorder) {
           e.preventDefault();
-          const rowEl = e.currentTarget as HTMLElement;
+          const rowEl = e.currentTarget;
           let sibling = (
             e.key === 'ArrowDown' ? rowEl.nextElementSibling : rowEl.previousElementSibling
           ) as HTMLElement | null;
           // Moving a parent down/up steps over a sibling's expanded children
-          while (e.key === 'ArrowDown' && sibling && Number(sibling.dataset.taskDepth ?? 0) > effectiveDepth) {
+          while (e.key === 'ArrowDown' && sibling && Number(sibling.dataset['taskDepth'] ?? 0) > effectiveDepth) {
             sibling = sibling.nextElementSibling as HTMLElement | null;
           }
-          while (e.key === 'ArrowUp' && sibling && Number(sibling.dataset.taskDepth ?? 0) > effectiveDepth) {
+          while (e.key === 'ArrowUp' && sibling && Number(sibling.dataset['taskDepth'] ?? 0) > effectiveDepth) {
             sibling = sibling.previousElementSibling as HTMLElement | null;
           }
           if (sibling?.hasAttribute('data-project-group')) return;
-          const siblingKey = row ? sibling?.dataset.rowKey || sibling?.dataset.taskUuid : sibling?.dataset.taskUuid;
+          const siblingKey = sibling?.dataset['rowKey'] || sibling?.dataset['taskUuid'];
           if (siblingKey) {
-            onReorder(row ? item.rowKey : item.uuid, siblingKey, e.key === 'ArrowDown');
-            requestAnimationFrame(() => rowEl.focus());
+            onReorder(item.rowKey, siblingKey, e.key === 'ArrowDown');
+            requestAnimationFrame(() => {
+              rowEl.focus();
+            });
           }
           return;
         }
         // Arrow key navigation between rows
         if (e.key === 'ArrowDown') {
           e.preventDefault();
-          const next = (e.currentTarget as HTMLElement).nextElementSibling as HTMLElement;
+          const next = e.currentTarget.nextElementSibling as HTMLElement | null;
           next?.focus();
         }
         if (e.key === 'ArrowUp') {
           e.preventDefault();
-          const prev = (e.currentTarget as HTMLElement).previousElementSibling as HTMLElement;
+          const prev = e.currentTarget.previousElementSibling as HTMLElement | null;
           prev?.focus();
         }
       }}
@@ -2184,6 +2269,7 @@ const GanttRow = memo(function GanttRow({
             >
               {/* Main bar */}
               <div
+                role="presentation"
                 data-task-bar={barAttr}
                 data-bar-row-key={item.rowKey}
                 data-non-issue-bar={!isIssueRow ? 'true' : undefined}
@@ -2235,10 +2321,13 @@ const GanttRow = memo(function GanttRow({
                 {/* Left drag handle (start date — works for setting new or editing existing) */}
                 {canDragStart && (
                   <div
+                    role="presentation"
                     data-resize-edge="start"
                     className="absolute left-0 top-0 bottom-0 w-[6px] cursor-col-resize z-[3] hover:bg-white/20 rounded-l-[4px]"
                     onMouseDown={handleStartDragStart}
-                    onClick={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                    }}
                   />
                 )}
                 {progressWidth && (
@@ -2283,10 +2372,13 @@ const GanttRow = memo(function GanttRow({
 
                 {canDragDue && (
                   <div
+                    role="presentation"
                     data-resize-edge="due"
                     className="absolute right-0 top-0 bottom-0 w-[6px] cursor-col-resize z-[3] hover:bg-white/20 rounded-r-[4px]"
                     onMouseDown={handleDragStart}
-                    onClick={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                    }}
                   />
                 )}
               </div>
@@ -2301,6 +2393,8 @@ const GanttRow = memo(function GanttRow({
                   >
                     {({ onMouseDown: tipMouseDown, ...tipProps }) => (
                       <div
+                        role="button"
+                        tabIndex={-1}
                         data-connect-dot="blockedBy"
                         aria-label="Add blocker (drag to another task)"
                         {...tipProps}
@@ -2312,7 +2406,12 @@ const GanttRow = memo(function GanttRow({
                           e.stopPropagation();
                           onConnectStart?.(item.id, 'blockedBy', e);
                         }}
-                        onClick={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+                        }}
                       >
                         <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
                       </div>
@@ -2325,6 +2424,8 @@ const GanttRow = memo(function GanttRow({
                   >
                     {({ onMouseDown: tipMouseDown, ...tipProps }) => (
                       <div
+                        role="button"
+                        tabIndex={-1}
                         data-connect-dot="blocks"
                         aria-label="Add blocked task (drag to another task)"
                         {...tipProps}
@@ -2336,7 +2437,12 @@ const GanttRow = memo(function GanttRow({
                           e.stopPropagation();
                           onConnectStart?.(item.id, 'blocks', e);
                         }}
-                        onClick={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+                        }}
                       >
                         <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
                       </div>
@@ -2369,7 +2475,7 @@ const GanttRow = memo(function GanttRow({
             const dragDelta = isDraggingMilestone ? activeMilestoneDrag.delta : 0;
             const lane = inlineMilestoneLanes.get(m.id) ?? 0;
             const x = m.dayOffset * dayWidth + dayWidth / 2 + dragDelta;
-            const anchorDate = m.effectiveTargetDate ?? m.targetDate;
+            const anchorDate = m.effectiveTargetDate;
             const dragDays = isDraggingMilestone ? Math.round(dragDelta / dayWidth) : 0;
             const dragDateLabel =
               isDraggingMilestone && dragDays !== 0 && anchorDate

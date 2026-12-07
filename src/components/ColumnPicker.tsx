@@ -67,7 +67,9 @@ export default function ColumnPicker({ open, onOpenChange, visible, onChange }: 
               tipRef(el);
             }}
             type="button"
-            onClick={() => onOpenChange(!open)}
+            onClick={() => {
+              onOpenChange(!open);
+            }}
             aria-expanded={open}
             aria-controls={open ? menuId : undefined}
             aria-label="Choose columns"
@@ -86,7 +88,9 @@ export default function ColumnPicker({ open, onOpenChange, visible, onChange }: 
         <AnchoredPopover
           anchorRef={triggerRef}
           open={open}
-          onClose={(returnFocus) => close({ returnFocus })}
+          onClose={(returnFocus) => {
+            close(returnFocus !== undefined ? { returnFocus } : undefined);
+          }}
           gap={6}
           closeOnScroll={false}
           onPlaced={(el) => {
@@ -122,7 +126,9 @@ export default function ColumnPicker({ open, onOpenChange, visible, onChange }: 
                   type="checkbox"
                   checked={checked}
                   disabled={locked}
-                  onChange={() => toggle(def.key)}
+                  onChange={() => {
+                    toggle(def.key);
+                  }}
                   className="w-3.5 h-3.5 accent-accent cursor-pointer disabled:cursor-default"
                 />
                 <span className="truncate">{def.pickerLabel ?? def.label}</span>
@@ -132,7 +138,9 @@ export default function ColumnPicker({ open, onOpenChange, visible, onChange }: 
           <div className="border-t border-border-primary mt-1 pt-1 px-3 pb-1">
             <button
               type="button"
-              onClick={() => onChange([...DEFAULT_VISIBLE_COLUMNS])}
+              onClick={() => {
+                onChange([...DEFAULT_VISIBLE_COLUMNS]);
+              }}
               className="text-[11px] text-text-muted hover:text-text-primary cursor-pointer underline underline-offset-2 decoration-dotted"
             >
               Reset to defaults

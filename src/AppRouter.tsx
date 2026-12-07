@@ -32,7 +32,9 @@ function RouteErrorFallback() {
         </p>
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={() => {
+            window.location.reload();
+          }}
           className="px-4 py-2 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-light transition-colors cursor-pointer"
         >
           Reload

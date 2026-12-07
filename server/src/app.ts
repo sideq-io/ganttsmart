@@ -63,11 +63,12 @@ export const SECURITY_HEADERS = {
 function staticFiles(root: string, cacheControl: string): MiddlewareHandler<AppEnv> {
   const serve = serveStatic<AppEnv>({ root });
   return async (c, next) => {
-    let missing = false;
-    const res = await serve(c, async () => {
-      missing = true;
+    const state = { missing: false };
+    const res = await serve(c, () => {
+      state.missing = true;
+      return Promise.resolve();
     });
-    if (missing || !res) return next();
+    if (state.missing || !res) return next();
     res.headers.set('Cache-Control', cacheControl);
     return res;
   };
@@ -117,6 +118,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     }
     c.set('identity', identity);
     await next();
+    return;
   });
 
   // 2. State-changing requests must come from the app itself (cross-site request protection).
@@ -125,6 +127,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       return c.json({ error: 'bad origin' }, 403);
     }
     await next();
+    return;
   });
 
   app.get('/api/me', async (c) => {
@@ -142,7 +145,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       fetch: deps.fetch ?? globalThis.fetch,
       isProduction: config.isProduction,
       stateSecret: config.linearClientSecret,
-      graphqlRateLimit: deps.graphqlRateLimit,
+      ...(deps.graphqlRateLimit ? { graphqlRateLimit: deps.graphqlRateLimit } : {}),
     }),
   );
   app.route('/api/days-off', daysOffRoutes({ store }));
@@ -180,7 +183,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       html = await readFile(indexPath, 'utf8');
       cachedIndexHtml = html;
     } catch (err) {
-      const code = typeof err === 'object' && err !== null && 'code' in err ? (err as { code: unknown }).code : null;
+      const code = typeof err === 'object' && err !== null && 'code' in err ? err.code : null;
       if (code === 'ENOENT') {
         return c.text('not found', 404);
       }

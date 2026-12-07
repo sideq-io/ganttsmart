@@ -53,7 +53,7 @@ function makeTestRow(t: Task): import('@/types').GanttRowItem {
     description: t.description,
     startDate: t.startDate,
     due: t.due,
-    isDueImplicit: t.isDueImplicit,
+    ...(t.isDueImplicit !== undefined ? { isDueImplicit: t.isDueImplicit } : {}),
     status: t.status,
     statusType: t.statusType,
     priorityVal: t.priorityVal,
@@ -73,9 +73,9 @@ function makeTestRow(t: Task): import('@/types').GanttRowItem {
     progress: t.progress,
     totalChildren: t.totalChildren,
     completedChildren: t.completedChildren,
-    completedAt: t.completedAt,
-    isExternal: t.isExternal,
-    isUnscheduledExternal: t.isUnscheduledExternal,
+    ...(t.completedAt !== undefined ? { completedAt: t.completedAt } : {}),
+    ...(t.isExternal !== undefined ? { isExternal: t.isExternal } : {}),
+    ...(t.isUnscheduledExternal !== undefined ? { isUnscheduledExternal: t.isUnscheduledExternal } : {}),
   };
 }
 
@@ -207,14 +207,14 @@ describe('GanttChart unscheduled section and exports', () => {
     // Section container specifically has test id, data-export-hide, and print:hidden
     const sectionMatch = html.match(/<div[^>]*data-testid="unscheduled-section"[^>]*>/);
     expect(sectionMatch).not.toBeNull();
-    expect(sectionMatch![0]).toContain('data-export-hide="true"');
-    expect(sectionMatch![0]).toContain('print:hidden');
+    expect(sectionMatch?.[0]).toContain('data-export-hide="true"');
+    expect(sectionMatch?.[0]).toContain('print:hidden');
 
     // List container caps height and enables scrolling for long lists
     const listContainerMatch = html.match(/<div[^>]*data-testid="unscheduled-list-container"[^>]*>/);
     expect(listContainerMatch).not.toBeNull();
-    expect(listContainerMatch![0]).toContain('max-h-[240px]');
-    expect(listContainerMatch![0]).toContain('overflow-y-auto');
+    expect(listContainerMatch?.[0]).toContain('max-h-[240px]');
+    expect(listContainerMatch?.[0]).toContain('overflow-y-auto');
 
     // Shows count and tasks
     expect(html).toContain('data-testid="unscheduled-count"');
@@ -425,11 +425,11 @@ describe('GanttChart column header filters', () => {
     );
     const assigneeMatch = html.match(/<th[^>]*data-column-key="assignee"[^>]*>/);
     expect(assigneeMatch).not.toBeNull();
-    expect(assigneeMatch![0]).toContain('data-filter-active="true"');
+    expect(assigneeMatch?.[0]).toContain('data-filter-active="true"');
 
     const statusMatch = html.match(/<th[^>]*data-column-key="status"[^>]*>/);
     expect(statusMatch).not.toBeNull();
-    expect(statusMatch![0]).not.toContain('data-filter-active="true"');
+    expect(statusMatch?.[0]).not.toContain('data-filter-active="true"');
   });
 
   it('marks BOTH start and due columns active when date range filter is set', () => {
@@ -446,11 +446,11 @@ describe('GanttChart column header filters', () => {
     );
     const startMatch = html.match(/<th[^>]*data-column-key="start"[^>]*>/);
     expect(startMatch).not.toBeNull();
-    expect(startMatch![0]).toContain('data-filter-active="true"');
+    expect(startMatch?.[0]).toContain('data-filter-active="true"');
 
     const dueMatch = html.match(/<th[^>]*data-column-key="due"[^>]*>/);
     expect(dueMatch).not.toBeNull();
-    expect(dueMatch![0]).toContain('data-filter-active="true"');
+    expect(dueMatch?.[0]).toContain('data-filter-active="true"');
   });
 
   it('marks status column active when completed tasks are hidden', () => {
@@ -466,7 +466,7 @@ describe('GanttChart column header filters', () => {
     );
     const statusMatch = html.match(/<th[^>]*data-column-key="status"[^>]*>/);
     expect(statusMatch).not.toBeNull();
-    expect(statusMatch![0]).toContain('data-filter-active="true"');
+    expect(statusMatch?.[0]).toContain('data-filter-active="true"');
   });
 
   it('renders interactive Clear filters button in empty state when filters are active', () => {
@@ -500,7 +500,7 @@ describe('GanttChart column header filters', () => {
     );
     const taskHeaderMatch = projectHtml.match(/<th[^>]*data-column-key="task"[^>]*>[\s\S]*?<\/th>/);
     expect(taskHeaderMatch).not.toBeNull();
-    const taskHeaderHtml = taskHeaderMatch![0];
+    const taskHeaderHtml = taskHeaderMatch?.[0] ?? '';
     expect(taskHeaderHtml).toContain('type="search"');
     expect(taskHeaderHtml).toContain('data-search-input="true"');
     expect(taskHeaderHtml).toContain('aria-label="Search tasks…"');
@@ -546,8 +546,7 @@ describe('GanttChart column header filters', () => {
   });
 
   it('updates and clears filters.search from the task column header search input', async () => {
-    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -555,6 +554,7 @@ describe('GanttChart column header filters', () => {
 
     try {
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(
             GanttChart,
@@ -567,33 +567,34 @@ describe('GanttChart column header filters', () => {
         );
       });
 
-      const input = host.querySelector(
-        'th[data-column-key="task"] input[data-search-input="true"]',
-      ) as HTMLInputElement | null;
+      const input = host.querySelector<HTMLInputElement>('th[data-column-key="task"] input[data-search-input="true"]');
       expect(input).not.toBeNull();
       expect(input?.value).toBe('manifold');
+      if (!input) return;
 
       await act(async () => {
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-        setter?.call(input, 'valve');
-        input!.dispatchEvent(new Event('input', { bubbles: true }));
+        await Promise.resolve();
+        Reflect.set(HTMLInputElement.prototype, 'value', 'valve', input);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
       });
       expect(onFiltersChange).toHaveBeenCalledWith({ ...baseFilters, search: 'valve' });
 
-      const clearBtn = host.querySelector(
+      const clearBtn = host.querySelector<HTMLButtonElement>(
         'th[data-column-key="task"] button[aria-label="Clear search"]',
-      ) as HTMLButtonElement | null;
+      );
       expect(clearBtn).not.toBeNull();
       await act(async () => {
-        clearBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        await Promise.resolve();
+        clearBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       });
       expect(onFiltersChange).toHaveBeenCalledWith({ ...baseFilters, search: '' });
     } finally {
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       host.remove();
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      vi.unstubAllGlobals();
     }
   });
 });
@@ -833,12 +834,12 @@ describe('GanttChart dependency columns and connection dots', () => {
 
     const summaryBarMatch = html.match(/<div[^>]*data-project-summary-bar="proj-1"[^>]*>/);
     expect(summaryBarMatch).not.toBeNull();
-    expect(summaryBarMatch![0]).toContain('data-task-bar="project-group:proj-1"');
+    expect(summaryBarMatch?.[0]).toContain('data-task-bar="project-group:proj-1"');
 
     const projectGroupRowMatch = html.match(/<tr[^>]*data-project-group="proj-1"[\s\S]*?<\/tr>/);
     expect(projectGroupRowMatch).not.toBeNull();
-    expect(projectGroupRowMatch![0]).toContain('data-project-summary-bar="proj-1"');
-    expect(projectGroupRowMatch![0]).not.toContain('data-connect-dot');
+    expect(projectGroupRowMatch?.[0]).toContain('data-project-summary-bar="proj-1"');
+    expect(projectGroupRowMatch?.[0]).not.toContain('data-connect-dot');
   });
 
   it('renders both blockedBy and blocks connection dots on editable task bars and omits them in read-only mode', () => {
@@ -998,8 +999,8 @@ describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187
     // Collapsed project toggle must NOT be disabled when ignoreCollapsed is true
     const toggleMatch = html.match(/<button[^>]*data-collapse-toggle="proj:p-1"[^>]*>/);
     expect(toggleMatch).not.toBeNull();
-    expect(toggleMatch![0]).not.toContain('disabled=""');
-    expect(toggleMatch![0]).not.toContain('disabled ');
+    expect(toggleMatch?.[0]).not.toContain('disabled=""');
+    expect(toggleMatch?.[0]).not.toContain('disabled ');
   });
 
   it('matches grouped unscheduled count to filtered grouped items when a search filter is active', () => {
@@ -1175,18 +1176,21 @@ describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187
     const root = createRoot(container);
     try {
       await act(async () => {
+        await Promise.resolve();
         root.render(createElement(GanttChart, chartProps));
       });
-      const diamond = container.querySelector('[data-milestone-diamond="ms-1"]') as HTMLElement | null;
+      const diamond = container.querySelector<HTMLElement>('[data-milestone-diamond="ms-1"]');
       expect(diamond).not.toBeNull();
       await act(async () => {
-        diamond!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await Promise.resolve();
+        diamond?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       });
       expect(openSpy).toHaveBeenCalledTimes(1);
-      const passedIssues = openSpy.mock.calls[0][1] as Task[];
+      const passedIssues = (openSpy.mock.calls[0]?.[1] as Task[] | undefined) ?? [];
       expect(passedIssues.map((t) => t.id).sort()).toEqual(['ENG-1', 'ENG-2', 'ENG-3']);
     } finally {
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       container.remove();
@@ -1580,7 +1584,7 @@ describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187
           loading: false,
           error: '',
           dayWidth: 28,
-          filters: activeFilters,
+          ...(activeFilters ? { filters: activeFilters } : {}),
           activeScope: { kind: 'project', id: 'proj-1' },
           rows: [baseRow],
           unscheduledRows: [],
@@ -1639,13 +1643,13 @@ describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187
       projectName: 'Controls',
       isExternal: true,
     });
-    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
     try {
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(GanttChart, {
             tasks: [primarySched],
@@ -1681,20 +1685,17 @@ describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187
         'No target date',
       );
       expect(host.querySelector('input[type="date"]')).toBeNull();
-      const taskDateBtn = host.querySelector(
-        'button[aria-label="Select due date for EXT-U2"]',
-      ) as HTMLButtonElement | null;
+      const taskDateBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Select due date for EXT-U2"]');
       expect(taskDateBtn?.disabled).toBe(true);
-      const scheduleBtn = Array.from(host.querySelectorAll('button')).find(
-        (b) => b.textContent?.trim() === 'Schedule',
-      ) as HTMLButtonElement | undefined;
+      const scheduleBtn = Array.from(host.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Schedule');
       expect(scheduleBtn?.disabled).toBe(true);
     } finally {
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       host.remove();
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      vi.unstubAllGlobals();
     }
   });
 
@@ -1763,29 +1764,28 @@ describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187
     expect(html).toContain('EXT-INIT-U1');
     const scheduleBtnMatch = html.match(/<button[^>]*title="Set due date"[^>]*>/);
     expect(scheduleBtnMatch).not.toBeNull();
-    expect(scheduleBtnMatch![0]).toContain('disabled=""');
+    expect(scheduleBtnMatch?.[0]).toContain('disabled=""');
   });
 });
 
 describe('GanttChart arrow deletion and connection-drag preview (IT-195)', () => {
   it('deletes selected arrow on Delete/Backspace (ignoring inputs) and snaps/tints connection-drag preview without clobbering ring-2 ring-accent', async () => {
-    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-    const prevRaf = globalThis.requestAnimationFrame;
-    const prevCancelRaf = globalThis.cancelAnimationFrame;
-    const prevResizeObserver = globalThis.ResizeObserver;
-    const prevElementFromPoint = document.elementFromPoint;
+    const prevElementFromPointDesc = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
 
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
       cb(0);
       return 0;
-    }) as typeof requestAnimationFrame;
-    globalThis.cancelAnimationFrame = vi.fn();
-    globalThis.ResizeObserver = class {
-      observe = vi.fn();
-      unobserve = vi.fn();
-      disconnect = vi.fn();
-    } as unknown as typeof ResizeObserver;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
 
     const taskA = makeTask({
       id: 'ENG-1',
@@ -1837,6 +1837,7 @@ describe('GanttChart arrow deletion and connection-drag preview (IT-195)', () =>
 
     try {
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(
             GanttChart,
@@ -1855,10 +1856,15 @@ describe('GanttChart arrow deletion and connection-drag preview (IT-195)', () =>
         );
       });
 
-      const body = host.querySelector('[data-testid="gantt-chart-body"]') as HTMLDivElement;
-      const barA = host.querySelector('[data-task-bar="ENG-1"]') as HTMLDivElement;
-      const barB = host.querySelector('[data-task-bar="ENG-2"]') as HTMLDivElement;
-      const barC = host.querySelector('[data-task-bar="ENG-3"]') as HTMLDivElement;
+      const body = host.querySelector<HTMLDivElement>('[data-testid="gantt-chart-body"]');
+      const barA = host.querySelector<HTMLDivElement>('[data-task-bar="ENG-1"]');
+      const barB = host.querySelector<HTMLDivElement>('[data-task-bar="ENG-2"]');
+      const barC = host.querySelector<HTMLDivElement>('[data-task-bar="ENG-3"]');
+      expect(body).not.toBeNull();
+      expect(barA).not.toBeNull();
+      expect(barB).not.toBeNull();
+      expect(barC).not.toBeNull();
+      if (!body || !barA || !barB || !barC) return;
 
       body.getBoundingClientRect = () => rectFor(0, 1200, 0, 400);
       barA.getBoundingClientRect = () => rectFor(300, 380, 100, 124);
@@ -1867,39 +1873,47 @@ describe('GanttChart arrow deletion and connection-drag preview (IT-195)', () =>
 
       // Re-trigger arrow measurement after stubbing DOM rects
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new Event('resize'));
       });
 
-      const hitTarget = host.querySelector('path[data-arrow-hit-target="ENG-1->ENG-2"]') as SVGPathElement | null;
+      const hitTarget = host.querySelector<SVGPathElement>('path[data-arrow-hit-target="ENG-1->ENG-2"]');
       expect(hitTarget).not.toBeNull();
 
       // 1. Select ENG-1 -> ENG-2 arrow
       await act(async () => {
-        hitTarget!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        await Promise.resolve();
+        hitTarget?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       });
       expect(barA.className).toContain('ring-2');
       expect(barA.className).toContain('ring-accent');
 
       // 2. Drag connection dot from ENG-2 ("blocks") over ENG-1 (creates cycle ENG-2 -> ENG-1) and verify red tint + snapping,
       // then move to ENG-3 (valid) and empty space, verifying barA keeps its React-managed ring-2 ring-accent!
-      const dotBBlocks = host.querySelector('[data-task-id="ENG-2"] [data-connect-dot="blocks"]') as HTMLElement;
+      const dotBBlocks = host.querySelector<HTMLElement>('[data-task-id="ENG-2"] [data-connect-dot="blocks"]');
       expect(dotBBlocks).not.toBeNull();
+      if (!dotBBlocks) return;
 
       let hoveredEl: Element | null = null;
       document.elementFromPoint = () => hoveredEl;
 
       await act(async () => {
+        await Promise.resolve();
         dotBBlocks.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 524, clientY: 156 }));
       });
 
       // Move over barA -> cycle (red) + snapped endpoint to barA.left (300)
       hoveredEl = barA;
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 340, clientY: 112 }));
       });
 
-      const previewPath = host.querySelector('svg.z-\\[4\\] path:first-of-type') as SVGPathElement;
-      const previewHead = host.querySelector('svg.z-\\[4\\] path:last-of-type') as SVGPathElement;
+      const previewPath = host.querySelector<SVGPathElement>('svg.z-\\[4\\] path:first-of-type');
+      const previewHead = host.querySelector<SVGPathElement>('svg.z-\\[4\\] path:last-of-type');
+      expect(previewPath).not.toBeNull();
+      expect(previewHead).not.toBeNull();
+      if (!previewPath || !previewHead) return;
       expect(previewPath.getAttribute('data-connect-cycle')).toBe('true');
       expect(previewPath.style.stroke).toBe('var(--color-urgent)');
       expect(previewHead.style.fill).toBe('var(--color-urgent)');
@@ -1907,16 +1921,14 @@ describe('GanttChart arrow deletion and connection-drag preview (IT-195)', () =>
       expect(barA.className).toContain('ring-urgent');
 
       // Head tip snapped 3px short of barA left edge (300 - 3 = 297), centered at barA y (112)
-      const headCoords = previewHead
-        .getAttribute('d')!
-        .match(/-?[\d.]+/g)!
-        .map(Number);
+      const headCoords = (previewHead.getAttribute('d')?.match(/-?[\d.]+/g) ?? []).map(Number);
       expect(headCoords[2]).toBe(297);
       expect(headCoords[3]).toBe(112);
 
       // Move over barC -> valid (accent) + snapped endpoint to barC.left (600) + barA keeps ring-2 ring-accent!
       hoveredEl = barC;
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 640, clientY: 200 }));
       });
       expect(previewPath.getAttribute('data-connect-cycle')).toBeNull();
@@ -1925,15 +1937,13 @@ describe('GanttChart arrow deletion and connection-drag preview (IT-195)', () =>
       expect(barA.className).toContain('ring-accent');
       expect(barC.className).toContain('ring-2');
       expect(barC.className).toContain('ring-accent');
-      const headCoordsC = previewHead
-        .getAttribute('d')!
-        .match(/-?[\d.]+/g)!
-        .map(Number);
+      const headCoordsC = (previewHead.getAttribute('d')?.match(/-?[\d.]+/g) ?? []).map(Number);
       expect(headCoordsC[2]).toBe(597);
       expect(headCoordsC[3]).toBe(200);
 
       // Cancel drag with Escape -> capture listener stops propagation so selectedArrow and barA's ring-2 ring-accent stay intact!
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       });
       expect(barA.className).toContain('ring-2');
@@ -1944,26 +1954,28 @@ describe('GanttChart arrow deletion and connection-drag preview (IT-195)', () =>
       const input = document.createElement('input');
       host.appendChild(input);
       await act(async () => {
+        await Promise.resolve();
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
       });
       expect(onRemoveRelation).not.toHaveBeenCalled();
 
       // 4. Pressing Delete on window removes the selected arrow via onRemoveRelation
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
       });
       expect(onRemoveRelation).toHaveBeenCalledTimes(1);
       expect(onRemoveRelation).toHaveBeenCalledWith('ENG-1', 'ENG-2');
     } finally {
-      document.elementFromPoint = prevElementFromPoint;
-      globalThis.requestAnimationFrame = prevRaf;
-      globalThis.cancelAnimationFrame = prevCancelRaf;
-      globalThis.ResizeObserver = prevResizeObserver;
+      if (prevElementFromPointDesc) {
+        Object.defineProperty(document, 'elementFromPoint', prevElementFromPointDesc);
+      }
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       host.remove();
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      vi.unstubAllGlobals();
     }
   });
 });
@@ -2074,13 +2086,13 @@ describe('GanttChart milestone right-edge bounds & empty-state scope switch (IT-
     expect(plainHtml).not.toContain('>Switch project<');
 
     // With onSwitchScope -> clickable button that invokes onSwitchScope
-    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
     try {
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(
             GanttChart,
@@ -2099,34 +2111,37 @@ describe('GanttChart milestone right-edge bounds & empty-state scope switch (IT-
       });
 
       const switchBtn = Array.from(host.querySelectorAll('button')).find(
-        (b) => b.textContent?.trim() === 'Switch folder',
+        (b) => b.textContent.trim() === 'Switch folder',
       );
       expect(switchBtn).toBeDefined();
 
       await act(async () => {
-        switchBtn!.click();
+        await Promise.resolve();
+        switchBtn?.click();
       });
       expect(onSwitchScope).toHaveBeenCalledTimes(1);
     } finally {
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       host.remove();
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      vi.unstubAllGlobals();
     }
   });
 });
 
 describe('GanttChart drag/resize Escape & unmount cleanup and Escape defaultPrevented (IT-204)', () => {
   it('cancels milestone drag and column resize on Escape, cleans up on unmount, and ignores defaultPrevented Escape on selectedArrow', async () => {
-    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-    const prevResizeObserver = globalThis.ResizeObserver;
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    globalThis.ResizeObserver = class {
-      observe = vi.fn();
-      unobserve = vi.fn();
-      disconnect = vi.fn();
-    } as unknown as typeof ResizeObserver;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
 
     const taskA = makeTask({
       id: 'ENG-1',
@@ -2165,6 +2180,7 @@ describe('GanttChart drag/resize Escape & unmount cleanup and Escape defaultPrev
 
     try {
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(
             GanttChart,
@@ -2183,77 +2199,99 @@ describe('GanttChart drag/resize Escape & unmount cleanup and Escape defaultPrev
       });
 
       // 1. Selected arrow stays selected when Escape is already defaultPrevented (e.g. popover dismissed)
-      const body = host.querySelector('[data-testid="gantt-chart-body"]') as HTMLDivElement;
-      const barA = host.querySelector('[data-task-bar="ENG-1"]') as HTMLDivElement;
-      const barB = host.querySelector('[data-task-bar="ENG-2"]') as HTMLDivElement;
+      const body = host.querySelector<HTMLDivElement>('[data-testid="gantt-chart-body"]');
+      const barA = host.querySelector<HTMLDivElement>('[data-task-bar="ENG-1"]');
+      const barB = host.querySelector<HTMLDivElement>('[data-task-bar="ENG-2"]');
+      expect(body).not.toBeNull();
+      expect(barA).not.toBeNull();
+      expect(barB).not.toBeNull();
+      if (!body || !barA || !barB) return;
       body.getBoundingClientRect = () => rectFor(0, 1200, 0, 400);
       barA.getBoundingClientRect = () => rectFor(200, 300, 100, 124);
       barB.getBoundingClientRect = () => rectFor(340, 500, 144, 168);
 
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new Event('resize'));
       });
-      const hitTarget = host.querySelector('path[data-arrow-hit-target="ENG-1->ENG-2"]') as SVGPathElement;
+      const hitTarget = host.querySelector<SVGPathElement>('path[data-arrow-hit-target="ENG-1->ENG-2"]');
+      expect(hitTarget).not.toBeNull();
       await act(async () => {
-        hitTarget.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        await Promise.resolve();
+        hitTarget?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       });
       expect(host.querySelector('path[data-arrow-source="ENG-1"][data-selected="true"]')).not.toBeNull();
 
       const preventedEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
       preventedEsc.preventDefault();
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(preventedEsc);
       });
       expect(host.querySelector('path[data-arrow-source="ENG-1"][data-selected="true"]')).not.toBeNull();
 
       // Unprevented Escape deselects arrow
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
       expect(host.querySelector('path[data-arrow-source="ENG-1"][data-selected="true"]')).toBeNull();
 
       // 2. Milestone drag -> Escape cancels without calling onUpdateMilestoneDate and restores cursor
-      const diamond = host.querySelector('[data-milestone-diamond="ms-1"]') as HTMLElement;
-      const diamondWrapper = diamond.parentElement as HTMLElement;
+      const diamond = host.querySelector<HTMLElement>('[data-milestone-diamond="ms-1"]');
+      const diamondWrapper = diamond?.parentElement ?? null;
+      expect(diamond).not.toBeNull();
+      expect(diamondWrapper).not.toBeNull();
+      if (!diamond || !diamondWrapper) return;
       const initialLeft = diamondWrapper.style.left;
 
       await act(async () => {
+        await Promise.resolve();
         diamond.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 200 }));
       });
       expect(document.body.style.cursor).toBe('col-resize');
 
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 260 }));
       });
       expect(diamondWrapper.style.left).not.toBe(initialLeft);
 
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
       expect(diamondWrapper.style.left).toBe(initialLeft);
       expect(document.body.style.cursor).toBe('');
 
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 260 }));
       });
       expect(onUpdateMilestoneDate).not.toHaveBeenCalled();
 
       // 3. Column resize -> Escape reverts width without persisting and restores cursor
-      const taskTh = host.querySelector('th[data-column-key="task"]') as HTMLElement;
+      const taskTh = host.querySelector<HTMLElement>('th[data-column-key="task"]');
+      const resizeHandle = host.querySelector<HTMLElement>('[data-column-resize="task"]');
+      expect(taskTh).not.toBeNull();
+      expect(resizeHandle).not.toBeNull();
+      if (!taskTh || !resizeHandle) return;
       const initialWidth = taskTh.style.width;
-      const resizeHandle = host.querySelector('[data-column-resize="task"]') as HTMLElement;
 
       await act(async () => {
+        await Promise.resolve();
         resizeHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 300 }));
       });
       expect(document.body.style.cursor).toBe('col-resize');
 
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 360 }));
       });
       expect(taskTh.style.width).not.toBe(initialWidth);
 
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
       expect(taskTh.style.width).toBe(initialWidth);
@@ -2262,39 +2300,43 @@ describe('GanttChart drag/resize Escape & unmount cleanup and Escape defaultPrev
 
       // 4. Unmount mid-milestone-drag cleans up listeners and restores cursor
       await act(async () => {
+        await Promise.resolve();
         diamond.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 200 }));
       });
       expect(document.body.style.cursor).toBe('col-resize');
 
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       expect(document.body.style.cursor).toBe('');
 
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 280 }));
       });
       expect(onUpdateMilestoneDate).not.toHaveBeenCalled();
     } finally {
       document.body.style.cursor = '';
-      globalThis.ResizeObserver = prevResizeObserver;
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       host.remove();
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      vi.unstubAllGlobals();
     }
   });
 
   it('cleans up column resize listeners and restores cursor when GanttChart unmounts mid-resize', async () => {
-    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-    const prevResizeObserver = globalThis.ResizeObserver;
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    globalThis.ResizeObserver = class {
-      observe = vi.fn();
-      unobserve = vi.fn();
-      disconnect = vi.fn();
-    } as unknown as typeof ResizeObserver;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
 
     localStorage.removeItem('gantt_col_widths');
     const host = document.createElement('div');
@@ -2303,6 +2345,7 @@ describe('GanttChart drag/resize Escape & unmount cleanup and Escape defaultPrev
 
     try {
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(
             GanttChart,
@@ -2318,27 +2361,30 @@ describe('GanttChart drag/resize Escape & unmount cleanup and Escape defaultPrev
         );
       });
 
-      const resizeHandle = host.querySelector('[data-column-resize="task"]') as HTMLElement;
+      const resizeHandle = host.querySelector<HTMLElement>('[data-column-resize="task"]');
+      expect(resizeHandle).not.toBeNull();
       await act(async () => {
-        resizeHandle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 300 }));
+        await Promise.resolve();
+        resizeHandle?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 300 }));
       });
       expect(document.body.style.cursor).toBe('col-resize');
 
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       expect(document.body.style.cursor).toBe('');
 
       // Mouseup after unmount must not persist column widths
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 360 }));
       });
       expect(localStorage.getItem('gantt_col_widths')).toBeNull();
     } finally {
       document.body.style.cursor = '';
-      globalThis.ResizeObserver = prevResizeObserver;
       host.remove();
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      vi.unstubAllGlobals();
     }
   });
 });
@@ -2346,14 +2392,14 @@ describe('GanttChart drag/resize Escape & unmount cleanup and Escape defaultPrev
 describe('GanttChart keyboard & accessibility parity (IT-202)', () => {
   it('renders clickable Retry button in error state and aria-expanded on Unscheduled toggle', async () => {
     const onRetry = vi.fn();
-    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
 
     try {
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(GanttChart, {
             tasks: [],
@@ -2366,14 +2412,16 @@ describe('GanttChart keyboard & accessibility parity (IT-202)', () => {
         );
       });
 
-      const retryBtn = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Retry');
+      const retryBtn = Array.from(host.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Retry');
       expect(retryBtn).toBeDefined();
       await act(async () => {
-        retryBtn!.click();
+        await Promise.resolve();
+        retryBtn?.click();
       });
       expect(onRetry).toHaveBeenCalledTimes(1);
 
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(
             GanttChart,
@@ -2390,27 +2438,29 @@ describe('GanttChart keyboard & accessibility parity (IT-202)', () => {
         );
       });
 
-      const unscheduledToggle = host.querySelector('[data-testid="unscheduled-section"] > button') as HTMLButtonElement;
-      expect(unscheduledToggle.getAttribute('aria-expanded')).toBe('true');
+      const unscheduledToggle = host.querySelector<HTMLButtonElement>('[data-testid="unscheduled-section"] > button');
+      expect(unscheduledToggle).not.toBeNull();
+      expect(unscheduledToggle?.getAttribute('aria-expanded')).toBe('true');
 
       await act(async () => {
-        unscheduledToggle.click();
+        await Promise.resolve();
+        unscheduledToggle?.click();
       });
-      expect(unscheduledToggle.getAttribute('aria-expanded')).toBe('false');
+      expect(unscheduledToggle?.getAttribute('aria-expanded')).toBe('false');
     } finally {
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       host.remove();
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      vi.unstubAllGlobals();
     }
   });
 
   it('replaces native date input in Unscheduled cards with SingleDatePicker, adds distinct Schedule labels, and opens DetailPanel on Enter/i', async () => {
     const openDetailSpy = vi.fn();
     registerDetailPanelHandlers(openDetailSpy, null);
-    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -2419,6 +2469,7 @@ describe('GanttChart keyboard & accessibility parity (IT-202)', () => {
       const u1 = makeUnscheduledTask('ENG-101', 'u-101', 'First unscheduled');
       const u2 = makeUnscheduledTask('ENG-102', 'u-102', 'Second unscheduled');
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(
             GanttChart,
@@ -2441,38 +2492,41 @@ describe('GanttChart keyboard & accessibility parity (IT-202)', () => {
       expect(host.querySelector('button[aria-label="Schedule ENG-101"]')).not.toBeNull();
       expect(host.querySelector('button[aria-label="Schedule ENG-102"]')).not.toBeNull();
 
-      const card = host.querySelector('[data-unscheduled-card="ENG-101"]') as HTMLElement;
+      const card = host.querySelector<HTMLElement>('[data-unscheduled-card="ENG-101"]');
       expect(card).not.toBeNull();
 
       await act(async () => {
-        card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await Promise.resolve();
+        card?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       });
       expect(openDetailSpy).toHaveBeenCalledTimes(1);
 
       await act(async () => {
-        card.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }));
+        await Promise.resolve();
+        card?.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }));
       });
       expect(openDetailSpy).toHaveBeenCalledTimes(2);
     } finally {
       registerDetailPanelHandlers(null, null);
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       host.remove();
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      vi.unstubAllGlobals();
     }
   });
 
   it('supports keyboard rescheduling with ArrowLeft/ArrowRight on milestone diamonds and separator resize handles with MAX_COLUMN_WIDTH', async () => {
     const onUpdateMilestoneDate = vi.fn().mockResolvedValue(true);
-    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
 
     try {
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(
             GanttChart,
@@ -2489,22 +2543,25 @@ describe('GanttChart keyboard & accessibility parity (IT-202)', () => {
         );
       });
 
-      const diamond = host.querySelector('[data-milestone-diamond="ms-1"]') as HTMLElement;
+      const diamond = host.querySelector<HTMLElement>('[data-milestone-diamond="ms-1"]');
       expect(diamond).not.toBeNull();
 
       await act(async () => {
-        diamond.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        await Promise.resolve();
+        diamond?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       });
       expect(onUpdateMilestoneDate).toHaveBeenCalledWith('ms-1', '2026-05-11');
 
       await act(async () => {
-        diamond.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+        await Promise.resolve();
+        diamond?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
       });
       expect(onUpdateMilestoneDate).toHaveBeenCalledWith('ms-1', '2026-05-09');
 
       // Column resize separator attributes & keyboard resize
-      const separator = host.querySelector('th[data-column-key="id"] [role="separator"]') as HTMLElement;
+      const separator = host.querySelector<HTMLElement>('th[data-column-key="id"] [role="separator"]');
       expect(separator).not.toBeNull();
+      if (!separator) return;
       expect(separator.getAttribute('tabindex')).toBe('0');
       expect(separator.getAttribute('aria-orientation')).toBe('vertical');
       expect(separator.getAttribute('aria-label')).toBe('Resize ID column');
@@ -2512,6 +2569,7 @@ describe('GanttChart keyboard & accessibility parity (IT-202)', () => {
 
       const initialVal = Number(separator.getAttribute('aria-valuenow'));
       await act(async () => {
+        await Promise.resolve();
         separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
       });
       expect(Number(separator.getAttribute('aria-valuenow'))).toBe(initialVal + 12);
@@ -2519,16 +2577,18 @@ describe('GanttChart keyboard & accessibility parity (IT-202)', () => {
       // Enforces MAX_COLUMN_WIDTH upper bound
       for (let i = 0; i < 60; i++) {
         await act(async () => {
+          await Promise.resolve();
           separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
         });
       }
       expect(Number(separator.getAttribute('aria-valuenow'))).toBe(MAX_COLUMN_WIDTH);
     } finally {
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       host.remove();
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      vi.unstubAllGlobals();
     }
   });
 
@@ -2544,14 +2604,14 @@ describe('GanttChart keyboard & accessibility parity (IT-202)', () => {
       due: '2026-05-12',
     });
 
-    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
 
     try {
       await act(async () => {
+        await Promise.resolve();
         root.render(
           createElement(GanttChart, {
             tasks: [extTask],
@@ -2607,25 +2667,28 @@ describe('GanttChart keyboard & accessibility parity (IT-202)', () => {
         );
       });
 
-      const extGroupRow = host.querySelector('tr[data-project-group="proj-ext"]') as HTMLElement;
+      const extGroupRow = host.querySelector<HTMLElement>('tr[data-project-group="proj-ext"]');
       expect(extGroupRow).not.toBeNull();
-      expect(extGroupRow.querySelector('[data-day-off="Company Holiday"]')).not.toBeNull();
+      expect(extGroupRow?.querySelector('[data-day-off="Company Holiday"]')).not.toBeNull();
 
-      const toggleBtn = extGroupRow.querySelector('button[data-project-group-toggle="proj-ext"]') as HTMLButtonElement;
-      expect(toggleBtn.getAttribute('aria-label')).toBe('Collapse Controls (1 issue)');
-      expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+      const toggleBtn = extGroupRow?.querySelector<HTMLButtonElement>('button[data-project-group-toggle="proj-ext"]');
+      expect(toggleBtn).not.toBeNull();
+      expect(toggleBtn?.getAttribute('aria-label')).toBe('Collapse Controls (1 issue)');
+      expect(toggleBtn?.getAttribute('aria-expanded')).toBe('true');
 
       await act(async () => {
-        extGroupRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await Promise.resolve();
+        extGroupRow?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       });
-      expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
-      expect(toggleBtn.getAttribute('aria-label')).toBe('Expand Controls (1 issue)');
+      expect(toggleBtn?.getAttribute('aria-expanded')).toBe('false');
+      expect(toggleBtn?.getAttribute('aria-label')).toBe('Expand Controls (1 issue)');
     } finally {
       await act(async () => {
+        await Promise.resolve();
         root.unmount();
       });
       host.remove();
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      vi.unstubAllGlobals();
     }
   });
 });

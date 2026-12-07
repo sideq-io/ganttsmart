@@ -13,10 +13,9 @@ function composeTimeoutSignal(callerSignal?: AbortSignal): { signal: AbortSignal
     timeoutSignal = AbortSignal.timeout(LINEAR_REQUEST_TIMEOUT_MS);
   } else {
     const controller = new AbortController();
-    fallbackTimer = setTimeout(
-      () => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')),
-      LINEAR_REQUEST_TIMEOUT_MS,
-    );
+    fallbackTimer = setTimeout(() => {
+      controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+    }, LINEAR_REQUEST_TIMEOUT_MS);
     timeoutSignal = controller.signal;
   }
 
@@ -50,8 +49,12 @@ function composeTimeoutSignal(callerSignal?: AbortSignal): { signal: AbortSignal
     return { signal: controller.signal, cleanup: () => {} };
   }
 
-  const onCallerAbort = () => controller.abort(callerSignal.reason);
-  const onTimeoutAbort = () => controller.abort(timeoutSignal.reason);
+  const onCallerAbort = () => {
+    controller.abort(callerSignal.reason);
+  };
+  const onTimeoutAbort = () => {
+    controller.abort(timeoutSignal.reason);
+  };
   callerSignal.addEventListener('abort', onCallerAbort, { once: true });
   timeoutSignal.addEventListener('abort', onTimeoutAbort, { once: true });
 

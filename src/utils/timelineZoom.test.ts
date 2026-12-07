@@ -252,7 +252,9 @@ describe('scope-specific dayWidth persistence', () => {
         },
       });
       expect(loadDayWidthForScope('project')).toBe(DEFAULT_DAY_WIDTH);
-      expect(() => saveDayWidthForScope('project', 30)).not.toThrow();
+      expect(() => {
+        saveDayWidthForScope('project', 30);
+      }).not.toThrow();
     } finally {
       vi.unstubAllGlobals();
     }

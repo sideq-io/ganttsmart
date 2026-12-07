@@ -183,8 +183,8 @@ test.describe('GanttSmart GCP app', () => {
           return;
         }
         stateUpdates.push({
-          id: String(payload?.variables?.id ?? ''),
-          stateId: String(payload?.variables?.stateId ?? ''),
+          id: payload?.variables?.id ?? '',
+          stateId: payload?.variables?.stateId ?? '',
         });
         await route.fulfill({
           status: 200,
@@ -357,7 +357,7 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('members(')) {
-        expect(payload?.variables?.teamId).toBe('team-1');
+        expect(payload?.variables?.['teamId']).toBe('team-1');
         await respond({
           team: {
             members: {
@@ -447,7 +447,9 @@ test.describe('GanttSmart GCP app', () => {
 
     // Clicking the empty part of the cell opens the menu too; Escape closes it without side effects
     const statusCell = page.locator('[data-status-cell="ENG-101"]');
-    const statusBox = (await statusCell.boundingBox())!;
+    const statusBox = await statusCell.boundingBox();
+    expect(statusBox).not.toBeNull();
+    if (!statusBox) return;
     await statusCell.click({ position: { x: statusBox.width - 6, y: 6 } });
     await expect(menu).toBeVisible();
     await expect(menu.getByRole('option', { name: 'Done' })).toHaveAttribute('aria-selected', 'true');
@@ -565,7 +567,9 @@ test.describe('GanttSmart GCP app', () => {
 
     await statusButton('ENG-102').click();
     await expect(menu).toHaveCount(1);
-    const bubbleBox = (await page.locator('[data-status-bubble="ENG-101"]').boundingBox())!;
+    const bubbleBox = await page.locator('[data-status-bubble="ENG-101"]').boundingBox();
+    expect(bubbleBox).not.toBeNull();
+    if (!bubbleBox) return;
     await page.mouse.move(bubbleBox.x + bubbleBox.width / 2, bubbleBox.y + bubbleBox.height / 2);
     await page.mouse.down();
     await expect(menu).toHaveCount(0);
@@ -813,8 +817,8 @@ test.describe('GanttSmart GCP app', () => {
 
       if (query.includes('issueUpdate')) {
         dueUpdates.push({
-          id: String(payload?.variables?.id ?? ''),
-          dueDate: String(payload?.variables?.dueDate ?? ''),
+          id: typeof payload?.variables?.['id'] === 'string' ? payload.variables['id'] : '',
+          dueDate: typeof payload?.variables?.['dueDate'] === 'string' ? payload.variables['dueDate'] : '',
         });
         await route.fulfill({
           status: 200,
@@ -859,12 +863,13 @@ test.describe('GanttSmart GCP app', () => {
     await expect(detailText).toHaveCount(0);
 
     // Keys typed inside the popover do not trigger global shortcuts (zoom) or row navigation
-    const widthBeforeKeys = (await bar101.boundingBox())!.width;
+    const widthBeforeKeys = (await bar101.boundingBox())?.width ?? 0;
+    expect(widthBeforeKeys).toBeGreaterThan(0);
     await page.keyboard.press('+');
     await page.keyboard.press('r');
     await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(300);
-    expect((await bar101.boundingBox())!.width).toBe(widthBeforeKeys);
+    expect((await bar101.boundingBox())?.width).toBe(widthBeforeKeys);
     await expect(popover).toBeVisible();
     await expect(detailText).toHaveCount(0);
 
@@ -881,15 +886,19 @@ test.describe('GanttSmart GCP app', () => {
     await expect(popover).toHaveCount(0);
 
     // 5. Picking a new date updates the cell, the bar, and sends the Linear mutation
-    const barBefore = (await bar101.boundingBox())!;
+    const barBefore = await bar101.boundingBox();
+    expect(barBefore).not.toBeNull();
+    if (!barBefore) return;
     const newOffset = sameMonthNeighbor(10);
     await dueCell101.click();
     await popover.locator(`[data-day="${isoOffsetDays(newOffset)}"] button`).click();
     await expect(popover).toHaveCount(0);
     await expect(page.getByText('Due date updated')).toBeVisible();
     expect(dueUpdates).toEqual([{ id: 'uuid-comm-1', dueDate: isoOffsetDays(newOffset) }]);
-    await expect.poll(async () => (await bar101.boundingBox())!.width).not.toBe(barBefore.width);
-    const barAfter = (await bar101.boundingBox())!;
+    await expect.poll(async () => (await bar101.boundingBox())?.width ?? 0).not.toBe(barBefore.width);
+    const barAfter = await bar101.boundingBox();
+    expect(barAfter).not.toBeNull();
+    if (!barAfter) return;
     if (newOffset > 10) expect(barAfter.width).toBeGreaterThan(barBefore.width);
     else expect(barAfter.width).toBeLessThan(barBefore.width);
     await expect(detailText).toHaveCount(0);
@@ -937,7 +946,9 @@ test.describe('GanttSmart GCP app', () => {
       spacer.style.height = '2000px';
       node.appendChild(spacer);
       node.scrollTop = 40;
-      setTimeout(() => spacer.remove(), 1000);
+      setTimeout(() => {
+        spacer.remove();
+      }, 1000);
     });
     await expect(popover).toHaveCount(0);
     expect(dueUpdates).toHaveLength(1);
@@ -992,7 +1003,7 @@ test.describe('GanttSmart GCP app', () => {
     const formatYMD = (year: number, month: number, day: number) => {
       const mm = String(month + 1).padStart(2, '0');
       const dd = String(day).padStart(2, '0');
-      return `${year}-${mm}-${dd}`;
+      return `${String(year)}-${mm}-${dd}`;
     };
 
     const comm101Start = formatYMD(targetYear, targetMonth, 2);
@@ -1228,7 +1239,7 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('IssueSchedule')) {
-        const id = String(variables.id ?? '');
+        const id = typeof variables['id'] === 'string' ? variables['id'] : '';
         const isComm1 = id === 'uuid-comm-1';
         const isComm3 = id === 'uuid-comm-3';
         const comments = isComm1 ? comm101Comments : isComm3 ? comm103Comments : comm102Comments;
@@ -1252,11 +1263,11 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('commentCreate')) {
-        const body = String(variables.body ?? '');
-        const issueId = String(variables.issueId ?? '');
+        const body = typeof variables['body'] === 'string' ? variables['body'] : '';
+        const issueId = typeof variables['issueId'] === 'string' ? variables['issueId'] : '';
         scheduleCreates.push({ issueId, body });
         const newComment = {
-          id: `comment-${Date.now()}`,
+          id: `comment-${String(Date.now())}`,
           body,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
@@ -1273,8 +1284,8 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('commentUpdate')) {
-        const commentId = String(variables.commentId ?? '');
-        const body = String(variables.body ?? '');
+        const commentId = typeof variables['commentId'] === 'string' ? variables['commentId'] : '';
+        const body = typeof variables['body'] === 'string' ? variables['body'] : '';
         scheduleUpdates.push({ commentId, body });
         for (const c of [...comm101Comments, ...comm102Comments, ...comm103Comments]) {
           if (c.id === commentId) {
@@ -1291,7 +1302,7 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('commentDelete')) {
-        const id = String(variables.id ?? '');
+        const id = typeof variables['id'] === 'string' ? variables['id'] : '';
         scheduleDeletes.push({ id });
         comm101Comments = comm101Comments.filter((c) => c.id !== id);
         comm102Comments = comm102Comments.filter((c) => c.id !== id);
@@ -1305,8 +1316,8 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('issueUpdate')) {
-        const id = String(variables.id ?? '');
-        const desc = String(variables.description ?? '');
+        const id = typeof variables['id'] === 'string' ? variables['id'] : '';
+        const desc = typeof variables['description'] === 'string' ? variables['description'] : '';
         descUpdates.push({ id, description: desc });
         if (id === 'uuid-comm-1') comm101Desc = desc;
         await route.fulfill({
@@ -1377,19 +1388,25 @@ test.describe('GanttSmart GCP app', () => {
     await expect(popover).toHaveCount(0);
 
     // 5. Adding a start date to COMM-102 from "—" updates cell, expands bar, and calls Linear mutation
-    const bar102Before = (await bar102.boundingBox())!;
+    const bar102Before = await bar102.boundingBox();
+    expect(bar102Before).not.toBeNull();
+    if (!bar102Before) return;
     await startCell102.click();
     await popover.locator(`[data-day="${comm102NewStart}"] button`).click();
     await expect(popover).toHaveCount(0);
     await expect(page.getByText('Start date updated')).toBeVisible();
     await expect(startCell102).not.toHaveText('—');
     await expect.poll(() => scheduleCreates.length).toBe(1);
-    expect(scheduleCreates[0].body).toContain(`start: ${comm102NewStart}`);
-    const bar102After = (await bar102.boundingBox())!;
+    expect(scheduleCreates[0]?.body).toContain(`start: ${comm102NewStart}`);
+    const bar102After = await bar102.boundingBox();
+    expect(bar102After).not.toBeNull();
+    if (!bar102After) return;
     expect(bar102After.width).toBeLessThan(bar102Before.width);
 
     // 6. Changing an existing start date on COMM-101
-    const bar101Before = (await bar101.boundingBox())!;
+    const bar101Before = await bar101.boundingBox();
+    expect(bar101Before).not.toBeNull();
+    if (!bar101Before) return;
     await startCell101.click();
     await expect(popover).toBeVisible();
     await expect(popover.locator('[data-day][data-selected="true"]')).toHaveAttribute('data-day', comm101Start);
@@ -1399,8 +1416,10 @@ test.describe('GanttSmart GCP app', () => {
     await expect(popover).toHaveCount(0);
     await expect(page.getByText('Start date updated')).toBeVisible();
     await expect.poll(() => scheduleUpdates.length).toBe(1);
-    expect(scheduleUpdates[0].body).toContain(`start: ${comm101NewStart}`);
-    const bar101After = (await bar101.boundingBox())!;
+    expect(scheduleUpdates[0]?.body).toContain(`start: ${comm101NewStart}`);
+    const bar101After = await bar101.boundingBox();
+    expect(bar101After).not.toBeNull();
+    if (!bar101After) return;
     expect(bar101After.width).toBeLessThan(bar101Before.width);
 
     // 6b. Re-selecting the current start date closes the picker without mutating
@@ -1423,14 +1442,16 @@ test.describe('GanttSmart GCP app', () => {
     await expect(popover).toHaveCount(0);
     await expect(page.getByText('Start date cleared')).toBeVisible();
     await expect(startCell101).toHaveText('—');
-    const bar101Cleared = (await bar101.boundingBox())!;
+    const bar101Cleared = await bar101.boundingBox();
+    expect(bar101Cleared).not.toBeNull();
+    if (!bar101Cleared) return;
     expect(bar101Cleared.width).toBeGreaterThan(bar101After.width);
     // Verify comment update removed start: and description update stripped legacy start tag
     await expect.poll(() => scheduleUpdates.length).toBe(2);
-    expect(scheduleUpdates[1].body).not.toContain('start:');
-    expect(scheduleUpdates[1].body).toContain(`end: ${comm101Due}`);
+    expect(scheduleUpdates[1]?.body).not.toContain('start:');
+    expect(scheduleUpdates[1]?.body).toContain(`end: ${comm101Due}`);
     await expect.poll(() => descUpdates.length).toBe(1);
-    expect(descUpdates[0].description).not.toContain('start:');
+    expect(descUpdates[0]?.description).not.toContain('start:');
 
     // 8b. Clearing a task with only a start date (COMM-103) deletes the schedule comment
     await startCell103.click();
@@ -1438,13 +1459,15 @@ test.describe('GanttSmart GCP app', () => {
     await popover.locator('[data-clear-date]').click();
     await expect(popover).toHaveCount(0);
     await expect.poll(() => scheduleDeletes.length).toBe(1);
-    expect(scheduleDeletes[0].id).toBe('comment-comm-3');
+    expect(scheduleDeletes[0]?.id).toBe('comment-comm-3');
 
     // 9. Viewport clamping: popover does not overflow screen
     await page.setViewportSize({ width: 780, height: 667 });
     await startCell102.click();
     await expect(popover).toBeVisible();
-    const popBox = (await popover.boundingBox())!;
+    const popBox = await popover.boundingBox();
+    expect(popBox).not.toBeNull();
+    if (!popBox) return;
     expect(popBox.x).toBeGreaterThanOrEqual(8);
     expect(popBox.x + popBox.width).toBeLessThanOrEqual(780 - 8);
     await page.keyboard.press('Escape');
@@ -1478,7 +1501,7 @@ test.describe('GanttSmart GCP app', () => {
     const formatYMD = (year: number, month: number, day: number) => {
       const mm = String(month + 1).padStart(2, '0');
       const dd = String(day).padStart(2, '0');
-      return `${year}-${mm}-${dd}`;
+      return `${String(year)}-${mm}-${dd}`;
     };
 
     // Week 1: Mon..Fri with a company holiday on Wednesday (4 workdays)
@@ -1706,7 +1729,7 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('IssueSchedule')) {
-        const id = String(variables.id ?? '');
+        const id = typeof variables['id'] === 'string' ? variables['id'] : '';
         const isComm1 = id === 'uuid-comm-1';
         await route.fulfill({
           status: 200,
@@ -1726,11 +1749,11 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('commentCreate')) {
-        const body = String(variables.body ?? '');
-        const issueId = String(variables.issueId ?? '');
+        const body = typeof variables['body'] === 'string' ? variables['body'] : '';
+        const issueId = typeof variables['issueId'] === 'string' ? variables['issueId'] : '';
         scheduleCreates.push({ issueId, body });
         const newComment = {
-          id: `comment-${Date.now()}`,
+          id: `comment-${String(Date.now())}`,
           body,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
@@ -1746,8 +1769,8 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('commentUpdate')) {
-        const commentId = String(variables.commentId ?? '');
-        const body = String(variables.body ?? '');
+        const commentId = typeof variables['commentId'] === 'string' ? variables['commentId'] : '';
+        const body = typeof variables['body'] === 'string' ? variables['body'] : '';
         scheduleUpdates.push({ commentId, body });
         for (const c of [...comm101Comments, ...comm102Comments]) {
           if (c.id === commentId) {
@@ -1764,10 +1787,10 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('issueUpdate')) {
-        const id = String(variables.id ?? '');
-        if (typeof variables.dueDate === 'string') {
-          dueUpdates.push({ id, dueDate: variables.dueDate });
-          if (id === 'uuid-comm-1') comm101CurrentDue = variables.dueDate;
+        const id = typeof variables['id'] === 'string' ? variables['id'] : '';
+        if (typeof variables['dueDate'] === 'string') {
+          dueUpdates.push({ id, dueDate: variables['dueDate'] });
+          if (id === 'uuid-comm-1') comm101CurrentDue = variables['dueDate'];
         }
         await route.fulfill({
           status: 200,
@@ -1837,8 +1860,8 @@ test.describe('GanttSmart GCP app', () => {
     await expect(durInput).toHaveCount(0);
     await expect.poll(() => dueUpdates).toEqual([{ id: 'uuid-comm-1', dueDate: comm101NewDue }]);
     await expect.poll(() => scheduleUpdates.length).toBe(1);
-    expect(scheduleUpdates[0].body).toContain(`start: ${comm101Start}`);
-    expect(scheduleUpdates[0].body).toContain(`end: ${comm101NewDue}`);
+    expect(scheduleUpdates[0]?.body).toContain(`start: ${comm101Start}`);
+    expect(scheduleUpdates[0]?.body).toContain(`end: ${comm101NewDue}`);
     await expect(durCell101).toHaveText('5d');
 
     // 5. Missing startDate shows "—" in duration cell; picking start date closes popover, shows 5d, and focuses button
@@ -1852,11 +1875,13 @@ test.describe('GanttSmart GCP app', () => {
     await expect(durCell102).toHaveText('5d');
     await expect(durCell102).toBeFocused();
     await expect.poll(() => scheduleCreates.length).toBe(1);
-    expect(scheduleCreates[0].body).toContain(`start: ${comm102NewStart}`);
+    expect(scheduleCreates[0]?.body).toContain(`start: ${comm102NewStart}`);
 
     // 6. Dragging bar horizontally displays "d)" (not "wd)") in bar label while dragging
     await bar101.scrollIntoViewIfNeeded();
-    const barBox = (await bar101.boundingBox())!;
+    const barBox = await bar101.boundingBox();
+    expect(barBox).not.toBeNull();
+    if (!barBox) return;
     const cx = barBox.x + barBox.width / 2;
     const cy = barBox.y + barBox.height / 2;
     await page.mouse.move(cx, cy);
@@ -1892,7 +1917,7 @@ test.describe('GanttSmart GCP app', () => {
     const formatYMD = (year: number, month: number, day: number) => {
       const mm = String(month + 1).padStart(2, '0');
       const dd = String(day).padStart(2, '0');
-      return `${year}-${mm}-${dd}`;
+      return `${String(year)}-${mm}-${dd}`;
     };
 
     const comm101Start = formatYMD(targetYear, targetMonth, 2);
@@ -2069,7 +2094,7 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('IssueByIdentifier')) {
-        const identifier = String(variables.identifier ?? '').toUpperCase();
+        const identifier = (typeof variables['identifier'] === 'string' ? variables['identifier'] : '').toUpperCase();
         if (identifier === 'OPS-7') {
           await route.fulfill({
             status: 200,
@@ -2117,7 +2142,7 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('issue(id: $id)') && query.includes('relations')) {
-        const id = String(variables.id ?? '');
+        const id = typeof variables['id'] === 'string' ? variables['id'] : '';
         const nodes = activeRelations
           .filter((r) => r.issueId === id)
           .map((r) => ({
@@ -2183,10 +2208,10 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('issueRelationCreate')) {
-        const issueId = String(variables.issueId ?? '');
-        const relatedIssueId = String(variables.relatedIssueId ?? '');
+        const issueId = typeof variables['issueId'] === 'string' ? variables['issueId'] : '';
+        const relatedIssueId = typeof variables['relatedIssueId'] === 'string' ? variables['relatedIssueId'] : '';
         relationCreates.push({ issueId, relatedIssueId });
-        activeRelations.push({ id: `rel-${++relCounter}`, issueId, relatedIssueId });
+        activeRelations.push({ id: `rel-${String(++relCounter)}`, issueId, relatedIssueId });
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -2196,7 +2221,7 @@ test.describe('GanttSmart GCP app', () => {
       }
 
       if (query.includes('issueRelationDelete')) {
-        const id = String(variables.id ?? '');
+        const id = typeof variables['id'] === 'string' ? variables['id'] : '';
         relationDeletes.push({ id });
         const idx = activeRelations.findIndex((r) => r.id === id);
         if (idx >= 0) activeRelations.splice(idx, 1);
@@ -2350,8 +2375,8 @@ test.describe('GanttSmart GCP app', () => {
       if (await defaultScheduleMock.handle(route, payload)) return;
 
       if (query.includes('issueUpdate')) {
-        const id = String(payload?.variables?.id ?? '');
-        const priority = Number(payload?.variables?.priority ?? 0);
+        const id = payload?.variables?.id ?? '';
+        const priority = payload?.variables?.priority ?? 0;
         priorityUpdates.push({ id, priority });
         await route.fulfill({
           status: 200,

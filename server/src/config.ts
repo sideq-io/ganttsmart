@@ -57,7 +57,7 @@ function parseOrigin(raw: string, isProduction: boolean): string {
  * on anything missing or unsafe. Error messages name variables but never include secret values.
  */
 export function loadConfig(env: Env): Config {
-  const isProduction = env.NODE_ENV?.trim().toLowerCase() === 'production';
+  const isProduction = env['NODE_ENV']?.trim().toLowerCase() === 'production';
   const devUserEmail = optional(env, 'DEV_USER_EMAIL');
   const iapAudience = optional(env, 'IAP_AUDIENCE');
   const onCloudRun = optional(env, 'K_SERVICE') !== null;

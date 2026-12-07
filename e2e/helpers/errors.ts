@@ -13,7 +13,7 @@ export function trackErrors(page: Page): string[] {
     }
   });
   page.on('response', (res) => {
-    if (isLocal(res.url()) && res.status() >= 400) errors.push(`http ${res.status()}: ${res.url()}`);
+    if (isLocal(res.url()) && res.status() >= 400) errors.push(`http ${String(res.status())}: ${res.url()}`);
   });
   return errors;
 }

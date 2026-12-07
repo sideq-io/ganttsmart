@@ -199,7 +199,7 @@ const AnchoredPopover = forwardRef<HTMLDivElement, AnchoredPopoverProps>(functio
         placement,
         flip,
         flipHorizontal,
-        minSpaceBelowToAvoidFlip,
+        ...(minSpaceBelowToAvoidFlip !== undefined ? { minSpaceBelowToAvoidFlip } : {}),
       },
     );
 
@@ -251,7 +251,9 @@ const AnchoredPopover = forwardRef<HTMLDivElement, AnchoredPopoverProps>(functio
     if (!open) return;
 
     const entry: OpenPopoverEntry = {
-      close: (restoreFocus: boolean) => close(restoreFocus),
+      close: (restoreFocus: boolean) => {
+        close(restoreFocus);
+      },
       getElement: () => internalPopoverRef.current,
       getAnchor: () => anchorRef.current,
     };
@@ -268,6 +270,7 @@ const AnchoredPopover = forwardRef<HTMLDivElement, AnchoredPopoverProps>(functio
       if (myIndex !== -1) {
         for (let i = myIndex + 1; i < openPopoverStack.length; i++) {
           const higher = openPopoverStack[i];
+          if (!higher) continue;
           const el = higher.getElement();
           const anchor = higher.getAnchor();
           if ((el && el.contains(target)) || (anchor && anchor.contains(target))) {
@@ -333,9 +336,8 @@ const AnchoredPopover = forwardRef<HTMLDivElement, AnchoredPopoverProps>(functio
   if (!open || typeof document === 'undefined') return null;
 
   const targetContainer = portalContainer ?? document.body;
-  if (!targetContainer) return null;
 
-  const clientWidth = typeof document !== 'undefined' ? document.documentElement.clientWidth || window.innerWidth : 0;
+  const clientWidth = document.documentElement.clientWidth || window.innerWidth;
   const defensiveMaxWidth = clientWidth > 0 ? Math.max(0, clientWidth - viewportMargin * 2) : undefined;
   const hasZIndex = className ? /\bz-\[?\w+\]?/.test(className) : false;
   const combinedClassName = `fixed ${hasZIndex ? '' : 'z-50'} ${className ?? ''}`.trim();
@@ -343,10 +345,11 @@ const AnchoredPopover = forwardRef<HTMLDivElement, AnchoredPopoverProps>(functio
   return createPortal(
     <div
       ref={setMergedRefs}
+      role="presentation"
       data-placement={position?.actualPlacement ?? placement}
       className={combinedClassName}
       style={{
-        maxWidth: defensiveMaxWidth ? `${defensiveMaxWidth}px` : undefined,
+        maxWidth: defensiveMaxWidth ? `${String(defensiveMaxWidth)}px` : undefined,
         ...style,
         position: 'fixed',
         top: position?.top ?? 0,

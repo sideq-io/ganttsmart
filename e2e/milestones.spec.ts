@@ -97,12 +97,12 @@ test.describe('GanttSmart GCP app', () => {
                   projectMilestone: null,
                 },
                 ...Array.from({ length: 24 }, (_, idx) => ({
-                  id: `uuid-extra-${idx + 1}`,
-                  identifier: `ENG-${102 + idx}`,
-                  title: `Extra task ${idx + 1}`,
+                  id: `uuid-extra-${String(idx + 1)}`,
+                  identifier: `ENG-${String(102 + idx)}`,
+                  title: `Extra task ${String(idx + 1)}`,
                   description: `${startTagOffsetDays(-2)}\nDetails`,
                   dueDate: isoOffsetDays(32 + idx),
-                  url: `https://linear.app/bluecoreenergy/issue/ENG-${102 + idx}`,
+                  url: `https://linear.app/bluecoreenergy/issue/ENG-${String(102 + idx)}`,
                   priority: 2,
                   state: { name: 'In Progress', type: 'started' },
                   createdAt: '2026-01-01T00:00:00Z',
@@ -189,8 +189,11 @@ test.describe('GanttSmart GCP app', () => {
     await expect(milestoneRow.getByText('RC1')).toBeVisible();
 
     // Two nearby milestones stagger across two compact sub-row lanes (different Y coordinates)
-    const d1InitialBox = (await milestoneDiamond.boundingBox())!;
-    const d2InitialBox = (await milestoneDiamond2.boundingBox())!;
+    const d1InitialBox = await milestoneDiamond.boundingBox();
+    const d2InitialBox = await milestoneDiamond2.boundingBox();
+    expect(d1InitialBox).not.toBeNull();
+    expect(d2InitialBox).not.toBeNull();
+    if (!d1InitialBox || !d2InitialBox) return;
     expect(Math.abs(d2InitialBox.y - d1InitialBox.y)).toBeGreaterThan(15);
 
     // The row must not create a stacking context: opacity is applied to cell contents and the bar itself, never the row, cells, or timeline wrapper
@@ -225,31 +228,37 @@ test.describe('GanttSmart GCP app', () => {
     expect(canScroll).toBe(true);
 
     const theadTaskHeader = page.locator('#gantt-export-target thead th[data-column-key="task"]');
-    const theadBottom = (await theadTaskHeader.boundingBox())!.y + (await theadTaskHeader.boundingBox())!.height;
+    const theadHeaderBox = await theadTaskHeader.boundingBox();
+    expect(theadHeaderBox).not.toBeNull();
+    if (!theadHeaderBox) return;
+    const theadBottom = theadHeaderBox.y + theadHeaderBox.height;
     const milestoneTimelineCell = milestoneRow.locator('td').last();
-    expect(Math.abs((await milestoneTaskCell.boundingBox())!.y - theadBottom)).toBeLessThanOrEqual(1);
-    expect(Math.abs((await milestoneTimelineCell.boundingBox())!.y - theadBottom)).toBeLessThanOrEqual(1);
+    expect(Math.abs(((await milestoneTaskCell.boundingBox())?.y ?? -999) - theadBottom)).toBeLessThanOrEqual(1);
+    expect(Math.abs(((await milestoneTimelineCell.boundingBox())?.y ?? -999) - theadBottom)).toBeLessThanOrEqual(1);
 
     await scrollContainer.evaluate((el) => {
       el.scrollTop += 150;
     });
     expect(await scrollContainer.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-    expect(Math.abs((await milestoneTaskCell.boundingBox())!.y - theadBottom)).toBeLessThanOrEqual(1);
-    expect(Math.abs((await milestoneTimelineCell.boundingBox())!.y - theadBottom)).toBeLessThanOrEqual(1);
+    expect(Math.abs(((await milestoneTaskCell.boundingBox())?.y ?? -999) - theadBottom)).toBeLessThanOrEqual(1);
+    expect(Math.abs(((await milestoneTimelineCell.boundingBox())?.y ?? -999) - theadBottom)).toBeLessThanOrEqual(1);
 
     await scrollContainer.evaluate((el) => {
       el.scrollTop = 0;
     });
 
     // Horizontal pinning: scroll horizontally until diamond sits under the frozen due column
-    const cellBox = (await milestoneDueCell.boundingBox())!;
-    const diamondBox = (await milestoneDiamond.boundingBox())!;
+    const cellBox = await milestoneDueCell.boundingBox();
+    const diamondBox = await milestoneDiamond.boundingBox();
+    expect(cellBox).not.toBeNull();
+    expect(diamondBox).not.toBeNull();
+    if (!cellBox || !diamondBox) return;
     const targetX = cellBox.x + cellBox.width / 2;
     await scrollContainer.evaluate((el, delta) => {
       el.scrollLeft += delta;
     }, diamondBox.x - targetX);
     await expect
-      .poll(async () => Math.round((await milestoneDiamond.boundingBox())!.x))
+      .poll(async () => Math.round((await milestoneDiamond.boundingBox())?.x ?? -999))
       .toBeCloseTo(Math.round(targetX), -1);
 
     // Hit-testing respects paint order: frozen column sits above the scrolling diamond
@@ -284,7 +293,9 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.getByText('Initial milestone')).toHaveCount(0);
 
     // Drag diamond horizontally to reschedule (drag left to stay well inside 1280px viewport)
-    const dBox = (await milestoneDiamond.boundingBox())!;
+    const dBox = await milestoneDiamond.boundingBox();
+    expect(dBox).not.toBeNull();
+    if (!dBox) return;
     await page.mouse.move(dBox.x + dBox.width / 2, dBox.y + dBox.height / 2);
     await page.mouse.down();
     await page.mouse.move(dBox.x + dBox.width / 2 - 112, dBox.y + dBox.height / 2, { steps: 5 });
@@ -336,7 +347,7 @@ test.describe('GanttSmart GCP app', () => {
                   id: 'uuid-1',
                   identifier: 'ENG-201',
                   title: 'Build prototype',
-                  description: `${startTagOffsetDays(-2)}`,
+                  description: startTagOffsetDays(-2),
                   dueDate: isoOffsetDays(10),
                   url: 'https://linear.app/bluecoreenergy/issue/ENG-201',
                   priority: 2,
@@ -465,7 +476,7 @@ test.describe('GanttSmart GCP app', () => {
                   id: 'uuid-1',
                   identifier: 'ENG-301',
                   title: 'Build feature',
-                  description: `${startTagOffsetDays(0)}`,
+                  description: startTagOffsetDays(0),
                   dueDate: derivedDate,
                   url: 'https://linear.app/bluecoreenergy/issue/ENG-301',
                   priority: 2,

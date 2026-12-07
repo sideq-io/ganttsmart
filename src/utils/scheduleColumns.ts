@@ -69,7 +69,9 @@ const ID_WIDTH_MIGRATED_KEY = 'gantt_column_widths_id_120';
 const defByKey = new Map(COLUMN_DEFS.map((c) => [c.key, c]));
 
 export function getColumnDef(key: ColumnKey): ColumnDef {
-  return defByKey.get(key)!;
+  const def = defByKey.get(key);
+  if (!def) throw new Error(`Unknown column key: ${key}`);
+  return def;
 }
 
 /** Keep a selection valid: known keys only, canonical order, task always present. */
@@ -322,7 +324,7 @@ export function computeStickyColumnOffsets(
   for (const key of visibleColumns) {
     offsets[key] = currentLeft;
     lastFrozenKey = key;
-    currentLeft += colWidths[key] ?? getColumnDef(key).defaultWidth;
+    currentLeft += colWidths[key];
   }
 
   return {

@@ -30,7 +30,7 @@ export function formatDateCompact(dateStr: string, includeYear: boolean): string
 }
 
 export function formatIsoDate(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  return `${String(date.getFullYear())}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 export function addDays(date: Date, days: number): Date {
@@ -115,7 +115,7 @@ export function snapToWorkday(date: Date, direction: 1 | -1, calendar?: WorkCale
 }
 
 function parseIsoLocal(iso: string): Date {
-  const [y, m, day] = iso.split('-').map(Number);
+  const [y = 0, m = 1, day = 1] = iso.split('-').map(Number);
   return new Date(y, m - 1, day);
 }
 
@@ -167,10 +167,16 @@ export function countWorkdaysInclusive(start: Date, end: Date, calendar?: WorkCa
     a.start < b.start ? -1 : a.start > b.start ? 1 : a.end < b.end ? -1 : a.end > b.end ? 1 : 0,
   );
 
-  const merged: Array<{ start: string; end: string }> = [intervals[0]];
+  const firstInterval = intervals[0];
+  if (!firstInterval) {
+    return countWeekdaysInclusive(s, e);
+  }
+
+  const merged: Array<{ start: string; end: string }> = [firstInterval];
   for (let i = 1; i < intervals.length; i++) {
     const next = intervals[i];
     const cur = merged[merged.length - 1];
+    if (!next || !cur) continue;
     if (next.start <= cur.end) {
       if (next.end > cur.end) cur.end = next.end;
     } else {

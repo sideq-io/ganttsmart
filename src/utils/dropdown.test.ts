@@ -48,7 +48,13 @@ describe('getInitialHighlightIndex', () => {
   });
 
   it('falls back to first option (0) when selected value is filtered out', () => {
-    expect(getInitialHighlightIndex([SAMPLE_PROJECTS[0], SAMPLE_PROJECTS[3]], 'p3', false)).toBe(0);
+    expect(
+      getInitialHighlightIndex(
+        SAMPLE_PROJECTS.filter((_, i) => i === 0 || i === 3),
+        'p3',
+        false,
+      ),
+    ).toBe(0);
   });
 
   it('returns -1 when there are no options and no clear option', () => {

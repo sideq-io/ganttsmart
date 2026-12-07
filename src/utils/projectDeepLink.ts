@@ -109,8 +109,10 @@ export function resolveActiveScope(
     return { kind: 'project', id: trimmedSavedProj };
   }
 
-  if (projects.length > 0) return { kind: 'project', id: projects[0].id };
-  if (initiatives.length > 0) return { kind: 'initiative', id: initiatives[0].id };
+  const firstProject = projects[0];
+  if (firstProject) return { kind: 'project', id: firstProject.id };
+  const firstInitiative = initiatives[0];
+  if (firstInitiative) return { kind: 'initiative', id: firstInitiative.id };
   return { kind: 'workspace', id: '' };
 }
 

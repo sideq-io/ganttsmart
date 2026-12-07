@@ -24,18 +24,18 @@ const baseConfig: Config = {
   staticDir: 'dist',
 };
 
-const identify: AppDeps['identify'] = async (req) => {
+const identify: AppDeps['identify'] = (req) => {
   const who = req.headers.get('x-test-user');
-  if (who === 'alice') return { sub: 'accounts.google.com:alice', email: 'alice@bluecore.energy' };
-  if (who === 'bob') return { sub: 'accounts.google.com:bob', email: 'bob@bluecore.energy' };
-  throw new UnauthorizedError('Missing IAP assertion');
+  if (who === 'alice') return Promise.resolve({ sub: 'accounts.google.com:alice', email: 'alice@bluecore.energy' });
+  if (who === 'bob') return Promise.resolve({ sub: 'accounts.google.com:bob', email: 'bob@bluecore.energy' });
+  return Promise.reject(new UnauthorizedError('Missing IAP assertion'));
 };
 
 const oauth: LinearOAuth = {
   authorizeUrl: (state) => `https://linear.app/oauth/authorize?state=${state}`,
-  exchangeCode: async () => ({ accessToken: 'a', refreshToken: 'r', expiresAt: null }),
-  refresh: async () => ({ accessToken: 'a', refreshToken: 'r', expiresAt: null }),
-  revoke: async () => {},
+  exchangeCode: () => Promise.resolve({ accessToken: 'a', refreshToken: 'r', expiresAt: null }),
+  refresh: () => Promise.resolve({ accessToken: 'a', refreshToken: 'r', expiresAt: null }),
+  revoke: () => Promise.resolve(),
 };
 
 let tmp: string;
@@ -50,7 +50,7 @@ afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-let stdoutSpy: ReturnType<typeof vi.spyOn>;
+let stdoutSpy: { mockRestore(): void };
 beforeEach(() => {
   stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
 });
@@ -68,7 +68,7 @@ const as = (user: User = 'alice') => ({ 'x-test-user': user });
 const send = (method: string, body?: unknown, user: User = 'alice'): RequestInit => ({
   method,
   headers: { ...as(user), origin: ORIGIN, 'content-type': 'application/json' },
-  body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+  ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
 });
 
 const THANKSGIVING = { label: 'Thanksgiving', startDate: '2026-11-26' };
@@ -91,7 +91,7 @@ describe('days off: create and list', () => {
     expect(res.status).toBe(201);
     const { dayOff } = (await res.json()) as { dayOff: DayOff };
     expect(dayOff).toEqual({
-      id: expect.any(String),
+      id: expect.any(String) as string,
       label: 'Thanksgiving',
       startDate: '2026-11-26',
       endDate: '2026-11-26',
@@ -115,7 +115,7 @@ describe('days off: create and list', () => {
   it('treats a blank assigneeName as company-wide', async () => {
     const { app } = setup();
     await app.request('/api/days-off', send('POST', { ...THANKSGIVING, assigneeName: '  ' }));
-    expect((await list(app))[0].assigneeName).toBeNull();
+    expect((await list(app))[0]?.assigneeName).toBeNull();
   });
 
   it('shares the calendar across users', async () => {
@@ -156,7 +156,7 @@ describe('days off: validation', () => {
     const { app, store } = setup();
     const res = await app.request('/api/days-off', send('POST', body));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: expect.any(String) });
+    expect(await res.json()).toEqual({ error: expect.any(String) as string });
     expect(await store.listDaysOff()).toEqual([]);
   });
 
@@ -170,7 +170,7 @@ describe('days off: validation', () => {
     const store = createMemoryStore();
     for (let i = 0; i < 1000; i++) {
       await store.addDayOff('s', {
-        label: `d${i}`,
+        label: `d${String(i)}`,
         startDate: '2026-11-26',
         endDate: '2026-11-26',
         assigneeName: null,
@@ -186,7 +186,7 @@ describe('days off: validation', () => {
     const store = createMemoryStore();
     for (let i = 0; i < 999; i++) {
       await store.addDayOff('s', {
-        label: `d${i}`,
+        label: `d${String(i)}`,
         startDate: '2026-11-26',
         endDate: '2026-11-26',
         assigneeName: null,
@@ -195,7 +195,9 @@ describe('days off: validation', () => {
     const { app } = setup(store);
     const responses = await Promise.all(
       Array.from({ length: 5 }, (_, i) =>
-        app.request('/api/days-off', send('POST', { label: `Race ${i}`, startDate: '2026-11-27' })),
+        Promise.resolve(
+          app.request('/api/days-off', send('POST', { label: `Race ${String(i)}`, startDate: '2026-11-27' })),
+        ),
       ),
     );
     const statuses = responses.map((r) => r.status).sort();
@@ -261,9 +263,7 @@ describe('days off: middleware and errors', () => {
 
   it('returns a JSON 500 when the store fails', async () => {
     const store = createMemoryStore();
-    store.listDaysOff = async () => {
-      throw new Error('boom');
-    };
+    store.listDaysOff = () => Promise.reject(new Error('boom'));
     const { app } = setup(store);
     const res = await app.request('/api/days-off', { headers: as() });
     expect(res.status).toBe(500);

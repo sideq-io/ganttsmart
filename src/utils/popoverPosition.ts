@@ -83,7 +83,7 @@ export function computePopoverPosition(
       if (anchorLeft + popWidth > vpWidth - margin && anchorRight - popWidth >= margin) {
         effectiveAlign = 'end';
       }
-    } else if (align === 'end') {
+    } else {
       if (anchorRight - popWidth < margin && anchorLeft + popWidth <= vpWidth - margin) {
         effectiveAlign = 'start';
       }
@@ -138,7 +138,7 @@ export function computePopoverPosition(
   return {
     top: Math.round(top),
     left,
-    bottom: bottom !== undefined ? Math.round(bottom) : undefined,
+    ...(bottom !== undefined ? { bottom: Math.round(bottom) } : {}),
     flipped,
     actualPlacement,
   };

@@ -148,17 +148,23 @@ export default function ColumnFilterPopover({
     return null;
   }
 
+  const anchorKeyStr = typeof anchorKey === 'string' || typeof anchorKey === 'number' ? String(anchorKey) : columnKey;
+
   if (isDateColumn) {
     return (
       <DateRangeFilterPopover
         anchorRef={anchorRef}
-        anchorKey={`${anchorKey ?? columnKey}:${filters.dateFrom}:${filters.dateTo}`}
-        returnFocusRef={returnFocusRef}
+        anchorKey={`${anchorKeyStr}:${filters.dateFrom}:${filters.dateTo}`}
+        {...(returnFocusRef ? { returnFocusRef } : {})}
         onClose={onClose}
         dateFrom={filters.dateFrom}
         dateTo={filters.dateTo}
-        onApply={(dateFrom, dateTo) => onFiltersChange({ ...filters, dateFrom, dateTo })}
-        onClear={() => onFiltersChange({ ...filters, dateFrom: '', dateTo: '' })}
+        onApply={(dateFrom, dateTo) => {
+          onFiltersChange({ ...filters, dateFrom, dateTo });
+        }}
+        onClear={() => {
+          onFiltersChange({ ...filters, dateFrom: '', dateTo: '' });
+        }}
       />
     );
   }
@@ -167,13 +173,17 @@ export default function ColumnFilterPopover({
     return (
       <AssigneeFilterPopover
         anchorRef={anchorRef}
-        anchorKey={`${anchorKey ?? columnKey}:${filters.assignee}`}
-        returnFocusRef={returnFocusRef}
+        anchorKey={`${anchorKeyStr}:${filters.assignee}`}
+        {...(returnFocusRef ? { returnFocusRef } : {})}
         onClose={onClose}
         assignees={assignees}
         selected={filters.assignee}
-        onSelect={(assignee) => onFiltersChange({ ...filters, assignee })}
-        onClear={() => onFiltersChange({ ...filters, assignee: '' })}
+        onSelect={(assignee) => {
+          onFiltersChange({ ...filters, assignee });
+        }}
+        onClear={() => {
+          onFiltersChange({ ...filters, assignee: '' });
+        }}
       />
     );
   }
@@ -181,16 +191,22 @@ export default function ColumnFilterPopover({
   return (
     <StatusFilterPopover
       anchorRef={anchorRef}
-      anchorKey={`${anchorKey ?? columnKey}:${filters.status}:${filters.showCompleted}`}
-      returnFocusRef={returnFocusRef}
+      anchorKey={`${anchorKeyStr}:${filters.status}:${String(filters.showCompleted)}`}
+      {...(returnFocusRef ? { returnFocusRef } : {})}
       onClose={onClose}
       statuses={statuses}
-      statusTypeByStatus={statusTypeByStatus}
+      {...(statusTypeByStatus !== undefined ? { statusTypeByStatus } : {})}
       selectedStatus={filters.status}
       showCompleted={filters.showCompleted}
-      onSelectStatus={(status) => onFiltersChange({ ...filters, status })}
-      onToggleCompleted={() => onFiltersChange({ ...filters, showCompleted: !filters.showCompleted })}
-      onReset={() => onFiltersChange({ ...filters, status: '', showCompleted: true })}
+      onSelectStatus={(status) => {
+        onFiltersChange({ ...filters, status });
+      }}
+      onToggleCompleted={() => {
+        onFiltersChange({ ...filters, showCompleted: !filters.showCompleted });
+      }}
+      onReset={() => {
+        onFiltersChange({ ...filters, status: '', showCompleted: true });
+      }}
     />
   );
 }
@@ -230,7 +246,7 @@ function AssigneeFilterPopover({
     <AnchoredPopover
       anchorRef={anchorRef}
       anchorKey={anchorKey}
-      returnFocusRef={returnFocusRef}
+      {...(returnFocusRef ? { returnFocusRef } : {})}
       open={true}
       onClose={onClose}
       gap={6}
@@ -272,7 +288,9 @@ function AssigneeFilterPopover({
             type="text"
             aria-label="Search assignees"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 handleListboxNavigation(e, listboxRef.current);
@@ -287,6 +305,7 @@ function AssigneeFilterPopover({
       <div
         ref={listboxRef}
         role="listbox"
+        tabIndex={-1}
         aria-label="Assignees"
         onKeyDown={(e) => {
           handleListboxNavigation(e, listboxRef.current);
@@ -390,7 +409,7 @@ function StatusFilterPopover({
     <AnchoredPopover
       anchorRef={anchorRef}
       anchorKey={anchorKey}
-      returnFocusRef={returnFocusRef}
+      {...(returnFocusRef ? { returnFocusRef } : {})}
       open={true}
       onClose={onClose}
       gap={6}
@@ -426,6 +445,7 @@ function StatusFilterPopover({
       <div
         ref={listboxRef}
         role="listbox"
+        tabIndex={-1}
         aria-label="Statuses"
         onKeyDown={(e) => {
           handleListboxNavigation(e, listboxRef.current);
@@ -537,17 +557,21 @@ function DateRangeFilterPopover({
 
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)');
-    const update = () => setWideEnough(mq.matches);
+    const update = () => {
+      setWideEnough(mq.matches);
+    };
     update();
     mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
+    return () => {
+      mq.removeEventListener('change', update);
+    };
   }, []);
 
   const [draft, setDraft] = useState<DateRange | undefined>(() =>
     dateFrom || dateTo
       ? {
           from: dateFrom ? new Date(dateFrom + 'T00:00:00') : undefined,
-          to: dateTo ? new Date(dateTo + 'T00:00:00') : undefined,
+          ...(dateTo ? { to: new Date(dateTo + 'T00:00:00') } : {}),
         }
       : undefined,
   );
@@ -574,7 +598,7 @@ function DateRangeFilterPopover({
   const canApply = Boolean(draft?.from || draft?.to);
   const currentYear = new Date().getFullYear();
   const includeYear = Boolean(
-    (draft?.from && draft?.to && draft.from.getFullYear() !== draft.to.getFullYear()) ||
+    (draft?.from && draft.to && draft.from.getFullYear() !== draft.to.getFullYear()) ||
     (draft?.from && draft.from.getFullYear() !== currentYear) ||
     (draft?.to && draft.to.getFullYear() !== currentYear),
   );
@@ -590,7 +614,7 @@ function DateRangeFilterPopover({
     <AnchoredPopover
       anchorRef={anchorRef}
       anchorKey={anchorKey}
-      returnFocusRef={returnFocusRef}
+      {...(returnFocusRef ? { returnFocusRef } : {})}
       open={true}
       onClose={onClose}
       gap={6}
@@ -655,7 +679,9 @@ function DateRangeFilterPopover({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => onClose(true)}
+            onClick={() => {
+              onClose(true);
+            }}
             className="px-2.5 py-1 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-hover text-xs cursor-pointer transition-colors"
           >
             Cancel

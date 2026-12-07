@@ -60,7 +60,9 @@ function ToastItem({ toast: t, onDismiss }: { toast: ToastData; onDismiss: (id: 
   useEffect(() => {
     if (isPaused) return;
     const startedAt = Date.now();
-    const timer = setTimeout(() => onDismiss(t.id), remainingRef.current);
+    const timer = setTimeout(() => {
+      onDismiss(t.id);
+    }, remainingRef.current);
     return () => {
       clearTimeout(timer);
       remainingRef.current = Math.max(0, remainingRef.current - (Date.now() - startedAt));
@@ -72,11 +74,17 @@ function ToastItem({ toast: t, onDismiss }: { toast: ToastData; onDismiss: (id: 
       role="status"
       aria-live={t.type === 'error' ? 'assertive' : 'polite'}
       aria-atomic="true"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)}
+      onMouseEnter={() => {
+        setHovered(true);
+      }}
+      onMouseLeave={() => {
+        setHovered(false);
+      }}
+      onFocus={() => {
+        setFocused(true);
+      }}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+        if (!e.currentTarget.contains(e.relatedTarget)) {
           setFocused(false);
         }
       }}
@@ -96,7 +104,9 @@ function ToastItem({ toast: t, onDismiss }: { toast: ToastData; onDismiss: (id: 
             href={t.action.href}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={() => onDismiss(t.id)}
+            onClick={() => {
+              onDismiss(t.id);
+            }}
             className="text-[11px] font-semibold text-accent hover:text-accent/80 cursor-pointer shrink-0 whitespace-nowrap"
           >
             {t.action.label}
@@ -105,7 +115,7 @@ function ToastItem({ toast: t, onDismiss }: { toast: ToastData; onDismiss: (id: 
           <button
             type="button"
             onClick={() => {
-              t.action!.onClick?.();
+              t.action?.onClick?.();
               onDismiss(t.id);
             }}
             className="text-[11px] font-semibold text-accent hover:text-accent/80 cursor-pointer shrink-0"
@@ -115,7 +125,9 @@ function ToastItem({ toast: t, onDismiss }: { toast: ToastData; onDismiss: (id: 
         ))}
       <button
         type="button"
-        onClick={() => onDismiss(t.id)}
+        onClick={() => {
+          onDismiss(t.id);
+        }}
         aria-label="Dismiss notification"
         className="p-1 -mr-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer shrink-0 transition-colors"
       >

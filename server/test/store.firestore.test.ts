@@ -5,7 +5,7 @@ import { DaysOffLimitError } from '../src/store/types.js';
 import { runStoreContract } from './store.contract.js';
 
 // Runs only against the Firestore emulator (FIRESTORE_EMULATOR_HOST set), never a real project.
-const emulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+const emulator = Boolean(process.env['FIRESTORE_EMULATOR_HOST']);
 let db: Firestore | null = null;
 
 runStoreContract(
@@ -32,9 +32,9 @@ describe('createFirestoreStore days off collection name', () => {
       collection: (name: string) => {
         names.push(name);
         return {
-          get: async () => ({ docs: [] }),
-          add: async () => ({ id: 'new-id' }),
-          doc: () => ({ delete: async () => {} }),
+          get: () => Promise.resolve({ docs: [] }),
+          add: () => Promise.resolve({ id: 'new-id' }),
+          doc: () => ({ delete: () => Promise.resolve() }),
         };
       },
     };
@@ -56,7 +56,7 @@ describe('createFirestoreStore.addDayOff transactional maxEntries', () => {
     const seenQueries: unknown[] = [];
     const mockCol = {
       count: () => countQuery,
-      doc: () => ({ id: `doc-${++createdCount}` }),
+      doc: () => ({ id: `doc-${String(++createdCount)}` }),
     };
     const mockDb = {
       collection: (name: string) => {
@@ -65,9 +65,9 @@ describe('createFirestoreStore.addDayOff transactional maxEntries', () => {
       },
       runTransaction: async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
         const tx = {
-          get: async (query: unknown) => {
+          get: (query: unknown) => {
             seenQueries.push(query);
-            return { data: () => ({ count }) };
+            return Promise.resolve({ data: () => ({ count }) });
           },
           create: () => {
             count++;

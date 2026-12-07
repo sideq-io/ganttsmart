@@ -30,6 +30,7 @@ async function renderHook<T>(hook: () => T): Promise<{ result: HookResult<T>; un
   }
 
   await act(async () => {
+    await Promise.resolve();
     root.render(createElement(Component));
   });
 
@@ -37,6 +38,7 @@ async function renderHook<T>(hook: () => T): Promise<{ result: HookResult<T>; un
     if (!cleanups.has(unmount)) return;
     cleanups.delete(unmount);
     await act(async () => {
+      await Promise.resolve();
       root.unmount();
     });
     container.remove();
@@ -199,12 +201,13 @@ describe('useGcpAuth', () => {
     expect(result.current.linearToken).toBeNull();
 
     // connectLinear clears linearError and navigates to /api/linear/connect
-    const origLocation = window.location;
     let assignedHref = '';
     vi.stubGlobal('location', {
-      ...origLocation,
       search: window.location.search,
       href: window.location.href,
+      pathname: window.location.pathname,
+      hash: window.location.hash,
+      origin: window.location.origin,
     });
     Object.defineProperty(window.location, 'href', {
       get: () => assignedHref,
@@ -215,6 +218,7 @@ describe('useGcpAuth', () => {
     });
 
     await act(async () => {
+      await Promise.resolve();
       result.current.connectLinear();
     });
     expect(result.current.linearError).toBeNull();

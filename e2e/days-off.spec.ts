@@ -57,7 +57,7 @@ test.describe('GanttSmart GCP app', () => {
     const entries = await mockDaysOffApi(page);
 
     await page.goto('/app');
-    const barWidth = async (id: string) => (await page.locator(`[data-task-bar="${id}"]`).boundingBox())!.width;
+    const barWidth = async (id: string) => (await page.locator(`[data-task-bar="${id}"]`).boundingBox())?.width ?? 0;
     await expect(page.locator('[data-task-bar="ENG-201"]')).toBeVisible();
     await expect(page.locator('[data-day-off]')).toHaveCount(0);
     const dayWidth = 28;
@@ -91,7 +91,7 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible();
     await expect.poll(() => dueUpdates).toEqual([{ id: 'uuid-201', dueDate: isoOffsetDays(thu) }]);
     await expect.poll(() => startUpdates.map((u) => u.id)).toEqual(['uuid-202']);
-    expect(startUpdates[0].body).toContain(`start: ${isoOffsetDays(thu)}`);
+    expect(startUpdates[0]?.body).toContain(`start: ${isoOffsetDays(thu)}`);
     await expect.poll(() => barWidth('ENG-201')).toBeCloseTo(4 * dayWidth, 0); // Mon–Thu
     await expect.poll(() => barWidth('ENG-202')).toBeCloseTo(2 * dayWidth, 0); // Thu–Fri
     expect(await barWidth('ENG-203')).toBeCloseTo(2 * dayWidth, 0);
@@ -113,7 +113,7 @@ test.describe('GanttSmart GCP app', () => {
     // ENG-202 started on Thu (snapped earlier), now Nate's day off: Thu -> Fri
     await expect(page.getByText('Nate Out added: moved 1 task to the next workday')).toBeVisible();
     await expect.poll(() => startUpdates.map((u) => u.id)).toEqual(['uuid-202', 'uuid-202']);
-    expect(startUpdates[1].body).toContain(`start: ${isoOffsetDays(fri)}`);
+    expect(startUpdates[1]?.body).toContain(`start: ${isoOffsetDays(fri)}`);
     expect(dueUpdates).toEqual([{ id: 'uuid-201', dueDate: isoOffsetDays(thu) }]); // Andrew's task is untouched
     await expect.poll(() => barWidth('ENG-202')).toBeCloseTo(1 * dayWidth, 0); // Fri only
 
@@ -154,11 +154,11 @@ test.describe('GanttSmart GCP app', () => {
 
     await addDayOffViaDialog(page, { label: 'Retreat', start: isoOffsetDays(wed) });
     await expect.poll(() => dueUpdates.length).toBe(1);
-    await expect.poll(async () => (await bar.boundingBox())!.width).toBeCloseTo(4 * 28, 0);
+    await expect.poll(async () => (await bar.boundingBox())?.width ?? 0).toBeCloseTo(4 * 28, 0);
 
     await page.getByRole('button', { name: 'Undo' }).click();
     await expect(page.getByText('Undone')).toHaveCount(0); // the toast action, not Ctrl+Z, so no extra toast
-    await expect.poll(async () => (await bar.boundingBox())!.width).toBeCloseTo(3 * 28, 0);
+    await expect.poll(async () => (await bar.boundingBox())?.width ?? 0).toBeCloseTo(3 * 28, 0);
     await expect.poll(() => dueUpdates.length).toBe(2);
     expect(dueUpdates[1]).toEqual({ id: 'uuid-211', dueDate: isoOffsetDays(wed) });
 
@@ -199,12 +199,12 @@ test.describe('GanttSmart GCP app', () => {
 
     await addDayOffViaDialog(page, { label: 'Retreat', start: isoOffsetDays(wed) });
     await expect.poll(() => dueUpdates.length).toBe(1);
-    await expect.poll(async () => (await bar.boundingBox())!.width).toBeCloseTo(4 * 28, 0);
+    await expect.poll(async () => (await bar.boundingBox())?.width ?? 0).toBeCloseTo(4 * 28, 0);
 
     // Press Ctrl+Z: reverts schedule locally and persists Linear GraphQL mutation
     await page.keyboard.press('Control+z');
     await expect(page.getByText('Undone')).toBeVisible();
-    await expect.poll(async () => (await bar.boundingBox())!.width).toBeCloseTo(3 * 28, 0);
+    await expect.poll(async () => (await bar.boundingBox())?.width ?? 0).toBeCloseTo(3 * 28, 0);
     await expect.poll(() => dueUpdates.length).toBe(2);
     expect(dueUpdates[1]).toEqual({ id: 'uuid-211', dueDate: isoOffsetDays(wed) });
 
@@ -331,7 +331,9 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.getByText('3 workdays')).toHaveCount(0);
 
     // Dragging Mon–Tue two days right lands the start on the holiday, so it snaps to Thu and ends Fri
-    const box = (await bar.boundingBox())!;
+    const box = await bar.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
     const startX = box.x + box.width / 2;
     const startY = box.y + box.height / 2;
     await page.mouse.move(startX, startY);
@@ -343,7 +345,7 @@ test.describe('GanttSmart GCP app', () => {
 
     await expect.poll(() => dueUpdates).toEqual([{ id: 'uuid-231', dueDate: isoOffsetDays(mon + 4) }]);
     await expect.poll(() => startUpdates.length).toBe(1);
-    expect(startUpdates[0].body).toContain(`start: ${isoOffsetDays(mon + 3)}`);
+    expect(startUpdates[0]?.body).toContain(`start: ${isoOffsetDays(mon + 3)}`);
 
     expect(errors).toEqual([]);
   });
@@ -351,7 +353,7 @@ test.describe('GanttSmart GCP app', () => {
   test('shares the days off calendar through the server API', async ({ request, baseURL }) => {
     const origin = baseURL ?? 'http://127.0.0.1:4173';
     const headers = { origin, 'content-type': 'application/json' };
-    const label = `e2e-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const label = `e2e-${String(Date.now())}-${Math.random().toString(36).slice(2)}`;
 
     const created = await request.post('/api/days-off', {
       headers,
@@ -388,7 +390,7 @@ test.describe('GanttSmart GCP app', () => {
   test('keeps the previous /api/non-work-days path working as an alias', async ({ request, baseURL }) => {
     const origin = baseURL ?? 'http://127.0.0.1:4173';
     const headers = { origin, 'content-type': 'application/json' };
-    const label = `e2e-legacy-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const label = `e2e-legacy-${String(Date.now())}-${Math.random().toString(36).slice(2)}`;
 
     const created = await request.post('/api/non-work-days', {
       headers,

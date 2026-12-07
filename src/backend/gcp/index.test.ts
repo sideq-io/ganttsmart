@@ -28,7 +28,7 @@ describe('gcp backend', () => {
 
     expect(LINEAR_REQUEST_TIMEOUT_MS).toBe(30_000);
     expect(timeoutSpy).toHaveBeenCalledWith(30_000);
-    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(init.signal).toBeInstanceOf(AbortSignal);
     expect(init.signal?.aborted).toBe(false);
   });
@@ -40,27 +40,29 @@ describe('gcp backend', () => {
     // 1. Native AbortSignal.any path
     const caller = new AbortController();
     await backend.linearRequest('tok', { query: '{ viewer { id } }' }, { signal: caller.signal });
-    const signal1 = (fetchMock.mock.calls[0][1] as RequestInit).signal!;
-    expect(signal1.aborted).toBe(false);
+    const signal1 = (fetchMock.mock.calls[0]?.[1] as RequestInit).signal;
+    expect(signal1?.aborted).toBe(false);
     caller.abort();
-    expect(signal1.aborted).toBe(true);
+    expect(signal1?.aborted).toBe(true);
 
     // 2. Fallback path when AbortSignal.any is unavailable
     fetchMock.mockClear();
-    const origAny = AbortSignal.any;
+    const origAnyDesc = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
     Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true });
     try {
       const caller2 = new AbortController();
-      fetchMock.mockImplementationOnce(async (_url, init) => {
+      fetchMock.mockImplementationOnce((_url, init) => {
         expect(init?.signal?.aborted).toBe(false);
         caller2.abort(new DOMException('Cancelled', 'AbortError'));
         expect(init?.signal?.aborted).toBe(true);
-        return new Response('{}', { status: 200 });
+        return Promise.resolve(new Response('{}', { status: 200 }));
       });
       await backend.linearRequest('tok', { query: '{ viewer { id } }' }, { signal: caller2.signal });
       expect(fetchMock).toHaveBeenCalledTimes(1);
     } finally {
-      Object.defineProperty(AbortSignal, 'any', { value: origAny, configurable: true });
+      if (origAnyDesc) {
+        Object.defineProperty(AbortSignal, 'any', origAnyDesc);
+      }
     }
   });
 });

@@ -7,12 +7,16 @@ import { sortDaysOff } from '@/utils/daysOff';
 function sameDaysOff(a: readonly DayOff[], b: readonly DayOff[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
+    const ai = a[i];
+    const bi = b[i];
     if (
-      a[i].id !== b[i].id ||
-      a[i].label !== b[i].label ||
-      a[i].startDate !== b[i].startDate ||
-      a[i].endDate !== b[i].endDate ||
-      a[i].assigneeName !== b[i].assigneeName
+      !ai ||
+      !bi ||
+      ai.id !== bi.id ||
+      ai.label !== bi.label ||
+      ai.startDate !== bi.startDate ||
+      ai.endDate !== bi.endDate ||
+      ai.assigneeName !== bi.assigneeName
     ) {
       return false;
     }

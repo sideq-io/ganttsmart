@@ -34,12 +34,12 @@ test.describe('GanttSmart GCP app', () => {
     });
 
     const issue = (n: number, start: number, due: number) => ({
-      id: `uuid-hop-${n}`,
-      identifier: `HOP-${n}`,
-      title: `Hop task ${n}`,
+      id: `uuid-hop-${String(n)}`,
+      identifier: `HOP-${String(n)}`,
+      title: `Hop task ${String(n)}`,
       description: `${startTagOffsetDays(start)}\nDetails`,
       dueDate: isoOffsetDays(due),
-      url: `https://linear.app/bluecoreenergy/issue/HOP-${n}`,
+      url: `https://linear.app/bluecoreenergy/issue/HOP-${String(n)}`,
       priority: 3,
       state: { name: 'Todo', type: 'unstarted' },
       createdAt: '2026-01-01T00:00:00Z',
@@ -138,17 +138,22 @@ test.describe('GanttSmart GCP app', () => {
     await expect(exportTarget.locator('svg circle[data-arrow-junction]')).toHaveCount(0);
 
     // Obstacle avoidance: HOP-2 -> HOP-3 picks a vertical column clear of HOP-1's bar
-    const chartBox = (await page.getByTestId('gantt-chart-body').boundingBox())!;
-    const hop1BarBox = (await page.locator('[data-task-bar="HOP-1"]').boundingBox())!;
+    const chartBox = await page.getByTestId('gantt-chart-body').boundingBox();
+    const hop1BarBox = await page.locator('[data-task-bar="HOP-1"]').boundingBox();
+    expect(chartBox).not.toBeNull();
+    expect(hop1BarBox).not.toBeNull();
+    if (!chartBox || !hop1BarBox) return;
     const hop1Right = hop1BarBox.x + hop1BarBox.width - chartBox.x;
-    const arrow2D = (await arrow2.getAttribute('d'))!;
+    const arrow2D = (await arrow2.getAttribute('d')) ?? '';
     const arrow2VMatch = arrow2D.match(/V\s+([-\d.]+)/);
     expect(arrow2VMatch).not.toBeNull();
-    const arrow2TurnX = Number(arrow2D.match(/Q\s+([-\d.]+)\s/)![1]);
+    const arrow2TurnMatch = arrow2D.match(/Q\s+([-\d.]+)\s/);
+    expect(arrow2TurnMatch).not.toBeNull();
+    const arrow2TurnX = Number(arrow2TurnMatch?.[1]);
     expect(arrow2TurnX).toBeGreaterThan(hop1Right);
 
     // Click hit target follows the same path as the visual stem
-    const arrow1D = (await arrow1.getAttribute('d'))!;
+    const arrow1D = (await arrow1.getAttribute('d')) ?? '';
     await expect(exportTarget.locator('svg path[data-arrow-hit-target="HOP-1->HOP-4"]')).toHaveAttribute('d', arrow1D);
 
     expect(errors).toEqual([]);
@@ -393,8 +398,8 @@ test.describe('GanttSmart GCP app', () => {
 
       if (query.includes('issueUpdate')) {
         stateUpdates.push({
-          id: String(payload?.variables?.id ?? ''),
-          stateId: String(payload?.variables?.stateId ?? ''),
+          id: payload?.variables?.id ?? '',
+          stateId: payload?.variables?.stateId ?? '',
         });
         await route.fulfill({
           status: 200,
@@ -492,9 +497,10 @@ test.describe('GanttSmart GCP app', () => {
     const ctrlBar = page.locator('[data-task-bar="CTRL-42"]');
     const ctrlBarBox = await ctrlBar.boundingBox();
     expect(ctrlBarBox).not.toBeNull();
-    await page.mouse.move(ctrlBarBox!.x + ctrlBarBox!.width / 2, ctrlBarBox!.y + ctrlBarBox!.height / 2);
+    if (!ctrlBarBox) return;
+    await page.mouse.move(ctrlBarBox.x + ctrlBarBox.width / 2, ctrlBarBox.y + ctrlBarBox.height / 2);
     await page.mouse.down();
-    await page.mouse.move(ctrlBarBox!.x + ctrlBarBox!.width / 2 + 12, ctrlBarBox!.y - 30);
+    await page.mouse.move(ctrlBarBox.x + ctrlBarBox.width / 2 + 12, ctrlBarBox.y - 30);
     await page.mouse.up();
     await page.getByRole('button', { name: 'Editing external' }).click();
     await expect(page.getByRole('button', { name: 'Edit external' })).toBeVisible();
@@ -542,7 +548,7 @@ test.describe('GanttSmart GCP app', () => {
     await page.locator('[data-collapse-toggle="ENG-201"]').click();
 
     await expect(rows).toHaveCount(6);
-    const order = () => rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.taskId));
+    const order = () => rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset['taskId']));
     await expect.poll(order).toEqual(['ENG-220', 'ENG-200', 'ENG-201', 'ENG-203', 'ENG-202', 'ENG-210']);
     await expect(page.locator('tr[data-task-id="ENG-200"]')).toHaveAttribute('data-task-depth', '0');
     await expect(page.locator('tr[data-task-id="ENG-201"]')).toHaveAttribute('data-task-depth', '1');
@@ -552,10 +558,13 @@ test.describe('GanttSmart GCP app', () => {
 
     // Each level is indented further to the right in the task column
     // Measured on the tree gutter, the first thing rendered inside the indented container
-    const idX = async (id: string) =>
-      (await page
+    const idX = async (id: string) => {
+      const box = await page
         .locator(`tr[data-task-id="${id}"] td[data-column-key="task"] [data-task-indent] > :first-child`)
-        .boundingBox())!.x;
+        .boundingBox();
+      if (!box) throw new Error(`Missing box for ${id}`);
+      return box.x;
+    };
     const [x200, x201, x203, x202, x210] = [
       await idX('ENG-200'),
       await idX('ENG-201'),
@@ -650,14 +659,19 @@ test.describe('GanttSmart GCP app', () => {
     await expect(arrow('ENG-201', 'ENG-210')).toHaveCount(0);
 
     // The rolled-up arrow leaves the parent bar's right edge and its arrowhead tip stops 3px short of the target bar's left edge
-    const chartBox = (await page.getByTestId('gantt-chart-body').boundingBox())!;
-    const parentBox = (await page.locator('[data-task-bar="ENG-200"]').boundingBox())!;
-    const targetBox = (await page.locator('[data-task-bar="ENG-210"]').boundingBox())!;
-    const coords = (await arrow('ENG-200', 'ENG-210').getAttribute('d'))!.match(/-?[\d.]+/g)!.map(Number);
+    const chartBox = await page.getByTestId('gantt-chart-body').boundingBox();
+    const parentBox = await page.locator('[data-task-bar="ENG-200"]').boundingBox();
+    const targetBox = await page.locator('[data-task-bar="ENG-210"]').boundingBox();
+    expect(chartBox).not.toBeNull();
+    expect(parentBox).not.toBeNull();
+    expect(targetBox).not.toBeNull();
+    if (!chartBox || !parentBox || !targetBox) return;
+    const coords = ((await arrow('ENG-200', 'ENG-210').getAttribute('d')) ?? '').match(/-?[\d.]+/g)?.map(Number) ?? [];
     const [startX, startY] = coords;
-    const headCoords = (await page.locator('svg path[data-arrow-head="ENG-200->ENG-210"]').getAttribute('d'))!
-      .match(/-?[\d.]+/g)!
-      .map(Number);
+    const headCoords =
+      ((await page.locator('svg path[data-arrow-head="ENG-200->ENG-210"]').getAttribute('d')) ?? '')
+        .match(/-?[\d.]+/g)
+        ?.map(Number) ?? [];
     const headTipX = headCoords[2];
     const endY = headCoords[3];
     expect(startX).toBeCloseTo(parentBox.x + parentBox.width - chartBox.x, 0);
@@ -738,7 +752,7 @@ test.describe('GanttSmart GCP app', () => {
     await page.locator('[data-collapse-toggle="ENG-201"]').click();
 
     const rows = page.locator('tr[data-task-id]');
-    const order = () => rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.taskId));
+    const order = () => rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset['taskId']));
     await expect.poll(order).toEqual(['ENG-220', 'ENG-200', 'ENG-201', 'ENG-203', 'ENG-202', 'ENG-210']);
 
     // A parent moves as a block with its whole subtree, stepping over its own sub-issues
@@ -794,12 +808,12 @@ test.describe('GanttSmart GCP app', () => {
       state: { name: string; type: string } = { name: 'Todo', type: 'unstarted' },
       completedAt: string | null = null,
     ) => ({
-      id: `uuid-dot-${n}`,
-      identifier: `DOT-${n}`,
-      title: `Dot task ${n}`,
+      id: `uuid-dot-${String(n)}`,
+      identifier: `DOT-${String(n)}`,
+      title: `Dot task ${String(n)}`,
       description: `${startTagOffsetDays(start)}\nDetails`,
       dueDate: isoOffsetDays(due),
-      url: `https://linear.app/bluecoreenergy/issue/DOT-${n}`,
+      url: `https://linear.app/bluecoreenergy/issue/DOT-${String(n)}`,
       priority: 3,
       state,
       createdAt: '2026-01-01T00:00:00Z',
@@ -884,8 +898,8 @@ test.describe('GanttSmart GCP app', () => {
 
       if (query.includes('issueRelationCreate')) {
         relationCreates.push({
-          issueId: String(payload?.variables?.issueId ?? ''),
-          relatedIssueId: String(payload?.variables?.relatedIssueId ?? ''),
+          issueId: payload?.variables?.issueId ?? '',
+          relatedIssueId: payload?.variables?.relatedIssueId ?? '',
         });
         await respond({ issueRelationCreate: { success: true } });
         return;
@@ -913,8 +927,9 @@ test.describe('GanttSmart GCP app', () => {
     await expect(dot1Blocks).toHaveCSS('opacity', '1');
 
     const dragDotToBar = async (dotSelector: string, barSelector: string) => {
-      const dotBox = (await page.locator(dotSelector).boundingBox())!;
-      const barBox = (await page.locator(barSelector).boundingBox())!;
+      const dotBox = await page.locator(dotSelector).boundingBox();
+      const barBox = await page.locator(barSelector).boundingBox();
+      if (!dotBox || !barBox) throw new Error('Missing dot/bar box');
       await page.mouse.move(dotBox.x + dotBox.width / 2, dotBox.y + dotBox.height / 2);
       await page.mouse.down();
       await page.mouse.move(barBox.x + barBox.width / 2, barBox.y + barBox.height / 2, { steps: 5 });
@@ -947,13 +962,19 @@ test.describe('GanttSmart GCP app', () => {
 
     // DOT-3 now has outgoing blocks -> its floating label stays clear of the blocks dot even after hover
     await dot3Row.hover();
-    const dot3LabelBox = (await dot3Label.boundingBox())!;
-    const dot3CircleBox = (await dot3Circle.boundingBox())!;
+    const dot3LabelBox = await dot3Label.boundingBox();
+    const dot3CircleBox = await dot3Circle.boundingBox();
+    expect(dot3LabelBox).not.toBeNull();
+    expect(dot3CircleBox).not.toBeNull();
+    if (!dot3LabelBox || !dot3CircleBox) return;
     expect(dot3LabelBox.x).toBeGreaterThanOrEqual(dot3CircleBox.x + dot3CircleBox.width);
 
     // Dragging from DOT-2's right dot over DOT-1 and pressing Escape cancels cleanly without creating a relation
-    const dot2BlocksBox = (await page.locator('[data-task-id="DOT-2"] [data-connect-dot="blocks"]').boundingBox())!;
-    const dot1BarBox = (await page.locator('[data-task-bar="DOT-1"]').boundingBox())!;
+    const dot2BlocksBox = await page.locator('[data-task-id="DOT-2"] [data-connect-dot="blocks"]').boundingBox();
+    const dot1BarBox = await page.locator('[data-task-bar="DOT-1"]').boundingBox();
+    expect(dot2BlocksBox).not.toBeNull();
+    expect(dot1BarBox).not.toBeNull();
+    if (!dot2BlocksBox || !dot1BarBox) return;
     await page.mouse.move(dot2BlocksBox.x + dot2BlocksBox.width / 2, dot2BlocksBox.y + 2);
     await page.mouse.down();
     await page.mouse.move(dot1BarBox.x + dot1BarBox.width / 2, dot1BarBox.y + dot1BarBox.height / 2, { steps: 5 });
@@ -1146,8 +1167,8 @@ test.describe('GanttSmart GCP app', () => {
 
       if (query.includes('issueRelationCreate')) {
         relationCreates.push({
-          issueId: String(payload?.variables?.issueId ?? ''),
-          relatedIssueId: String(payload?.variables?.relatedIssueId ?? ''),
+          issueId: payload?.variables?.issueId ?? '',
+          relatedIssueId: payload?.variables?.relatedIssueId ?? '',
         });
         await respond({ issueRelationCreate: { success: true } });
         return;
@@ -1162,8 +1183,11 @@ test.describe('GanttSmart GCP app', () => {
     await expect(summaryBar).toBeVisible();
 
     const commDot = page.locator('[data-task-id="COMM-1"] [data-connect-dot="blocks"]');
-    const dotBox = (await commDot.boundingBox())!;
-    const summaryBox = (await summaryBar.boundingBox())!;
+    const dotBox = await commDot.boundingBox();
+    const summaryBox = await summaryBar.boundingBox();
+    expect(dotBox).not.toBeNull();
+    expect(summaryBox).not.toBeNull();
+    if (!dotBox || !summaryBox) return;
 
     await page.mouse.move(dotBox.x + dotBox.width / 2, dotBox.y + dotBox.height / 2);
     await page.mouse.down();

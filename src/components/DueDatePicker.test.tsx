@@ -21,6 +21,7 @@ describe('DueDatePicker', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -33,7 +34,8 @@ describe('DueDatePicker', () => {
     const onChange = vi.fn();
 
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <DueDatePicker
           taskId="ENG-20"
           value="2026-07-15"
@@ -48,8 +50,9 @@ describe('DueDatePicker', () => {
       );
     });
 
-    const trigger = container!.querySelector<HTMLButtonElement>('button[data-due-cell="ENG-20"]')!;
+    const trigger = container?.querySelector<HTMLButtonElement>('button[data-due-cell="ENG-20"]');
     expect(trigger).not.toBeNull();
+    if (!trigger) return;
     expect(trigger.style.color).toBe('rgb(239, 68, 68)');
     expect(trigger.getAttribute('title')).toBeNull();
 
@@ -60,13 +63,17 @@ describe('DueDatePicker', () => {
 
     const popover = document.body.querySelector<HTMLElement>('[data-popover="due-date"][data-popover-task="ENG-20"]');
     expect(popover).not.toBeNull();
+    if (!popover) return;
 
-    const dayButtons = Array.from(popover!.querySelectorAll<HTMLButtonElement>('button'));
-    expect(dayButtons.find((b) => b.textContent?.trim() === '5')?.disabled).toBe(true);
-    const day18 = dayButtons.find((b) => b.textContent?.trim() === '18')!;
+    const dayButtons = Array.from(popover.querySelectorAll<HTMLButtonElement>('button'));
+    expect(dayButtons.find((b) => b.textContent.trim() === '5')?.disabled).toBe(true);
+    const day18 = dayButtons.find((b) => b.textContent.trim() === '18');
+    expect(day18).toBeDefined();
+    if (!day18) return;
     expect(day18.disabled).toBe(false);
 
     await act(async () => {
+      await Promise.resolve();
       day18.click();
     });
     expect(onChange).toHaveBeenCalledWith('2026-07-18');

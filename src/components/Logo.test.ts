@@ -54,8 +54,13 @@ describe('Logo component and Gantt mark geometry', () => {
 
     // 2. The bars must form a descending staircase (Gantt schedule timeline: x0 < x1 < x2)
     for (let i = 1; i < bars.length; i++) {
-      expect(bars[i].x).toBeGreaterThan(bars[i - 1].x);
-      expect(bars[i].y).toBeGreaterThan(bars[i - 1].y);
+      const cur = bars[i];
+      const prev = bars[i - 1];
+      expect(cur).toBeDefined();
+      expect(prev).toBeDefined();
+      if (!cur || !prev) continue;
+      expect(cur.x).toBeGreaterThan(prev.x);
+      expect(cur.y).toBeGreaterThan(prev.y);
     }
 
     // 3. Bars should have rounded corners, positive height/width, and white fill
@@ -129,9 +134,10 @@ describe('public/favicon.svg asset', () => {
     expect(allRects.length).toBe(4);
 
     const tileRect = allRects[0];
-    expect(tileRect.width).toBe(24);
-    expect(tileRect.height).toBe(24);
-    expect(tileRect.fill).toBe('#5e6ad2');
+    expect(tileRect).toBeDefined();
+    expect(tileRect?.width).toBe(24);
+    expect(tileRect?.height).toBe(24);
+    expect(tileRect?.fill).toBe('#5e6ad2');
 
     // Extract the 3 bars from favicon and from LogoIcon
     const faviconBars = allRects.slice(1);

@@ -152,8 +152,9 @@ test.describe('GanttSmart GCP app', () => {
 
     const box = await bar.boundingBox();
     expect(box).not.toBeNull();
-    const startX = box!.x + box!.width / 2;
-    const startY = box!.y + box!.height / 2;
+    if (!box) return;
+    const startX = box.x + box.width / 2;
+    const startY = box.y + box.height / 2;
 
     // Move Mon->Fri task (5 workdays) 2 days right (DEFAULT_DAY_WIDTH = 28 -> 56px) -> Wed->Tue
     await page.mouse.move(startX, startY);
@@ -167,7 +168,7 @@ test.describe('GanttSmart GCP app', () => {
     expect(dueUpdates[0]).toBe(isoOffsetDays(tueNextOffset));
     // Both dates land in one schedule comment written atomically; the description is untouched
     expect(schedule.state.comments).toHaveLength(1);
-    expect(schedule.state.comments[0].body).toBe(
+    expect(schedule.state.comments[0]?.body).toBe(
       `**GanttSmart Schedule**\nstart: ${isoOffsetDays(wedOffset)}\nend: ${isoOffsetDays(tueNextOffset)}`,
     );
     expect(descUpdates).toEqual([]);
@@ -339,8 +340,11 @@ test.describe('GanttSmart GCP app', () => {
 
     // 1. Background drag pans the timeline horizontally (click empty area to the right of ENG-101's bar, inside viewport)
     const bgCell = page.locator('tr[data-task-id="ENG-101"] [data-timeline-background]').first();
-    const bgBox = (await bgCell.boundingBox())!;
-    const b1Init = (await bar1.boundingBox())!;
+    const bgBox = await bgCell.boundingBox();
+    const b1Init = await bar1.boundingBox();
+    expect(bgBox).not.toBeNull();
+    expect(b1Init).not.toBeNull();
+    if (!bgBox || !b1Init) return;
     const panStartX = Math.min(b1Init.x + b1Init.width + 220, 1180);
     const panY = bgBox.y + bgBox.height / 2;
 
@@ -354,7 +358,9 @@ test.describe('GanttSmart GCP app', () => {
 
     // 2. Ctrl+wheel zooms anchored under the pointer (pick a visible point inside ENG-102)
     const bar2 = page.locator('[data-task-bar="ENG-102"]');
-    const bar2Before = (await bar2.boundingBox())!;
+    const bar2Before = await bar2.boundingBox();
+    expect(bar2Before).not.toBeNull();
+    if (!bar2Before) return;
     const anchorX = Math.min(Math.max(bar2Before.x + 80, 680), 1180);
     const anchorY = bar2Before.y + bar2Before.height / 2;
     const ratioBefore = (anchorX - bar2Before.x) / bar2Before.width;
@@ -364,7 +370,9 @@ test.describe('GanttSmart GCP app', () => {
     await page.mouse.wheel(0, -180);
     await page.keyboard.up('Control');
 
-    const bar2AfterZoomIn = (await bar2.boundingBox())!;
+    const bar2AfterZoomIn = await bar2.boundingBox();
+    expect(bar2AfterZoomIn).not.toBeNull();
+    if (!bar2AfterZoomIn) return;
     expect(bar2AfterZoomIn.width).toBeGreaterThan(bar2Before.width * 1.15);
     // The same fractional point inside ENG-102 stays right under the pointer
     const ratioAfter = (anchorX - bar2AfterZoomIn.x) / bar2AfterZoomIn.width;
@@ -394,10 +402,13 @@ test.describe('GanttSmart GCP app', () => {
     await expect(topHeaderRow).toContainText(/^\s*\d{4}(\s*\d{4})*\s*$/);
 
     // At minimum zoom, the floating narrow-bar label sits clear of the 20px-floor bar
-    const minZoomBar1 = (await bar1.boundingBox())!;
+    const minZoomBar1 = await bar1.boundingBox();
     const minZoomLabel = page.locator('tr[data-task-id="ENG-101"] td:last-child > div > span.pointer-events-none');
     await expect(minZoomLabel).toBeVisible();
-    const minZoomLabelBox = (await minZoomLabel.boundingBox())!;
+    const minZoomLabelBox = await minZoomLabel.boundingBox();
+    expect(minZoomBar1).not.toBeNull();
+    expect(minZoomLabelBox).not.toBeNull();
+    if (!minZoomBar1 || !minZoomLabelBox) return;
     expect(minZoomLabelBox.x).toBeGreaterThanOrEqual(minZoomBar1.x + minZoomBar1.width);
 
     // Zoom back in with '+' keyboard shortcut to return from quarter/month scale to day scale
@@ -411,7 +422,9 @@ test.describe('GanttSmart GCP app', () => {
       el.scrollLeft = 0;
     });
     const taskCell = page.locator('tr[data-task-id="ENG-101"] td[data-column-key="task"]');
-    const taskBox = (await taskCell.boundingBox())!;
+    const taskBox = await taskCell.boundingBox();
+    expect(taskBox).not.toBeNull();
+    if (!taskBox) return;
     await page.mouse.move(taskBox.x + 80, taskBox.y + taskBox.height / 2);
     await page.keyboard.down('Control');
     await page.mouse.wheel(0, -180);
@@ -427,7 +440,9 @@ test.describe('GanttSmart GCP app', () => {
     await page.mouse.wheel(0, -240);
     await page.keyboard.up('Control');
     const firstHeader = page.locator('#gantt-export-target thead th').first();
-    const hBox = (await firstHeader.boundingBox())!;
+    const hBox = await firstHeader.boundingBox();
+    expect(hBox).not.toBeNull();
+    if (!hBox) return;
     await page.mouse.move(hBox.x + hBox.width - 2, hBox.y + hBox.height / 2);
     await page.mouse.down();
     await page.mouse.move(hBox.x + hBox.width + 20, hBox.y + hBox.height / 2, { steps: 4 });
@@ -441,7 +456,9 @@ test.describe('GanttSmart GCP app', () => {
     await scroller.evaluate((el) => {
       el.scrollLeft = 0;
     });
-    const b1 = (await bar1.boundingBox())!;
+    const b1 = await bar1.boundingBox();
+    expect(b1).not.toBeNull();
+    if (!b1) return;
     const scrollBeforeBarDrag = await scroller.evaluate((el) => el.scrollLeft);
     await page.mouse.move(b1.x + b1.width / 2, b1.y + b1.height / 2);
     await page.mouse.down();
@@ -457,8 +474,9 @@ test.describe('GanttSmart GCP app', () => {
     await expect(depArrow).toBeVisible();
 
     const initialDiff = await page.evaluate(() => {
-      const container = document.getElementById('gantt-export-target')!;
-      const table = container.querySelector('table')!;
+      const container = document.getElementById('gantt-export-target');
+      const table = container?.querySelector('table');
+      if (!container || !table) throw new Error('Missing chart container/table');
       return Math.abs(container.scrollWidth - Math.max(table.offsetWidth, container.clientWidth));
     });
     expect(initialDiff).toBeLessThanOrEqual(2);
@@ -480,8 +498,9 @@ test.describe('GanttSmart GCP app', () => {
     await expect
       .poll(async () => {
         return await page.evaluate(() => {
-          const container = document.getElementById('gantt-export-target')!;
-          const table = container.querySelector('table')!;
+          const container = document.getElementById('gantt-export-target');
+          const table = container?.querySelector('table');
+          if (!container || !table) return Infinity;
           return Math.abs(container.scrollWidth - Math.max(table.offsetWidth, container.clientWidth));
         });
       })
@@ -501,8 +520,9 @@ test.describe('GanttSmart GCP app', () => {
     await expect
       .poll(async () => {
         return await page.evaluate(() => {
-          const container = document.getElementById('gantt-export-target')!;
-          const table = container.querySelector('table')!;
+          const container = document.getElementById('gantt-export-target');
+          const table = container?.querySelector('table');
+          if (!container || !table) return Infinity;
           return Math.abs(container.scrollWidth - Math.max(table.offsetWidth, container.clientWidth));
         });
       })
@@ -515,8 +535,9 @@ test.describe('GanttSmart GCP app', () => {
       el.scrollLeft = el.scrollWidth;
     });
     const rightEdgeState = await page.evaluate(() => {
-      const container = document.getElementById('gantt-export-target')!;
-      const table = container.querySelector('table')!;
+      const container = document.getElementById('gantt-export-target');
+      const table = container?.querySelector('table');
+      if (!container || !table) throw new Error('Missing chart container/table');
       const containerRect = container.getBoundingClientRect();
       const tableRect = table.getBoundingClientRect();
       // Table's right edge should be at or within 2px of container's right edge (no empty space to the right)
@@ -691,12 +712,17 @@ test.describe('GanttSmart GCP app', () => {
     /** Geometry of the nav row against the day grid it must not sit inside */
     const layout = async () =>
       popover.evaluate((pop) => {
-        const days = [...pop.querySelectorAll('button')].filter((b) => /^\d+$/.test(b.textContent?.trim() ?? ''));
-        const firstDay = days[0].getBoundingClientRect();
+        const days = [...pop.querySelectorAll('button')].filter((b) => /^\d+$/.test(b.textContent.trim()));
+        const firstDayBtn = days[0];
+        if (!firstDayBtn) throw new Error('Missing day button');
+        const firstDay = firstDayBtn.getBoundingClientRect();
         const box = (el: Element) => el.getBoundingClientRect();
         const navButtons = [...pop.querySelectorAll('button')].filter((b) =>
           /previous|next/i.test(b.getAttribute('aria-label') ?? ''),
         );
+        const prevBtn = navButtons[0];
+        const nextBtn = navButtons[1];
+        if (!prevBtn || !nextBtn) throw new Error('Missing nav buttons');
         return {
           popLeft: box(pop).left,
           popRight: box(pop).right,
@@ -704,8 +730,8 @@ test.describe('GanttSmart GCP app', () => {
           gridTop: firstDay.top,
           gridLeft: firstDay.left,
           navBottom: Math.max(...navButtons.map((b) => box(b).bottom)),
-          prevRight: box(navButtons[0]).right,
-          nextLeft: box(navButtons[1]).left,
+          prevRight: box(prevBtn).right,
+          nextLeft: box(nextBtn).left,
         };
       });
 
@@ -724,7 +750,7 @@ test.describe('GanttSmart GCP app', () => {
       .locator('div')
       .filter({ hasText: /^[A-Z][a-z]+ \d{4}$/ })
       .first();
-    const firstCaption = (await caption.textContent())!.trim();
+    const firstCaption = ((await caption.textContent()) ?? '').trim();
     await next.click();
     await expect(caption).not.toHaveText(firstCaption);
     await prev.click();
@@ -771,8 +797,9 @@ test.describe('GanttSmart GCP app', () => {
     const cellBox = await todayCell.boundingBox();
     expect(headerBox).not.toBeNull();
     expect(cellBox).not.toBeNull();
-    expect(Math.abs(headerBox!.x - cellBox!.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(headerBox!.width - cellBox!.width)).toBeLessThanOrEqual(1);
+    if (!headerBox || !cellBox) return;
+    expect(Math.abs(headerBox.x - cellBox.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(headerBox.width - cellBox.width)).toBeLessThanOrEqual(1);
 
     // 2. Zoom out to week scale: column highlight disappears, thin line appears
     for (let i = 0; i < 5; i++) {

@@ -60,10 +60,8 @@ export function useTheme() {
     const root = document.documentElement;
     root.classList.remove('light', 'dark');
     root.classList.add(resolved);
-    if (typeof document.querySelector === 'function') {
-      const meta = document.querySelector('meta[name="theme-color"]');
-      meta?.setAttribute('content', resolved === 'light' ? '#f7f8fa' : '#08090a');
-    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    meta?.setAttribute('content', resolved === 'light' ? '#f7f8fa' : '#08090a');
   }, [resolved]);
 
   // Listen for live OS color scheme changes while preference is 'system'
@@ -77,7 +75,9 @@ export function useTheme() {
       setSystemTheme(e.matches ? 'dark' : 'light');
     };
     mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
+    return () => {
+      mq.removeEventListener('change', handler);
+    };
   }, [theme]);
 
   return { theme, resolved, setTheme };

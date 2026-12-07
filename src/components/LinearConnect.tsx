@@ -4,7 +4,7 @@ interface Props {
   userEmail: string;
   /** Why the last connection attempt failed, if it did. */
   error?: string | null;
-  onConnect: () => void | Promise<void>;
+  onConnect: () => unknown;
   onSignOut: () => void;
 }
 
@@ -20,7 +20,9 @@ export default function LinearConnect({ userEmail, error, onConnect, onSignOut }
       if (e.persisted) setConnecting(false);
     };
     window.addEventListener('pageshow', handlePageShow);
-    return () => window.removeEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+    };
   }, []);
 
   const handleConnect = () => {
@@ -28,8 +30,8 @@ export default function LinearConnect({ userEmail, error, onConnect, onSignOut }
     setConnecting(true);
     try {
       const result = onConnect();
-      if (result && typeof (result as Promise<void>).catch === 'function') {
-        void (result as Promise<void>).catch(() => {
+      if (result instanceof Promise) {
+        void result.catch(() => {
           setConnecting(false);
         });
       }

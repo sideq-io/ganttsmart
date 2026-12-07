@@ -137,11 +137,11 @@ describe('redactUrl and redactSensitive', () => {
     });
 
     const entry = out.entries()[0];
-    expect(entry.message).toBe('Failed with Bearer [REDACTED]');
-    expect(entry.accessToken).toBe('[REDACTED]');
-    expect(entry.refreshToken).toBe('[REDACTED]');
-    expect(entry.password).toBe('[REDACTED]');
-    expect(entry.clientSecret).toBe('[REDACTED]');
+    expect(entry?.['message']).toBe('Failed with Bearer [REDACTED]');
+    expect(entry?.['accessToken']).toBe('[REDACTED]');
+    expect(entry?.['refreshToken']).toBe('[REDACTED]');
+    expect(entry?.['password']).toBe('[REDACTED]');
+    expect(entry?.['clientSecret']).toBe('[REDACTED]');
     expect(JSON.stringify(entry)).not.toContain('secret-tok-999');
     expect(JSON.stringify(entry)).not.toContain('secret1');
     expect(JSON.stringify(entry)).not.toContain('c1');
@@ -154,7 +154,7 @@ describe('redactUrl and redactSensitive', () => {
   it('handles Date, Error, and circular objects in fields without crashing', () => {
     const out = captureStdout();
     const circular: Record<string, unknown> = { name: 'test' };
-    circular.self = circular;
+    circular['self'] = circular;
 
     const date = new Date('2026-01-01T00:00:00.000Z');
     const innerError = new Error('nested failure: Bearer token123');
@@ -166,11 +166,11 @@ describe('redactUrl and redactSensitive', () => {
     });
 
     const entry = out.entries()[0];
-    expect(entry.timestamp).toBe('2026-01-01T00:00:00.000Z');
-    expect(entry.cause).toEqual({
+    expect(entry?.['timestamp']).toBe('2026-01-01T00:00:00.000Z');
+    expect(entry?.['cause']).toEqual({
       name: 'Error',
       message: 'nested failure: Bearer [REDACTED]',
     });
-    expect((entry.circular as Record<string, unknown>).self).toBe('[Circular]');
+    expect((entry?.['circular'] as Record<string, unknown>)['self']).toBe('[Circular]');
   });
 });

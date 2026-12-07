@@ -59,7 +59,7 @@ async function failure(res: Response): Promise<Error> {
   } catch {
     // Not JSON: fall back to the status below
   }
-  return new Error(`Request failed (HTTP ${res.status})`);
+  return new Error(`Request failed (HTTP ${String(res.status)})`);
 }
 
 /** GET and parse JSON; throws on any non-2xx response. */
@@ -92,7 +92,7 @@ export async function postJson(path: string, body?: unknown): Promise<void> {
   const res = await apiFetch(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!res.ok) throw await failure(res);
   await res.text().catch(() => {});

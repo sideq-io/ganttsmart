@@ -28,10 +28,10 @@ export async function mockDaysOffApi(page: Page, initial: DayOffEntry[] = []): P
     if (req.method() === 'POST') {
       const body = req.postDataJSON() as Omit<DayOffEntry, 'id'>;
       const entry: DayOffEntry = {
-        id: `nwd-${++counter}`,
+        id: `nwd-${String(++counter)}`,
         label: body.label,
         startDate: body.startDate,
-        endDate: body.endDate ?? body.startDate,
+        endDate: body.endDate,
         assigneeName: body.assigneeName ?? null,
       };
       entries.push(entry);

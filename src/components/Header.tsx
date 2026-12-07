@@ -304,7 +304,7 @@ export default memo(function Header({
           activeScope={activeScope}
           initiatives={initiatives}
           projects={projectNodes}
-          preferredInitiativePath={preferredInitiativePath}
+          {...(preferredInitiativePath !== undefined ? { preferredInitiativePath } : {})}
           onSelectScope={onSelectScope}
           placeholder={entityName || projectName || 'Select scope'}
         />
@@ -376,7 +376,9 @@ export default memo(function Header({
                 initialType="feature"
                 linearToken={linearToken ?? ''}
                 projectName={projectName}
-                onClose={() => setShowFeedbackDialog(false)}
+                onClose={() => {
+                  setShowFeedbackDialog(false);
+                }}
               />
             </Suspense>
           </ErrorBoundary>
@@ -465,12 +467,14 @@ export default memo(function Header({
               {canLinkToLinear && onAddToLinear && (
                 <>
                   {isLinkedInLinear ? (
-                    isSafeUrl(linearProjectUrl) ? (
+                    linearProjectUrl && isSafeUrl(linearProjectUrl) ? (
                       <a
-                        href={linearProjectUrl!}
+                        href={linearProjectUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        onClick={() => closeAccountMenu()}
+                        onClick={() => {
+                          closeAccountMenu();
+                        }}
                         className="w-full text-left px-2.5 py-1.5 text-xs text-low hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer flex items-center justify-between"
                         aria-label="Open in Linear"
                         title={`Linked in Linear — open ${linearEntityLabel} in Linear`}
@@ -550,7 +554,9 @@ export default memo(function Header({
               <button
                 ref={exportBtnRef}
                 type="button"
-                onClick={() => setShowExportSubmenu((v) => !v)}
+                onClick={() => {
+                  setShowExportSubmenu((v) => !v);
+                }}
                 aria-expanded={showExportSubmenu}
                 aria-controls={showExportSubmenu ? exportSubmenuId : undefined}
                 className="w-full text-left px-2.5 py-1.5 text-xs text-text-primary hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer flex items-center justify-between"
@@ -584,7 +590,9 @@ export default memo(function Header({
                 >
                   <button
                     type="button"
-                    onClick={() => handleExport('png')}
+                    onClick={() => {
+                      void handleExport('png');
+                    }}
                     disabled={exportingFormat !== null}
                     className="w-full text-left pl-6 pr-2.5 py-1.5 text-xs text-text-primary hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer flex items-center justify-between disabled:opacity-50 disabled:cursor-not-allowed"
                   >
@@ -598,7 +606,9 @@ export default memo(function Header({
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleExport('pdf')}
+                    onClick={() => {
+                      void handleExport('pdf');
+                    }}
                     disabled={exportingFormat !== null}
                     className="w-full text-left pl-6 pr-2.5 py-1.5 text-xs text-text-primary hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer flex items-center justify-between disabled:opacity-50 disabled:cursor-not-allowed"
                   >
@@ -639,7 +649,9 @@ export default memo(function Header({
                 <button
                   ref={disconnectBtnRef}
                   type="button"
-                  onClick={() => setConfirmDisconnect(true)}
+                  onClick={() => {
+                    setConfirmDisconnect(true);
+                  }}
                   className="w-full text-left px-2.5 py-1.5 text-xs text-text-primary hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer"
                 >
                   Disconnect Linear
@@ -656,7 +668,7 @@ export default memo(function Header({
                       type="button"
                       onClick={() => {
                         closeAccountMenu();
-                        onDisconnectLinear();
+                        void onDisconnectLinear();
                       }}
                       className="flex-1 px-2 py-1 rounded bg-urgent text-white text-[11px] font-semibold hover:opacity-90 transition-opacity cursor-pointer"
                     >

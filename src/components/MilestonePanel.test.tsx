@@ -71,12 +71,14 @@ describe('MilestonePanel', () => {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
+      await Promise.resolve();
       root?.render(<MilestonePanel />);
     });
   });
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -97,6 +99,7 @@ describe('MilestonePanel', () => {
     setMilestoneDateHandler(updateDate);
 
     await act(async () => {
+      await Promise.resolve();
       openMilestonePanel(makeMilestone({ targetDate: '2026-06-15' }), []);
       vi.advanceTimersByTime(60);
     });
@@ -120,16 +123,18 @@ describe('MilestonePanel', () => {
 
     // Mousedown inside [data-popover] must NOT dismiss MilestonePanel
     await act(async () => {
+      await Promise.resolve();
       popover?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       vi.advanceTimersByTime(50);
     });
     expect(container?.querySelector('[role="dialog"]')).not.toBeNull();
 
     // Pick a day from DayPicker (e.g. day 20)
-    const day20Btn = Array.from(popover?.querySelectorAll('button') ?? []).find((b) => b.textContent?.trim() === '20');
+    const day20Btn = Array.from(popover?.querySelectorAll('button') ?? []).find((b) => b.textContent.trim() === '20');
     expect(day20Btn).toBeDefined();
 
     await act(async () => {
+      await Promise.resolve();
       day20Btn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
@@ -143,6 +148,7 @@ describe('MilestonePanel', () => {
     setMilestonePanelExternalEditState(false);
 
     await act(async () => {
+      await Promise.resolve();
       openMilestonePanel(makeMilestone({ id: 'ext-ms-1', name: 'Ext MS' }), [], { isExternal: true });
       vi.advanceTimersByTime(60);
     });
@@ -153,6 +159,7 @@ describe('MilestonePanel', () => {
 
     // Unlocking external edits live enables editing
     await act(async () => {
+      await Promise.resolve();
       setMilestonePanelExternalEditState(true);
     });
     expect(container?.querySelector('button[data-due-cell="ext-ms-1"]')).not.toBeNull();
@@ -173,18 +180,23 @@ describe('MilestonePanel', () => {
     setMilestoneDateHandler(updateDate);
 
     await act(async () => {
+      await Promise.resolve();
       openMilestonePanel(makeMilestone({ id: 'ms-1', targetDate: '2026-06-15' }), []);
       vi.advanceTimersByTime(60);
     });
 
     // Trigger save on ms-1 -> remains Jun 15 while pending
     await act(async () => {
+      await Promise.resolve();
       container?.querySelector<HTMLButtonElement>('button[data-due-cell="ms-1"]')?.click();
     });
-    let popover = document.body.querySelector<HTMLElement>('[data-popover="due-date"]')!;
-    const day22Btn = Array.from(popover.querySelectorAll('button')).find((b) => b.textContent?.trim() === '22')!;
+    let popover = document.body.querySelector<HTMLElement>('[data-popover="due-date"]');
+    expect(popover).not.toBeNull();
+    const day22Btn = Array.from(popover?.querySelectorAll('button') ?? []).find((b) => b.textContent.trim() === '22');
+    expect(day22Btn).toBeDefined();
     await act(async () => {
-      day22Btn.click();
+      await Promise.resolve();
+      day22Btn?.click();
     });
 
     // Still showing Jun 15 while in-flight
@@ -192,6 +204,7 @@ describe('MilestonePanel', () => {
 
     // Switch mid-flight to ms-2
     await act(async () => {
+      await Promise.resolve();
       openMilestonePanel(makeMilestone({ id: 'ms-2', name: 'GA Release', targetDate: '2026-07-10' }), []);
       vi.advanceTimersByTime(60);
     });
@@ -207,12 +220,15 @@ describe('MilestonePanel', () => {
 
     // Second save returns false -> panel state must stay Jul 10
     await act(async () => {
+      await Promise.resolve();
       container?.querySelector<HTMLButtonElement>('button[data-due-cell="ms-2"]')?.click();
     });
-    popover = document.body.querySelector<HTMLElement>('[data-popover="due-date"]')!;
-    const day25Btn = Array.from(popover.querySelectorAll('button')).find((b) => b.textContent?.trim() === '25')!;
+    popover = document.body.querySelector<HTMLElement>('[data-popover="due-date"]');
+    expect(popover).not.toBeNull();
+    const day25Btn = Array.from(popover?.querySelectorAll('button') ?? []).find((b) => b.textContent.trim() === '25');
+    expect(day25Btn).toBeDefined();
     await act(async () => {
-      day25Btn.click();
+      day25Btn?.click();
       await Promise.resolve();
     });
     expect(container?.textContent).toContain('Jul 10');
@@ -242,6 +258,7 @@ describe('MilestonePanel', () => {
     setMilestonePanelTasks([undatedLocal, scheduled]);
 
     await act(async () => {
+      await Promise.resolve();
       openMilestonePanel(ms, [undatedLocal, scheduled]);
       vi.advanceTimersByTime(60);
     });
@@ -251,6 +268,7 @@ describe('MilestonePanel', () => {
 
     // Background poll / Undo updates milestone date and task completion
     await act(async () => {
+      await Promise.resolve();
       setMilestonePanelMilestoneMap([{ milestone: { ...ms, targetDate: '2026-06-28' }, isExternal: false }]);
       setMilestonePanelTasks([undatedLocal, { ...scheduled, status: 'Done', statusType: 'completed' }]);
     });
@@ -265,22 +283,25 @@ describe('MilestonePanel', () => {
 
     const task = makeTask({ id: 'ENG-JUMP' });
     await act(async () => {
+      await Promise.resolve();
       openMilestonePanel(makeMilestone(), [task]);
       vi.advanceTimersByTime(60);
     });
 
     const issueBtn = Array.from(container?.querySelectorAll('button') ?? []).find((b) =>
-      b.textContent?.includes('ENG-JUMP'),
+      b.textContent.includes('ENG-JUMP'),
     );
     expect(issueBtn).toBeDefined();
 
     // Click issue -> schedules 260ms timer to open DetailPanel
     await act(async () => {
+      await Promise.resolve();
       issueBtn?.click();
     });
 
     // Scope change closes MilestonePanel before 260ms elapses
     await act(async () => {
+      await Promise.resolve();
       vi.advanceTimersByTime(100);
       closeMilestonePanel();
       vi.advanceTimersByTime(300);
@@ -301,10 +322,11 @@ describe('MilestonePanel', () => {
 
     try {
       await act(async () => {
+        await Promise.resolve();
         openMilestonePanel(makeMilestone({ id: 'ms-a11y' }), []);
       });
 
-      const dialog = container?.querySelector('[role="dialog"]') as HTMLElement | null;
+      const dialog = container?.querySelector<HTMLElement>('[role="dialog"]') ?? null;
       expect(dialog).not.toBeNull();
       expect(dialog?.getAttribute('aria-modal')).toBe('true');
       expect(dialog?.getAttribute('aria-labelledby')).toBe('milestone-panel-title');
@@ -313,6 +335,7 @@ describe('MilestonePanel', () => {
 
       // Escape before rAF fires cancels rAF, stops propagation, and restores focus
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
 

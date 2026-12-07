@@ -26,9 +26,9 @@ describe('colour tokens', () => {
   });
 
   it('looks priorities up case-insensitively and falls back to neutral', () => {
-    expect(priorityColorFor('Urgent')).toBe(priorityColors.urgent);
-    expect(priorityColorFor(' HIGH ')).toBe(priorityColors.high);
-    expect(priorityColorFor('None')).toBe(priorityColors.none);
+    expect(priorityColorFor('Urgent')).toBe(priorityColors['urgent']);
+    expect(priorityColorFor(' HIGH ')).toBe(priorityColors['high']);
+    expect(priorityColorFor('None')).toBe(priorityColors['none']);
     expect(priorityColorFor('No priority')).toBe(NEUTRAL_COLOR);
     expect(priorityColorFor('')).toBe(NEUTRAL_COLOR);
   });

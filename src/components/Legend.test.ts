@@ -28,15 +28,15 @@ describe('Legend', () => {
   it('renders the Today swatch as a soft purple highlight without a dashed line', () => {
     const todayMatch = html.match(/<div[^>]*data-testid="legend-today-swatch"[^>]*>/);
     expect(todayMatch).not.toBeNull();
-    expect(todayMatch![0]).toContain('bg-accent/20');
-    expect(todayMatch![0]).not.toContain('dashed');
+    expect(todayMatch?.[0]).toContain('bg-accent/20');
+    expect(todayMatch?.[0]).not.toContain('dashed');
   });
 
   it('renders dashed implicit-date bar swatch and semantic CSS tokens instead of hardcoded hex', () => {
     const implicitMatch = html.match(/<div[^>]*data-testid="legend-implicit-bar-swatch"[^>]*>/);
     expect(implicitMatch).not.toBeNull();
-    expect(implicitMatch![0]).toContain('border-dashed');
-    expect(implicitMatch![0]).toContain('opacity-75');
+    expect(implicitMatch?.[0]).toContain('border-dashed');
+    expect(implicitMatch?.[0]).toContain('opacity-75');
 
     expect(html).toContain('var(--color-high)');
     expect(html).toContain('var(--color-cross-project)');

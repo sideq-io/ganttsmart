@@ -25,7 +25,8 @@ export function createRateLimiter(opts: RateLimitOptions): RateLimiter {
 
   function pruneStale(cutoff: number): void {
     for (const [k, ts] of buckets) {
-      if (ts.length === 0 || ts[ts.length - 1] <= cutoff) {
+      const last = ts[ts.length - 1];
+      if (last === undefined || last <= cutoff) {
         buckets.delete(k);
       }
     }
@@ -49,7 +50,9 @@ export function createRateLimiter(opts: RateLimitOptions): RateLimiter {
       let timestamps: number[];
       if (existing) {
         let firstValid = 0;
-        while (firstValid < existing.length && existing[firstValid] <= cutoff) {
+        while (firstValid < existing.length) {
+          const ts = existing[firstValid];
+          if (ts === undefined || ts > cutoff) break;
           firstValid++;
         }
         timestamps = firstValid > 0 ? existing.slice(firstValid) : existing;
@@ -61,7 +64,8 @@ export function createRateLimiter(opts: RateLimitOptions): RateLimiter {
 
       if (timestamps.length >= maxRequests) {
         buckets.set(key, timestamps);
-        const retryAfterMs = Math.max(1, timestamps[0] + windowMs - t);
+        const oldest = timestamps[0] ?? t;
+        const retryAfterMs = Math.max(1, oldest + windowMs - t);
         return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1000)) };
       }
 

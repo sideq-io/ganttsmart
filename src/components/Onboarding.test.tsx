@@ -17,6 +17,7 @@ describe('Onboarding dialog accessibility', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -37,16 +38,18 @@ describe('Onboarding dialog accessibility', () => {
 
     try {
       await act(async () => {
-        root!.render(<Onboarding onComplete={onComplete} />);
+        await Promise.resolve();
+        root?.render(<Onboarding onComplete={onComplete} />);
       });
 
-      const dialog = container!.querySelector('[role="dialog"]') as HTMLElement | null;
+      const dialog = container?.querySelector<HTMLElement>('[role="dialog"]') ?? null;
       expect(dialog).not.toBeNull();
       expect(dialog?.getAttribute('aria-modal')).toBe('true');
       expect(dialog?.getAttribute('aria-labelledby')).toBe('onboarding-dialog-title');
       expect(document.activeElement).toBe(dialog);
 
       await act(async () => {
+        await Promise.resolve();
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
 
@@ -54,7 +57,8 @@ describe('Onboarding dialog accessibility', () => {
       expect(docEscapeSpy).not.toHaveBeenCalled();
 
       await act(async () => {
-        root!.unmount();
+        await Promise.resolve();
+        root?.unmount();
       });
       root = null;
       expect(document.activeElement).toBe(trigger);
@@ -68,16 +72,18 @@ describe('Onboarding dialog accessibility', () => {
     const onComplete = vi.fn();
 
     await act(async () => {
-      root!.render(<Onboarding onComplete={onComplete} />);
+      await Promise.resolve();
+      root?.render(<Onboarding onComplete={onComplete} />);
     });
 
-    const getTitle = () => container!.querySelector('#onboarding-dialog-title')?.textContent;
-    const getText = () => container!.textContent ?? '';
+    const getTitle = () => container?.querySelector('#onboarding-dialog-title')?.textContent;
+    const getText = () => container?.textContent ?? '';
     const clickButton = async (label: string) => {
-      const btn = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent?.trim() === label);
+      const btn = Array.from(container?.querySelectorAll('button') ?? []).find((b) => b.textContent.trim() === label);
       expect(btn).toBeTruthy();
       await act(async () => {
-        btn!.click();
+        await Promise.resolve();
+        btn?.click();
       });
     };
 

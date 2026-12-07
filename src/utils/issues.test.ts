@@ -81,8 +81,8 @@ describe('filterActiveTasks', () => {
 
     const result = filterActiveTasks(tasks, new Set(['ENG-5']));
     expect(result.map((t) => t.id)).toEqual(['ENG-1', 'ENG-2']);
-    expect(result[0].blocks).toEqual(['ENG-2']);
-    expect(result[0].blockedBy).toEqual([]);
-    expect(result[1].blockedBy).toEqual(['ENG-1']);
+    expect(result[0]?.blocks).toEqual(['ENG-2']);
+    expect(result[0]?.blockedBy).toEqual([]);
+    expect(result[1]?.blockedBy).toEqual(['ENG-1']);
   });
 });

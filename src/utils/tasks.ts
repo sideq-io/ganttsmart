@@ -65,8 +65,11 @@ export function computeDepViolations(tasks: Task[], today: Date): Map<string, st
   const taskMap = new Map(tasks.map((t) => [t.id, t]));
 
   const addViolation = (blockedId: string, blockerId: string) => {
-    if (!violations.has(blockedId)) violations.set(blockedId, []);
-    const list = violations.get(blockedId)!;
+    let list = violations.get(blockedId);
+    if (!list) {
+      list = [];
+      violations.set(blockedId, list);
+    }
     if (!list.includes(blockerId)) list.push(blockerId);
   };
 
@@ -139,7 +142,10 @@ export function buildTaskHierarchy(tasks: Task[]): TaskHierarchy {
     if (depthById.has(task.id)) return;
     depthById.set(task.id, depth);
     grouped.push(task);
-    for (const childId of childIdsById.get(task.id) ?? []) emit(byId.get(childId)!, depth + 1);
+    for (const childId of childIdsById.get(task.id) ?? []) {
+      const child = byId.get(childId);
+      if (child) emit(child, depth + 1);
+    }
   };
 
   for (const t of tasks) if (!parentById.has(t.id)) emit(t, 0);
@@ -219,8 +225,14 @@ export function reorderWithinHierarchy(
   };
   // A task's subtree is contiguous right after it, hidden descendants included
   const blockLength = (list: Task[], start: number) => {
+    const startTask = list[start];
+    if (!startTask) return 1;
     let len = 1;
-    while (start + len < list.length && isDescendantOf(list[start + len], list[start].id)) len++;
+    while (start + len < list.length) {
+      const nextTask = list[start + len];
+      if (!nextTask || !isDescendantOf(nextTask, startTask.id)) break;
+      len++;
+    }
     return len;
   };
 

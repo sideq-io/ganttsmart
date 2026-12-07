@@ -24,8 +24,8 @@ export default function DueDatePicker({ taskId, value, title, color, minDate, to
       value={value}
       title={title}
       color={color}
-      minDate={minDate}
-      tooltip={tooltip}
+      {...(minDate !== undefined ? { minDate } : {})}
+      {...(tooltip !== undefined ? { tooltip } : {})}
       onChange={onChange}
     >
       {children}

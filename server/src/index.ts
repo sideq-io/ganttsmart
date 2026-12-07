@@ -45,5 +45,9 @@ const server = serve({ fetch: app.fetch, port: config.port }, (info) => {
 
 const shutdown = createShutdownHandler(server);
 
-process.once('SIGTERM', () => shutdown('SIGTERM'));
-process.once('SIGINT', () => shutdown('SIGINT'));
+process.once('SIGTERM', () => {
+  shutdown('SIGTERM');
+});
+process.once('SIGINT', () => {
+  shutdown('SIGINT');
+});

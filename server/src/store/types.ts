@@ -26,7 +26,7 @@ export interface AddDayOffOptions {
 /** Thrown by Store.addDayOff when `maxEntries` would be exceeded. */
 export class DaysOffLimitError extends Error {
   constructor(maxEntries: number) {
-    super(`the calendar is full (${maxEntries} entries); remove some first`);
+    super(`the calendar is full (${String(maxEntries)} entries); remove some first`);
     this.name = 'DaysOffLimitError';
   }
 }

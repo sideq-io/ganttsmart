@@ -134,7 +134,7 @@ function getLastXBeforeFinalH(prefix: string): number | null {
       x = Number(args[0]);
     } else if (op === 'Q') {
       const nums = args.join(' ').replace(/,/g, ' ').trim().split(/\s+/).map(Number);
-      x = nums[2];
+      x = nums[2] ?? null;
     } else if (op === 'A') {
       x = Number(args[5]);
     }
@@ -149,19 +149,19 @@ function getLastXBeforeFinalH(prefix: string): number | null {
 export function buildArrowGeometry(path: string, toX: number, toY: number): { stemPath: string; headPath: string } {
   const tipX = round(toX - ARROWHEAD_TIP_GAP);
   const baseX = round(tipX - ARROWHEAD_LEN);
-  const headPath = `M ${baseX} ${round(toY - ARROWHEAD_HALF_H)} L ${tipX} ${round(toY)} L ${baseX} ${round(toY + ARROWHEAD_HALF_H)} Z`;
+  const headPath = `M ${String(baseX)} ${String(round(toY - ARROWHEAD_HALF_H))} L ${String(tipX)} ${String(round(toY))} L ${String(baseX)} ${String(round(toY + ARROWHEAD_HALF_H))} Z`;
 
   const match = path.match(/^(.*\S)\s+H\s+(-?[\d.]+)$/);
-  if (!match) {
+  const prefix = match?.[1];
+  if (!prefix) {
     return { stemPath: path, headPath };
   }
-  const prefix = match[1];
   const prevX = getLastXBeforeFinalH(prefix);
   const stemEndX = round(tipX - 4);
   if (prevX !== null && stemEndX <= prevX + 0.1) {
     return { stemPath: prefix, headPath };
   }
-  return { stemPath: `${prefix} H ${stemEndX}`, headPath };
+  return { stemPath: `${prefix} H ${String(stemEndX)}`, headPath };
 }
 
 export function formatArrowTooltip(arrow: {
@@ -177,11 +177,11 @@ export function formatArrowTooltip(arrow: {
   if (members.length > 1) {
     const conflictSuffix =
       arrow.conflictCount > 0
-        ? ` (${arrow.conflictCount} ${arrow.conflictCount === 1 ? 'conflict' : 'conflicts'})`
+        ? ` (${String(arrow.conflictCount)} ${arrow.conflictCount === 1 ? 'conflict' : 'conflicts'})`
         : '';
-    return `${members.length} dependencies${conflictSuffix}${crossSuffix}: ${arrow.sourceId} → ${arrow.targetId}`;
+    return `${String(members.length)} dependencies${conflictSuffix}${crossSuffix}: ${arrow.sourceId} → ${arrow.targetId}`;
   }
-  const m = members[0];
+  const m = members[0] ?? { sourceId: arrow.sourceId, targetId: arrow.targetId };
   const conflictSuffix = arrow.violated ? ' (conflict)' : '';
   return `${m.sourceId} blocks ${m.targetId}${conflictSuffix}${crossSuffix}`;
 }
@@ -240,13 +240,12 @@ export function resolveBarPair(
   const srcCandidates = srcExact ? [srcExact] : (index.byId.get(sourceId) ?? []);
   const dstCandidates = dstExact ? [dstExact] : (index.byId.get(targetId) ?? []);
 
-  if (srcCandidates.length === 0 || dstCandidates.length === 0) return null;
-  if (srcCandidates.length === 1 && dstCandidates.length === 1) {
-    return { source: srcCandidates[0], target: dstCandidates[0] };
-  }
-
   let bestSource = srcCandidates[0];
   let bestTarget = dstCandidates[0];
+  if (!bestSource || !bestTarget) return null;
+  if (srcCandidates.length === 1 && dstCandidates.length === 1) {
+    return { source: bestSource, target: bestTarget };
+  }
   let bestDepth = -1;
   let bestDist = Infinity;
 
@@ -267,10 +266,13 @@ export function resolveBarPair(
 
 /** Drop repeated points and the middle points of collinear runs */
 function simplifyWaypoints(points: Point[]): Point[] {
-  const pts: Point[] = [points[0]];
+  const first = points[0];
+  if (!first) return [];
+  const pts: Point[] = [first];
   for (let i = 1; i < points.length; i++) {
     const prev = pts[pts.length - 1];
     const curr = points[i];
+    if (!prev || !curr) continue;
     if (Math.abs(curr.x - prev.x) < 0.05 && Math.abs(curr.y - prev.y) < 0.05) {
       continue;
     }
@@ -279,13 +281,18 @@ function simplifyWaypoints(points: Point[]): Point[] {
 
   const simplified: Point[] = [];
   for (let i = 0; i < pts.length; i++) {
+    const curr = pts[i];
+    if (!curr) continue;
     if (i === 0 || i === pts.length - 1) {
-      simplified.push(pts[i]);
+      simplified.push(curr);
       continue;
     }
     const prev = simplified[simplified.length - 1];
-    const curr = pts[i];
     const next = pts[i + 1];
+    if (!prev || !next) {
+      simplified.push(curr);
+      continue;
+    }
     const isCollinearX = Math.abs(prev.x - curr.x) < 0.05 && Math.abs(curr.x - next.x) < 0.05;
     const isCollinearY = Math.abs(prev.y - curr.y) < 0.05 && Math.abs(curr.y - next.y) < 0.05;
     if (!isCollinearX && !isCollinearY) {
@@ -301,59 +308,64 @@ function simplifyWaypoints(points: Point[]): Point[] {
  * collide, invert, or overshoot.
  */
 export function buildRoundedPath(points: Point[], maxRadius = ARROW_CORNER_RADIUS): string {
-  if (points.length === 0) return '';
-  if (points.length === 1) return `M ${round(points[0].x)} ${round(points[0].y)}`;
+  const p0 = points[0];
+  if (!p0) return '';
+  if (points.length === 1) return `M ${String(round(p0.x))} ${String(round(p0.y))}`;
 
   const simplified = simplifyWaypoints(points);
 
-  if (simplified.length <= 1) {
-    return `M ${round(points[0].x)} ${round(points[0].y)}`;
+  const s0 = simplified[0];
+  const s1 = simplified[1];
+  if (!s0 || !s1) {
+    return `M ${String(round(p0.x))} ${String(round(p0.y))}`;
   }
   if (simplified.length === 2) {
-    if (Math.abs(simplified[0].y - simplified[1].y) < 0.05) {
-      return `M ${round(simplified[0].x)} ${round(simplified[0].y)} H ${round(simplified[1].x)}`;
+    if (Math.abs(s0.y - s1.y) < 0.05) {
+      return `M ${String(round(s0.x))} ${String(round(s0.y))} H ${String(round(s1.x))}`;
     }
-    if (Math.abs(simplified[0].x - simplified[1].x) < 0.05) {
-      return `M ${round(simplified[0].x)} ${round(simplified[0].y)} V ${round(simplified[1].y)}`;
+    if (Math.abs(s0.x - s1.x) < 0.05) {
+      return `M ${String(round(s0.x))} ${String(round(s0.y))} V ${String(round(s1.y))}`;
     }
-    return `M ${round(simplified[0].x)} ${round(simplified[0].y)} L ${round(simplified[1].x)} ${round(simplified[1].y)}`;
+    return `M ${String(round(s0.x))} ${String(round(s0.y))} L ${String(round(s1.x))} ${String(round(s1.y))}`;
   }
 
   const segLens: number[] = [];
   for (let i = 0; i < simplified.length - 1; i++) {
-    const dx = simplified[i + 1].x - simplified[i].x;
-    const dy = simplified[i + 1].y - simplified[i].y;
-    segLens.push(Math.hypot(dx, dy));
+    const a = simplified[i];
+    const b = simplified[i + 1];
+    if (!a || !b) continue;
+    segLens.push(Math.hypot(b.x - a.x, b.y - a.y));
   }
 
   const n = simplified.length;
   const radii: number[] = [];
   for (let i = 1; i < n - 1; i++) {
-    const inLen = segLens[i - 1];
-    const outLen = segLens[i];
+    const inLen = segLens[i - 1] ?? 0;
+    const outLen = segLens[i] ?? 0;
     const r = Math.max(0, Math.min(maxRadius, inLen / 2, outLen / 2));
     radii.push(r);
   }
 
-  const parts: string[] = [`M ${round(simplified[0].x)} ${round(simplified[0].y)}`];
-  let curX = simplified[0].x;
-  let curY = simplified[0].y;
+  const parts: string[] = [`M ${String(round(s0.x))} ${String(round(s0.y))}`];
+  let curX = s0.x;
+  let curY = s0.y;
 
   for (let i = 1; i < n - 1; i++) {
     const prev = simplified[i - 1];
     const vertex = simplified[i];
     const next = simplified[i + 1];
-    const r = radii[i - 1];
+    const r = radii[i - 1] ?? 0;
+    const inLen = segLens[i - 1] ?? 0;
+    const outLen = segLens[i] ?? 0;
+    if (!prev || !vertex || !next || inLen === 0 || outLen === 0) continue;
 
     const inDx = vertex.x - prev.x;
     const inDy = vertex.y - prev.y;
-    const inLen = segLens[i - 1];
     const inUx = inDx / inLen;
     const inUy = inDy / inLen;
 
     const outDx = next.x - vertex.x;
     const outDy = next.y - vertex.y;
-    const outLen = segLens[i];
     const outUx = outDx / outLen;
     const outUy = outDy / outLen;
 
@@ -365,24 +377,26 @@ export function buildRoundedPath(points: Point[], maxRadius = ARROW_CORNER_RADIU
 
       if (Math.abs(curX - startX) > 0.05 || Math.abs(curY - startY) > 0.05) {
         if (Math.abs(curY - startY) < 0.05) {
-          parts.push(`H ${round(startX)}`);
+          parts.push(`H ${String(round(startX))}`);
         } else if (Math.abs(curX - startX) < 0.05) {
-          parts.push(`V ${round(startY)}`);
+          parts.push(`V ${String(round(startY))}`);
         } else {
-          parts.push(`L ${round(startX)} ${round(startY)}`);
+          parts.push(`L ${String(round(startX))} ${String(round(startY))}`);
         }
       }
 
-      parts.push(`Q ${round(vertex.x)} ${round(vertex.y)}, ${round(endX)} ${round(endY)}`);
+      parts.push(
+        `Q ${String(round(vertex.x))} ${String(round(vertex.y))}, ${String(round(endX))} ${String(round(endY))}`,
+      );
       curX = endX;
       curY = endY;
     } else {
       if (Math.abs(curY - vertex.y) < 0.05) {
-        parts.push(`H ${round(vertex.x)}`);
+        parts.push(`H ${String(round(vertex.x))}`);
       } else if (Math.abs(curX - vertex.x) < 0.05) {
-        parts.push(`V ${round(vertex.y)}`);
+        parts.push(`V ${String(round(vertex.y))}`);
       } else {
-        parts.push(`L ${round(vertex.x)} ${round(vertex.y)}`);
+        parts.push(`L ${String(round(vertex.x))} ${String(round(vertex.y))}`);
       }
       curX = vertex.x;
       curY = vertex.y;
@@ -390,13 +404,13 @@ export function buildRoundedPath(points: Point[], maxRadius = ARROW_CORNER_RADIU
   }
 
   const dest = simplified[n - 1];
-  if (Math.abs(curX - dest.x) > 0.05 || Math.abs(curY - dest.y) > 0.05) {
+  if (dest && (Math.abs(curX - dest.x) > 0.05 || Math.abs(curY - dest.y) > 0.05)) {
     if (Math.abs(curY - dest.y) < 0.05) {
-      parts.push(`H ${round(dest.x)}`);
+      parts.push(`H ${String(round(dest.x))}`);
     } else if (Math.abs(curX - dest.x) < 0.05) {
-      parts.push(`V ${round(dest.y)}`);
+      parts.push(`V ${String(round(dest.y))}`);
     } else {
-      parts.push(`L ${round(dest.x)} ${round(dest.y)}`);
+      parts.push(`L ${String(round(dest.x))} ${String(round(dest.y))}`);
     }
   }
 
@@ -515,10 +529,11 @@ class MinHeap<T> {
     let i = this.items.length - 1;
     while (i > 0) {
       const p = (i - 1) >> 1;
-      if (this.compare(this.items[i], this.items[p]) >= 0) break;
-      const tmp = this.items[i];
-      this.items[i] = this.items[p];
-      this.items[p] = tmp;
+      const cur = this.items[i];
+      const par = this.items[p];
+      if (cur === undefined || par === undefined || this.compare(cur, par) >= 0) break;
+      this.items[i] = par;
+      this.items[p] = cur;
       i = p;
     }
   }
@@ -530,15 +545,25 @@ class MinHeap<T> {
       this.items[0] = last;
       let i = 0;
       const n = this.items.length;
-      while (true) {
+      for (;;) {
         const l = 2 * i + 1;
         const r = l + 1;
         let smallest = i;
-        if (l < n && this.compare(this.items[l], this.items[smallest]) < 0) smallest = l;
-        if (r < n && this.compare(this.items[r], this.items[smallest]) < 0) smallest = r;
+        const smallestItem = this.items[smallest];
+        const leftItem = this.items[l];
+        if (l < n && leftItem !== undefined && smallestItem !== undefined && this.compare(leftItem, smallestItem) < 0) {
+          smallest = l;
+        }
+        const curSmallest = this.items[smallest];
+        const rightItem = this.items[r];
+        if (r < n && rightItem !== undefined && curSmallest !== undefined && this.compare(rightItem, curSmallest) < 0) {
+          smallest = r;
+        }
         if (smallest === i) break;
         const tmp = this.items[i];
-        this.items[i] = this.items[smallest];
+        const nextItem = this.items[smallest];
+        if (tmp === undefined || nextItem === undefined) break;
+        this.items[i] = nextItem;
         this.items[smallest] = tmp;
         i = smallest;
       }
@@ -564,7 +589,8 @@ function updateMaxY2(node: SpanNode): void {
 }
 
 function rotateRight(y: SpanNode): SpanNode {
-  const x = y.left!;
+  const x = y.left;
+  if (!x) return y;
   y.left = x.right;
   x.right = y;
   updateMaxY2(y);
@@ -573,7 +599,8 @@ function rotateRight(y: SpanNode): SpanNode {
 }
 
 function rotateLeft(x: SpanNode): SpanNode {
-  const y = x.right!;
+  const y = x.right;
+  if (!y) return x;
   x.right = y.left;
   y.left = x;
   updateMaxY2(x);
@@ -638,12 +665,14 @@ interface ObstacleNode {
 function buildObstacleTree(sorted: ObstacleRect[], lo: number, hi: number): ObstacleNode | null {
   if (lo > hi) return null;
   const mid = (lo + hi) >> 1;
+  const obs = sorted[mid];
+  if (!obs) return null;
   const left = buildObstacleTree(sorted, lo, mid - 1);
   const right = buildObstacleTree(sorted, mid + 1, hi);
-  let maxRight = sorted[mid].right;
+  let maxRight = obs.right;
   if (left && left.maxRight > maxRight) maxRight = left.maxRight;
   if (right && right.maxRight > maxRight) maxRight = right.maxRight;
-  return { obs: sorted[mid], maxRight, left, right };
+  return { obs, maxRight, left, right };
 }
 
 function collectObstacleHits(
@@ -766,7 +795,7 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
   }
 
   // 1. O(n log n) left-edge interval coloring for row-divider gutter lanes
-  const laneKey = (a: T) => `${a.sourceId}|${laneDirection(a)}`;
+  const laneKey = (a: T) => `${a.sourceId}|${String(laneDirection(a))}`;
   const gutterUnits = new Map<string, GutterUnit>();
   for (const arrow of gutterArrows) {
     const key = laneKey(arrow);
@@ -809,10 +838,14 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
     let nextTrack = 0;
 
     for (const unit of units) {
-      while (activeHeap.size > 0 && activeHeap.peek()!.endX <= unit.x1 + MIN_TRACK_OVERLAP) {
-        freeTracks.push(activeHeap.pop()!.track);
+      while (activeHeap.size > 0) {
+        const top = activeHeap.peek();
+        if (!top || top.endX > unit.x1 + MIN_TRACK_OVERLAP) break;
+        const popped = activeHeap.pop();
+        if (popped) freeTracks.push(popped.track);
       }
-      const track = freeTracks.size > 0 ? freeTracks.pop()! : nextTrack++;
+      const poppedTrack = freeTracks.pop();
+      const track = poppedTrack !== undefined ? poppedTrack : nextTrack++;
       activeHeap.push({ endX: unit.x2, track });
       laneY.set(unit.key, dividerY + trackIndexToOffset(track));
     }
@@ -832,6 +865,8 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
   };
 
   for (const [targetId, group] of targetTrunks) {
+    const first = group[0];
+    if (!first) continue;
     const minToX = Math.min(...group.map((a) => a.toX));
     const baseX = Math.max(globalMinX, minToX - ENTRY_STUB);
     const minX = Math.max(globalMinX, baseX - 5 * staggerStep, ...group.map((a) => a.fromX + 4));
@@ -852,15 +887,17 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
       allowTargetCorridor: false,
       y1,
       y2,
-      sourceId: group[0].sourceId,
+      sourceId: first.sourceId,
       targetId,
       spans,
     });
   }
 
   for (const [sourceId, group] of forwardBySource) {
+    const first = group[0];
+    if (!first) continue;
     const minToX = Math.min(...group.map((a) => a.toX));
-    const fromX = group[0].fromX;
+    const fromX = first.fromX;
     const minX = Math.max(globalMinX, fromX + EXIT_STUB);
     const maxX = Math.max(minX, minToX - ENTRY_STUB);
     const baseX = Math.max(minX, Math.min(maxX, fromX + EXIT_STUB));
@@ -881,7 +918,7 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
       y1,
       y2,
       sourceId,
-      targetId: group.length === 1 ? group[0].targetId : '',
+      targetId: group.length === 1 ? first.targetId : '',
       spans,
     });
   }
@@ -890,7 +927,7 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
   const entryBuckets = new Map<string, { baseX: number; minX: number; maxX: number; spans: VerticalSpan[] }>();
 
   for (const arrow of gutterArrows) {
-    const lY = laneY.get(laneKey(arrow))!;
+    const lY = laneY.get(laneKey(arrow)) ?? arrow.fromY + laneDirection(arrow) * ARROW_LANE_OFFSET;
 
     const exitKey = `exit|${arrow.sourceId}`;
     const exitBase = Math.max(globalMinX, arrow.fromX + EXIT_STUB);
@@ -926,6 +963,8 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
   }
 
   for (const [key, exit] of exitBuckets) {
+    const firstSpan = exit.spans[0];
+    if (!firstSpan) continue;
     const { y1, y2 } = makeSpanBounds(exit.spans);
     columns.set(key, {
       ...exit,
@@ -934,13 +973,15 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
       allowTargetCorridor: false,
       y1,
       y2,
-      sourceId: exit.spans[0].sourceId,
-      targetId: exit.spans.length === 1 ? exit.spans[0].targetId : '',
+      sourceId: firstSpan.sourceId,
+      targetId: exit.spans.length === 1 ? firstSpan.targetId : '',
       spans: exit.spans,
     });
   }
 
   for (const [key, entry] of entryBuckets) {
+    const firstSpan = entry.spans[0];
+    if (!firstSpan) continue;
     const { y1, y2 } = makeSpanBounds(entry.spans);
     columns.set(key, {
       ...entry,
@@ -949,8 +990,8 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
       allowTargetCorridor: false,
       y1,
       y2,
-      sourceId: entry.spans.length === 1 ? entry.spans[0].sourceId : '',
-      targetId: entry.spans[0].targetId,
+      sourceId: entry.spans.length === 1 ? firstSpan.sourceId : '',
+      targetId: firstSpan.targetId,
       spans: entry.spans,
     });
   }
@@ -1060,7 +1101,7 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
         addCand(obs.right + 4);
       }
 
-      let bestCand = candidates[0];
+      let bestCand = candidates[0] ?? col.baseX;
       let bestHits = Infinity;
 
       for (const cand of candidates) {
@@ -1091,7 +1132,7 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
       columnHasCrossing.set(key, bestHits > 0);
     }
 
-    const chosenX = columnX.get(key)!;
+    const chosenX = columnX.get(key) ?? col.baseX;
     const b = bucketOf(chosenX);
     const priority = (++nodeSeq * 2654435761) >>> 0;
     const placedSpan: PlacedSpan = {
@@ -1116,19 +1157,20 @@ export function routeDependencyArrows<T extends DependencyArrowEdge>(
       const targetKey = `forward-target|${arrow.targetId}`;
       const sourceKey = `forward|${arrow.sourceId}`;
       const colKey = columnX.has(targetKey) ? targetKey : sourceKey;
-      const turnX = columnX.get(colKey)!;
+      const turnX = columnX.get(colKey) ?? Math.max(globalMinX, defaultTurnX(arrow));
       midXOffset = turnX - defaultTurnX(arrow);
       hasObstacleCrossing = columnHasCrossing.get(colKey) ?? false;
       pathOptions = { cornerRadius, minX: globalMinX, turnX };
     } else {
       const key = laneKey(arrow);
-      const unit = gutterUnits.get(key)!;
-      const y = laneY.get(key)!;
+      const unit = gutterUnits.get(key);
+      const baseY = unit?.baseY ?? arrow.fromY + laneDirection(arrow) * ARROW_LANE_OFFSET;
+      const y = laneY.get(key) ?? baseY;
       const exitKey = `exit|${arrow.sourceId}`;
       const entryKey = `entry|${arrow.targetId}`;
-      const exitX = columnX.get(exitKey)!;
-      const entryX = columnX.get(entryKey)!;
-      laneYOffset = y - unit.baseY;
+      const exitX = columnX.get(exitKey) ?? Math.max(globalMinX, arrow.fromX + EXIT_STUB);
+      const entryX = columnX.get(entryKey) ?? Math.max(globalMinX, arrow.toX - ENTRY_STUB);
+      laneYOffset = y - baseY;
       midXOffset = exitX - (arrow.fromX + EXIT_STUB);
       hasObstacleCrossing = (columnHasCrossing.get(exitKey) ?? false) || (columnHasCrossing.get(entryKey) ?? false);
       pathOptions = { cornerRadius, minX: globalMinX, exitX, entryX, laneY: y };

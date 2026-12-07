@@ -213,7 +213,7 @@ describe('parseIssueIdTokens', () => {
   });
 
   it('truncates to maxTokens (default 20) and sets truncated flag', () => {
-    const ids = Array.from({ length: 25 }, (_, i) => `eng-${i + 1}`);
+    const ids = Array.from({ length: 25 }, (_, i) => `eng-${String(i + 1)}`);
     const result = parseIssueIdTokens(ids.join(', '));
 
     expect(result.tokens).toHaveLength(20);

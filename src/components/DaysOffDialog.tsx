@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import type { NewDayOff, DayOff } from '@/types';
 import { formatDayOffRange, parseDayOffInput } from '@/utils/daysOff';
 
@@ -42,7 +42,9 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
     labelRef.current?.focus();
-    return () => previouslyFocused?.focus?.();
+    return () => {
+      previouslyFocused?.focus();
+    };
   }, []);
 
   useEffect(() => {
@@ -54,10 +56,12 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
       }
     };
     document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
+    return () => {
+      document.removeEventListener('keydown', handler);
+    };
   }, [onClose]);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (saving) return;
     if (scope === 'person' && !person.trim()) {
@@ -94,12 +98,14 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
 
   return (
     <div
+      role="presentation"
       data-dialog-backdrop="days-off"
       className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm"
       onMouseDown={(e) => {
         backdropMouseDownRef.current = e.target === e.currentTarget;
       }}
       onClick={(e) => {
+        e.stopPropagation();
         const startedOnBackdrop = backdropMouseDownRef.current;
         backdropMouseDownRef.current = false;
         if (startedOnBackdrop && e.target === e.currentTarget) {
@@ -112,7 +118,6 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
         aria-modal="true"
         aria-label="Days Off"
         className="bg-bg-card border border-border-secondary rounded-lg shadow-xl w-full max-w-lg max-h-[85vh] overflow-y-auto m-4"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-border-primary">
           <div>
@@ -144,7 +149,13 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
           </button>
         </div>
 
-        <form onSubmit={submit} className="px-6 py-4 border-b border-border-primary flex flex-col gap-3" noValidate>
+        <form
+          onSubmit={(e) => {
+            void submit(e);
+          }}
+          className="px-6 py-4 border-b border-border-primary flex flex-col gap-3"
+          noValidate
+        >
           <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider">Add days off</h3>
           <div>
             <label htmlFor={ids.label} className="text-[11px] text-text-muted mb-1 block">
@@ -155,7 +166,9 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
               ref={labelRef}
               type="text"
               value={label}
-              onChange={(e) => setLabel(e.target.value)}
+              onChange={(e) => {
+                setLabel(e.target.value);
+              }}
               placeholder="Thanksgiving, Plant shutdown, Alex on vacation…"
               maxLength={200}
               className={inputCls}
@@ -170,7 +183,9 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
                 id={ids.start}
                 type="date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => {
+                  setStartDate(e.target.value);
+                }}
                 className={inputCls}
               />
             </div>
@@ -183,7 +198,9 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
                 type="date"
                 value={endDate}
                 min={startDate || undefined}
-                onChange={(e) => setEndDate(e.target.value)}
+                onChange={(e) => {
+                  setEndDate(e.target.value);
+                }}
                 className={inputCls}
               />
             </div>
@@ -196,7 +213,9 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
               <select
                 id={ids.scope}
                 value={scope}
-                onChange={(e) => setScope(e.target.value as Scope)}
+                onChange={(e) => {
+                  setScope(e.target.value as Scope);
+                }}
                 className={`${inputCls} cursor-pointer`}
               >
                 <option value="company">Company-wide</option>
@@ -213,7 +232,9 @@ export default function DaysOffDialog({ entries, assignees, loaded, onAdd, onRem
                   type="text"
                   list={ids.people}
                   value={person}
-                  onChange={(e) => setPerson(e.target.value)}
+                  onChange={(e) => {
+                    setPerson(e.target.value);
+                  }}
                   placeholder="Assignee name"
                   maxLength={200}
                   className={inputCls}

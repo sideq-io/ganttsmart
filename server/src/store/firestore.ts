@@ -89,8 +89,13 @@ export function createFirestoreStore(db: Firestore): Store {
         const stored = toTokens((snap.data() as UserDoc | undefined)?.linear);
         if (stored === null) return null;
         if (stored.refreshToken !== expectedRefreshToken) return stored;
-        tx.update(ref, { linear: toTokens(next), updatedAt: FieldValue.serverTimestamp() });
-        return toTokens(next) as LinearTokens;
+        const nextCopy: LinearTokens = {
+          accessToken: next.accessToken,
+          refreshToken: next.refreshToken,
+          expiresAt: next.expiresAt,
+        };
+        tx.update(ref, { linear: nextCopy, updatedAt: FieldValue.serverTimestamp() });
+        return nextCopy;
       });
     },
 

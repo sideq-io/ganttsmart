@@ -167,7 +167,9 @@ describe('persistence', () => {
       getItem: (k: string) => store.get(k) ?? null,
       setItem: (k: string, v: string) => void store.set(k, v),
       removeItem: (k: string) => void store.delete(k),
-      clear: () => store.clear(),
+      clear: () => {
+        store.clear();
+      },
       key: (i: number) => [...store.keys()][i] ?? null,
       get length() {
         return store.size;
@@ -262,7 +264,7 @@ describe('persistence', () => {
     it('bumps stored 96px id width to 120px once while preserving custom widths', () => {
       localStorage.setItem('gantt_column_widths', JSON.stringify({ ...DEFAULT_COLUMN_WIDTHS, id: 96, task: 340 }));
       expect(loadColumnWidths()).toEqual({ ...DEFAULT_COLUMN_WIDTHS, id: 120, task: 340 });
-      expect(JSON.parse(localStorage.getItem('gantt_column_widths')!)).toMatchObject({
+      expect(JSON.parse(localStorage.getItem('gantt_column_widths') ?? 'null')).toMatchObject({
         id: 120,
         task: 340,
       });
@@ -302,7 +304,7 @@ describe('persistence', () => {
         JSON.stringify({ ...DEFAULT_COLUMN_WIDTHS, start: 86, due: 86, task: 340 }),
       );
       expect(loadColumnWidths()).toEqual({ ...DEFAULT_COLUMN_WIDTHS, start: 112, due: 112, task: 340 });
-      expect(JSON.parse(localStorage.getItem('gantt_column_widths')!)).toMatchObject({
+      expect(JSON.parse(localStorage.getItem('gantt_column_widths') ?? 'null')).toMatchObject({
         start: 112,
         due: 112,
         task: 340,
@@ -357,7 +359,7 @@ describe('persistence', () => {
         JSON.stringify({ ...DEFAULT_COLUMN_WIDTHS, duration: 80, task: 340 }),
       );
       expect(loadColumnWidths()).toEqual({ ...DEFAULT_COLUMN_WIDTHS, duration: 96, task: 340 });
-      expect(JSON.parse(localStorage.getItem('gantt_column_widths')!)).toMatchObject({
+      expect(JSON.parse(localStorage.getItem('gantt_column_widths') ?? 'null')).toMatchObject({
         duration: 96,
         task: 340,
       });
@@ -396,8 +398,12 @@ describe('persistence', () => {
     });
     expect(loadVisibleColumns()).toEqual(DEFAULT_VISIBLE_COLUMNS);
     expect(loadColumnWidths()).toEqual(DEFAULT_COLUMN_WIDTHS);
-    expect(() => saveVisibleColumns(['task', 'due'])).not.toThrow();
-    expect(() => saveColumnWidths(DEFAULT_COLUMN_WIDTHS)).not.toThrow();
+    expect(() => {
+      saveVisibleColumns(['task', 'due']);
+    }).not.toThrow();
+    expect(() => {
+      saveColumnWidths(DEFAULT_COLUMN_WIDTHS);
+    }).not.toThrow();
   });
 });
 

@@ -143,7 +143,9 @@ export default function SingleDatePicker({
           onPlaced={(el) => {
             el.querySelector<HTMLElement>('button[tabindex="0"], button')?.focus();
           }}
-          onKeyDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+          }}
           role="dialog"
           aria-label={popoverLabel}
           data-popover={popoverKind}
@@ -157,7 +159,6 @@ export default function SingleDatePicker({
             defaultMonth={defaultMonth}
             disabled={disabledMatchers}
             onSelect={(d) => {
-              if (!d) return;
               const iso = formatIsoDate(d);
               if (maxDate && iso > maxDate) return;
               if (minDate && iso < minDate) return;

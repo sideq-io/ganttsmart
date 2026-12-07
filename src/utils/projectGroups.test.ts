@@ -91,12 +91,12 @@ describe('projectGroups', () => {
       });
 
       expect(groups).toHaveLength(1);
-      expect(groups[0].id).toBe('proj-primary');
-      expect(groups[0].name).toBe('Core Platform');
-      expect(groups[0].isPrimary).toBe(true);
-      expect(groups[0].tasks).toEqual([t1, t2]);
-      expect(groups[0].scheduledMilestones).toHaveLength(1);
-      expect(groups[0].unscheduledMilestones).toHaveLength(1);
+      expect(groups[0]?.id).toBe('proj-primary');
+      expect(groups[0]?.name).toBe('Core Platform');
+      expect(groups[0]?.isPrimary).toBe(true);
+      expect(groups[0]?.tasks).toEqual([t1, t2]);
+      expect(groups[0]?.scheduledMilestones).toHaveLength(1);
+      expect(groups[0]?.unscheduledMilestones).toHaveLength(1);
     });
 
     it('returns a single group when only one external project has visible tasks', () => {
@@ -116,9 +116,9 @@ describe('projectGroups', () => {
       });
 
       expect(groups).toHaveLength(1);
-      expect(groups[0].id).toBe('proj-ext');
-      expect(groups[0].name).toBe('Billing');
-      expect(groups[0].isPrimary).toBe(false);
+      expect(groups[0]?.id).toBe('proj-ext');
+      expect(groups[0]?.name).toBe('Billing');
+      expect(groups[0]?.isPrimary).toBe(false);
     });
 
     it('groups multi-project tasks with primary first and external projects sorted alphabetically', () => {
@@ -181,8 +181,8 @@ describe('projectGroups', () => {
         scheduledMilestones: [],
         unscheduledMilestones: [],
       });
-      expect(fallbackGroups[0].summaryStart).toBe('2026-05-02');
-      expect(fallbackGroups[0].summaryEnd).toBe('2026-05-20');
+      expect(fallbackGroups[0]?.summaryStart).toBe('2026-05-02');
+      expect(fallbackGroups[0]?.summaryEnd).toBe('2026-05-20');
 
       // Uses explicit project dates when provided
       const explicitGroups = buildProjectGroups({
@@ -192,8 +192,8 @@ describe('projectGroups', () => {
         scheduledMilestones: [],
         unscheduledMilestones: [],
       });
-      expect(explicitGroups[0].summaryStart).toBe('2026-05-01');
-      expect(explicitGroups[0].summaryEnd).toBe('2026-06-01');
+      expect(explicitGroups[0]?.summaryStart).toBe('2026-05-01');
+      expect(explicitGroups[0]?.summaryEnd).toBe('2026-06-01');
     });
 
     it('clamps summaryStart <= summaryEnd when explicit startDate exceeds summaryEnd', () => {
@@ -207,8 +207,8 @@ describe('projectGroups', () => {
         scheduledMilestones: [],
         unscheduledMilestones: [],
       });
-      expect(clampedToMin[0].summaryStart).toBe('2026-05-05');
-      expect(clampedToMin[0].summaryEnd).toBe('2026-05-15');
+      expect(clampedToMin[0]?.summaryStart).toBe('2026-05-05');
+      expect(clampedToMin[0]?.summaryEnd).toBe('2026-05-15');
 
       // startDate > targetDate and minStart > targetDate -> clamp to summaryEnd
       const clampedToEnd = buildProjectGroups({
@@ -218,8 +218,8 @@ describe('projectGroups', () => {
         scheduledMilestones: [],
         unscheduledMilestones: [],
       });
-      expect(clampedToEnd[0].summaryStart).toBe('2026-05-03');
-      expect(clampedToEnd[0].summaryEnd).toBe('2026-05-03');
+      expect(clampedToEnd[0]?.summaryStart).toBe('2026-05-03');
+      expect(clampedToEnd[0]?.summaryEnd).toBe('2026-05-03');
     });
 
     it('classifies external project milestones using externalProjects metadata and tasks', () => {
@@ -268,13 +268,14 @@ describe('projectGroups', () => {
         today: new Date('2026-06-05T00:00:00'),
       });
 
-      const extGroup = groups.find((g) => g.id === 'proj-ext')!;
-      expect(extGroup.scheduledMilestones.map((m) => [m.id, m.effectiveTargetDate, m.isTargetImplicit])).toEqual([
+      const extGroup = groups.find((g) => g.id === 'proj-ext');
+      expect(extGroup).toBeDefined();
+      expect(extGroup?.scheduledMilestones.map((m) => [m.id, m.effectiveTargetDate, m.isTargetImplicit])).toEqual([
         ['ms-implicit', '2026-06-14', true],
         ['ms-explicit', '2026-06-20', false],
       ]);
-      expect(extGroup.unscheduledMilestones.map((m) => m.id)).toEqual(['ms-empty']);
-      expect(extGroup.unscheduledTasks).toEqual([extUnscheduled]);
+      expect(extGroup?.unscheduledMilestones.map((m) => m.id)).toEqual(['ms-empty']);
+      expect(extGroup?.unscheduledTasks).toEqual([extUnscheduled]);
     });
   });
 
@@ -351,9 +352,9 @@ describe('projectGroups', () => {
         ['proj-alpha', 'Alpha', false],
         ['proj-beta', 'Beta', false],
       ]);
-      expect(groups[0].unscheduledTasks).toEqual([localUnscheduled]);
-      expect(groups[1].unscheduledMilestones.map((m) => m.id)).toEqual(['ms-alpha-u']);
-      expect(groups[2].unscheduledTasks).toEqual([betaUnscheduled]);
+      expect(groups[0]?.unscheduledTasks).toEqual([localUnscheduled]);
+      expect(groups[1]?.unscheduledMilestones.map((m) => m.id)).toEqual(['ms-alpha-u']);
+      expect(groups[2]?.unscheduledTasks).toEqual([betaUnscheduled]);
     });
 
     it('includes primary when it only has unscheduled milestones', () => {
@@ -364,8 +365,8 @@ describe('projectGroups', () => {
       });
 
       expect(groups).toHaveLength(1);
-      expect(groups[0].id).toBe('proj-primary');
-      expect(groups[0].unscheduledMilestones).toHaveLength(1);
+      expect(groups[0]?.id).toBe('proj-primary');
+      expect(groups[0]?.unscheduledMilestones).toHaveLength(1);
     });
   });
 });

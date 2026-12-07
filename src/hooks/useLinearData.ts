@@ -133,7 +133,7 @@ function saveSelectedScope(scope: ActiveScope): void {
 function loadCustomOrder(scopeKey: string): string[] {
   if (!scopeKey) return [];
   try {
-    const parsed = JSON.parse(localStorage.getItem(customOrderKey(scopeKey)) || '[]');
+    const parsed: unknown = JSON.parse(localStorage.getItem(customOrderKey(scopeKey)) || '[]');
     return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
   } catch {
     return [];
@@ -164,12 +164,23 @@ interface UndoCommand {
   rollbackRevert?: () => void;
 }
 
+type FieldPatch<T> = { [K in keyof T]?: T[K] | undefined };
+
+function mergePatch<T extends object>(base: T, patch: FieldPatch<T>): T {
+  const out = { ...base } as Record<string, unknown>;
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) Reflect.deleteProperty(out, k);
+    else out[k] = v;
+  }
+  return out as T;
+}
+
 interface MutateTaskFieldParams {
   taskUuid: string;
   debounceGroupKey?: string;
   apply: (task: Task) => Task;
   /** Reads the fields touched by `apply`, so they can be restored without touching other edits */
-  fields: (task: Task) => Partial<Task>;
+  fields: (task: Task) => FieldPatch<Task>;
   validate?: (task: Task) => string | null;
   persist: () => Promise<void>;
   undoPersist?: ((task: Task) => Promise<void>) | null;
@@ -183,17 +194,17 @@ interface MutateTaskFieldParams {
 let undoIdCounter = 0;
 function nextUndoId(): string {
   undoIdCounter = (undoIdCounter + 1) % 1_000_000;
-  return `undo-${Date.now()}-${undoIdCounter}`;
+  return `undo-${String(Date.now())}-${String(undoIdCounter)}`;
 }
 
 function projectIdFromRowKey(rowKey: string): string | null {
   const match = rowKey.match(/(?:^|\/)proj:([^/]+)$/);
-  return match ? match[1] : null;
+  return match?.[1] ?? null;
 }
 
 function initiativeIdFromRowKey(rowKey: string): string | null {
   const match = rowKey.match(/(?:^|\/)init:([^/]+)$/);
-  return match ? match[1] : null;
+  return match?.[1] ?? null;
 }
 
 function parentRowPrefix(rowKey: string): string {
@@ -228,13 +239,15 @@ function spliceSiblingsIntoCustomOrder(
   let idx = 0;
   for (const u of currentOrder) {
     if (siblingSet.has(u)) {
-      if (idx < reorderedSiblings.length) result.push(reorderedSiblings[idx++]);
+      const next = reorderedSiblings[idx++];
+      if (next !== undefined) result.push(next);
     } else {
       result.push(u);
     }
   }
   while (idx < reorderedSiblings.length) {
-    result.push(reorderedSiblings[idx++]);
+    const next = reorderedSiblings[idx++];
+    if (next !== undefined) result.push(next);
   }
   return result;
 }
@@ -313,7 +326,7 @@ export function useLinearData(
     Map<
       string,
       {
-        snapshot: Partial<Task>;
+        snapshot: FieldPatch<Task>;
         promotedLocalPids: Set<string>;
         promotedExternalPids: Set<string>;
         originalTasksByPid: Map<string, Task>;
@@ -321,8 +334,8 @@ export function useLinearData(
       }
     >
   >(new Map());
-  const pendingProjectBasesRef = useRef<Map<string, { snapshot: Partial<ProjectNode>; token: symbol }>>(new Map());
-  const pendingInitiativeBasesRef = useRef<Map<string, { snapshot: Partial<InitiativeNode>; token: symbol }>>(
+  const pendingProjectBasesRef = useRef<Map<string, { snapshot: FieldPatch<ProjectNode>; token: symbol }>>(new Map());
+  const pendingInitiativeBasesRef = useRef<Map<string, { snapshot: FieldPatch<InitiativeNode>; token: symbol }>>(
     new Map(),
   );
   const pendingMilestoneBasesRef = useRef<Map<string, { prevTargetDate: string | null; token: symbol }>>(new Map());
@@ -674,15 +687,19 @@ export function useLinearData(
     if (draggedIdx === -1 || targetIdx === -1) return;
 
     const visualParentIdx = (idx: number): number => {
-      const d = visibleRows[idx].depth;
+      const rowAtIdx = visibleRows[idx];
+      if (!rowAtIdx) return -1;
+      const d = rowAtIdx.depth;
       for (let j = idx - 1; j >= 0; j--) {
-        if (visibleRows[j].depth < d) return j;
+        const rj = visibleRows[j];
+        if (rj && rj.depth < d) return j;
       }
       return -1;
     };
 
     const draggedRow = visibleRows[draggedIdx];
     const targetRow = visibleRows[targetIdx];
+    if (!draggedRow || !targetRow) return;
 
     if (draggedRow.kind === 'issue') {
       if (targetRow.kind !== 'issue') {
@@ -697,14 +714,17 @@ export function useLinearData(
       }
 
       let anchorIdx = targetIdx;
-      while (anchorIdx !== -1 && visibleRows[anchorIdx].depth > draggedRow.depth) {
+      while (anchorIdx !== -1) {
+        const anchorCandidate = visibleRows[anchorIdx];
+        if (!anchorCandidate || anchorCandidate.depth <= draggedRow.depth) break;
         anchorIdx = visualParentIdx(anchorIdx);
       }
+      const anchorRow = anchorIdx === -1 ? undefined : visibleRows[anchorIdx];
       if (
-        anchorIdx === -1 ||
+        !anchorRow ||
         anchorIdx === draggedIdx ||
-        visibleRows[anchorIdx].kind !== 'issue' ||
-        visibleRows[anchorIdx].depth !== draggedRow.depth ||
+        anchorRow.kind !== 'issue' ||
+        anchorRow.depth !== draggedRow.depth ||
         visualParentIdx(anchorIdx) !== visualParentIdx(draggedIdx)
       ) {
         toast('Sub-issues can only be reordered within their parent');
@@ -724,7 +744,7 @@ export function useLinearData(
       const projOrder = reorderWithinHierarchy(
         orderedProjTasks,
         draggedRow.uuid,
-        visibleRows[anchorIdx].uuid,
+        anchorRow.uuid,
         placeAfter,
         visibleProjIssueUuids,
       );
@@ -761,7 +781,7 @@ export function useLinearData(
     const siblingUuids: string[] = [];
     for (let i = 0; i < visibleRows.length; i++) {
       const r = visibleRows[i];
-      if (r.kind !== 'issue' && r.depth === draggedRow.depth && visualParentIdx(i) === draggedParentIdx) {
+      if (r && r.kind !== 'issue' && r.depth === draggedRow.depth && visualParentIdx(i) === draggedParentIdx) {
         if (!siblingUuids.includes(r.uuid)) siblingUuids.push(r.uuid);
       }
     }
@@ -794,8 +814,8 @@ export function useLinearData(
     let command: UndoCommand | undefined;
     if (targetId) {
       const idx = undoStackRef.current.findIndex((c) => c.id === targetId);
-      if (idx === -1) return false;
-      const cmd = undoStackRef.current[idx];
+      const cmd = idx === -1 ? undefined : undoStackRef.current[idx];
+      if (!cmd) return false;
       const isSuperseded = undoStackRef.current.some((c, i) => i > idx && c.targetKey === cmd.targetKey);
       undoStackRef.current.splice(idx, 1);
       if (isSuperseded) return false;
@@ -809,11 +829,12 @@ export function useLinearData(
     mutationEpochRef.current++;
     command.revertLocal();
 
-    if (command.revertPersist) {
+    const revertPersist = command.revertPersist;
+    if (revertPersist) {
       pendingMutations.current++;
       const runPersist = async (): Promise<boolean> => {
         try {
-          await command.revertPersist!();
+          await revertPersist();
           if (scopeKeyString(activeScopeRef.current) !== originScopeKey) return false;
           if (!targetId) {
             toastSuccess(`Undone: ${command.label}`);
@@ -1120,7 +1141,7 @@ export function useLinearData(
           unscheduledTasks: result.unscheduledTasks,
           externalTasks: result.externalTasks,
           externalUnscheduledTasks: result.externalUnscheduledTasks,
-          externalProjects: result.externalProjects ?? [],
+          externalProjects: Array.isArray(result.externalProjects) ? result.externalProjects : [],
           fetchedAt: Date.now(),
         };
 
@@ -1157,7 +1178,7 @@ export function useLinearData(
               leadId: existing?.leadId ?? null,
               initiativeIds: existing?.initiativeIds ?? [],
               milestones: result.milestones,
-              completedAt: existing?.completedAt,
+              ...(existing?.completedAt ? { completedAt: existing.completedAt } : {}),
             });
             return next;
           });
@@ -1168,7 +1189,7 @@ export function useLinearData(
         }
         setLastSynced(new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }));
 
-        if (!options.silent && result.warnings?.length) {
+        if (!options.silent && Array.isArray(result.warnings) && result.warnings.length > 0) {
           for (const warning of result.warnings) {
             toast(warning, 'info');
           }
@@ -1416,7 +1437,7 @@ export function useLinearData(
             toastError('Linear session expired. Reconnecting...');
             onAuthErrorRef.current?.();
           } else {
-            const firstMsg = (rejected[0].reason as Error)?.message || 'Unknown error';
+            const firstMsg = (rejected[0]?.reason as Error | undefined)?.message || 'Unknown error';
             toastError(`Failed to load project issues: ${firstMsg}`);
           }
           break;
@@ -1494,7 +1515,7 @@ export function useLinearData(
           [...expandedProjectIds].map((pid) => loadProjectIssuesIntoCache(pid, { showSpinner: false, force: true })),
         );
       })
-      .catch((e) => {
+      .catch((e: unknown) => {
         setError((e as Error).message || 'Failed to refresh');
       })
       .finally(() => {
@@ -1521,8 +1542,12 @@ export function useLinearData(
     setDayWidthState(value);
   }, []);
 
-  const zoomIn = useCallback(() => setDayWidth((w) => zoomDayWidth(w, ZOOM_STEP)), [setDayWidth]);
-  const zoomOut = useCallback(() => setDayWidth((w) => zoomDayWidth(w, 1 / ZOOM_STEP)), [setDayWidth]);
+  const zoomIn = useCallback(() => {
+    setDayWidth((w) => zoomDayWidth(w, ZOOM_STEP));
+  }, [setDayWidth]);
+  const zoomOut = useCallback(() => {
+    setDayWidth((w) => zoomDayWidth(w, 1 / ZOOM_STEP));
+  }, [setDayWidth]);
 
   const timeScale = useMemo(() => deriveTimeScale(dayWidth), [dayWidth]);
 
@@ -1544,63 +1569,58 @@ export function useLinearData(
     }: MutateTaskFieldParams): Promise<boolean> => {
       if (!linearTokenRef.current) return false;
 
-      let foundLocation: 'tasks' | 'unscheduled' | 'external' | 'externalUnscheduled' | null = null;
-      let ownerProjectId: string | null = null;
-      let foundTask: Task | undefined;
+      interface FoundTaskMatch {
+        task: Task;
+        location: 'tasks' | 'unscheduled' | 'external' | 'externalUnscheduled';
+        projectId: string;
+      }
 
-      const findInCache = (pid: string, loaded: LoadedProjectTasks | undefined, includeExternal: boolean): boolean => {
-        if (!loaded) return false;
+      const findInCache = (
+        pid: string,
+        loaded: LoadedProjectTasks | undefined,
+        includeExternal: boolean,
+      ): FoundTaskMatch | null => {
+        if (!loaded) return null;
         const tLocal = loaded.tasks.find((t) => t.uuid === taskUuid);
-        if (tLocal) {
-          foundTask = tLocal;
-          foundLocation = 'tasks';
-          ownerProjectId = pid;
-          return true;
-        }
+        if (tLocal) return { task: tLocal, location: 'tasks', projectId: pid };
         const tUnsched = loaded.unscheduledTasks.find((t) => t.uuid === taskUuid);
-        if (tUnsched) {
-          foundTask = tUnsched;
-          foundLocation = 'unscheduled';
-          ownerProjectId = pid;
-          return true;
-        }
+        if (tUnsched) return { task: tUnsched, location: 'unscheduled', projectId: pid };
         if (includeExternal) {
           const tExt = loaded.externalTasks.find((t) => t.uuid === taskUuid);
-          if (tExt) {
-            foundTask = tExt;
-            foundLocation = 'external';
-            ownerProjectId = pid;
-            return true;
-          }
+          if (tExt) return { task: tExt, location: 'external', projectId: pid };
           const tExtUnsched = loaded.externalUnscheduledTasks.find((t) => t.uuid === taskUuid);
-          if (tExtUnsched) {
-            foundTask = tExtUnsched;
-            foundLocation = 'externalUnscheduled';
-            ownerProjectId = pid;
-            return true;
-          }
+          if (tExtUnsched) return { task: tExtUnsched, location: 'externalUnscheduled', projectId: pid };
         }
-        return false;
+        return null;
       };
 
+      let match: FoundTaskMatch | null = null;
       // 1. In project scope, check the active project's cache first (local, then external)
       if (activeScopeRef.current.kind === 'project' && activeScopeRef.current.id) {
-        findInCache(activeScopeRef.current.id, tasksByProjectIdRef.current.get(activeScopeRef.current.id), true);
+        match = findInCache(
+          activeScopeRef.current.id,
+          tasksByProjectIdRef.current.get(activeScopeRef.current.id),
+          true,
+        );
       }
 
       // 2. Otherwise (or if not in active project), prefer local task caches over external caches across all loaded projects
-      if (!foundTask) {
+      if (!match) {
         for (const [pid, loaded] of tasksByProjectIdRef.current.entries()) {
-          if (findInCache(pid, loaded, false)) break;
+          match = findInCache(pid, loaded, false);
+          if (match) break;
         }
       }
-      if (!foundTask) {
+      if (!match) {
         for (const [pid, loaded] of tasksByProjectIdRef.current.entries()) {
-          if (findInCache(pid, loaded, true)) break;
+          match = findInCache(pid, loaded, true);
+          if (match) break;
         }
       }
 
-      if (!foundTask || !ownerProjectId || !foundLocation) return false;
+      if (!match) return false;
+      const foundTask = match.task;
+      const foundLocation = match.location;
 
       const isExternal = foundLocation === 'external' || foundLocation === 'externalUnscheduled';
       if (isExternal && !allowExternalEdits) {
@@ -1618,8 +1638,10 @@ export function useLinearData(
 
       const currentSnapshot = fields(foundTask);
       const existingBase = debounceGroupKey ? pendingTaskBasesRef.current.get(debounceGroupKey) : undefined;
-      const snapshot: Partial<Task> = existingBase ? { ...currentSnapshot, ...existingBase.snapshot } : currentSnapshot;
-      const baseTask: Task = existingBase ? { ...foundTask, ...snapshot } : foundTask;
+      const snapshot: FieldPatch<Task> = existingBase
+        ? { ...currentSnapshot, ...existingBase.snapshot }
+        : currentSnapshot;
+      const baseTask: Task = existingBase ? mergePatch(foundTask, snapshot) : foundTask;
       const appliedTask = apply(foundTask);
       const appliedFields = fields(appliedTask);
 
@@ -1662,33 +1684,37 @@ export function useLinearData(
             loaded.externalUnscheduledTasks.some((t) => t.uuid === taskUuid);
           if (!hasAny) return loaded;
 
-          let nextTasks = loaded.tasks.map((t) => (t.uuid === taskUuid ? { ...t, ...appliedFields } : t));
+          let nextTasks = loaded.tasks.map((t) => (t.uuid === taskUuid ? mergePatch(t, appliedFields) : t));
           let nextUnscheduled = loaded.unscheduledTasks;
-          if (promoteUnscheduled && loaded.unscheduledTasks.some((t) => t.uuid === taskUuid)) {
-            const orig = loaded.unscheduledTasks.find((t) => t.uuid === taskUuid)!;
-            const promoted = { ...apply(orig), isUnscheduled: undefined };
+          const origUnscheduled = promoteUnscheduled
+            ? loaded.unscheduledTasks.find((t) => t.uuid === taskUuid)
+            : undefined;
+          if (origUnscheduled) {
+            const promoted = mergePatch(apply(origUnscheduled), { isUnscheduled: undefined });
             nextUnscheduled = loaded.unscheduledTasks.filter((t) => t.uuid !== taskUuid);
             if (!nextTasks.some((t) => t.uuid === taskUuid)) {
               nextTasks = [...nextTasks, promoted];
             }
           } else {
             nextUnscheduled = loaded.unscheduledTasks.map((t) =>
-              t.uuid === taskUuid ? { ...t, ...appliedFields } : t,
+              t.uuid === taskUuid ? mergePatch(t, appliedFields) : t,
             );
           }
 
-          let nextExtTasks = loaded.externalTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...appliedFields } : t));
+          let nextExtTasks = loaded.externalTasks.map((t) => (t.uuid === taskUuid ? mergePatch(t, appliedFields) : t));
           let nextExtUnscheduled = loaded.externalUnscheduledTasks;
-          if (promoteUnscheduled && loaded.externalUnscheduledTasks.some((t) => t.uuid === taskUuid)) {
-            const origExt = loaded.externalUnscheduledTasks.find((t) => t.uuid === taskUuid)!;
-            const promotedExt = { ...apply(origExt), isUnscheduledExternal: undefined };
+          const origExt = promoteUnscheduled
+            ? loaded.externalUnscheduledTasks.find((t) => t.uuid === taskUuid)
+            : undefined;
+          if (origExt) {
+            const promotedExt = mergePatch(apply(origExt), { isUnscheduledExternal: undefined });
             nextExtUnscheduled = loaded.externalUnscheduledTasks.filter((t) => t.uuid !== taskUuid);
             if (!nextExtTasks.some((t) => t.uuid === taskUuid)) {
               nextExtTasks = [...nextExtTasks, promotedExt];
             }
           } else {
             nextExtUnscheduled = loaded.externalUnscheduledTasks.map((t) =>
-              t.uuid === taskUuid ? { ...t, ...appliedFields } : t,
+              t.uuid === taskUuid ? mergePatch(t, appliedFields) : t,
             );
           }
 
@@ -1714,28 +1740,28 @@ export function useLinearData(
           let nextTasks = loaded.tasks;
           let nextUnscheduled = loaded.unscheduledTasks;
           if (promotedLocalPids.has(pid) && loaded.tasks.some((t) => t.uuid === taskUuid)) {
-            const orig = originalTasksByPid.get(pid) ?? foundTask!;
+            const orig = originalTasksByPid.get(pid) ?? foundTask;
             nextTasks = loaded.tasks.filter((t) => t.uuid !== taskUuid);
             nextUnscheduled = loaded.unscheduledTasks.some((t) => t.uuid === taskUuid)
-              ? loaded.unscheduledTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t))
-              : [...loaded.unscheduledTasks, { ...orig, ...snapshot }];
+              ? loaded.unscheduledTasks.map((t) => (t.uuid === taskUuid ? mergePatch(t, snapshot) : t))
+              : [...loaded.unscheduledTasks, mergePatch(orig, snapshot)];
           } else {
-            nextTasks = loaded.tasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t));
-            nextUnscheduled = loaded.unscheduledTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t));
+            nextTasks = loaded.tasks.map((t) => (t.uuid === taskUuid ? mergePatch(t, snapshot) : t));
+            nextUnscheduled = loaded.unscheduledTasks.map((t) => (t.uuid === taskUuid ? mergePatch(t, snapshot) : t));
           }
 
           let nextExtTasks = loaded.externalTasks;
           let nextExtUnscheduled = loaded.externalUnscheduledTasks;
           if (promotedExternalPids.has(pid) && loaded.externalTasks.some((t) => t.uuid === taskUuid)) {
-            const origExt = originalTasksByPid.get(`${pid}:ext`) ?? foundTask!;
+            const origExt = originalTasksByPid.get(`${pid}:ext`) ?? foundTask;
             nextExtTasks = loaded.externalTasks.filter((t) => t.uuid !== taskUuid);
             nextExtUnscheduled = loaded.externalUnscheduledTasks.some((t) => t.uuid === taskUuid)
-              ? loaded.externalUnscheduledTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t))
-              : [...loaded.externalUnscheduledTasks, { ...origExt, ...snapshot, isUnscheduledExternal: true }];
+              ? loaded.externalUnscheduledTasks.map((t) => (t.uuid === taskUuid ? mergePatch(t, snapshot) : t))
+              : [...loaded.externalUnscheduledTasks, { ...mergePatch(origExt, snapshot), isUnscheduledExternal: true }];
           } else {
-            nextExtTasks = loaded.externalTasks.map((t) => (t.uuid === taskUuid ? { ...t, ...snapshot } : t));
+            nextExtTasks = loaded.externalTasks.map((t) => (t.uuid === taskUuid ? mergePatch(t, snapshot) : t));
             nextExtUnscheduled = loaded.externalUnscheduledTasks.map((t) =>
-              t.uuid === taskUuid ? { ...t, ...snapshot } : t,
+              t.uuid === taskUuid ? mergePatch(t, snapshot) : t,
             );
           }
 
@@ -1787,7 +1813,14 @@ export function useLinearData(
           toastError('Linear session expired. Reconnecting...');
           onAuthErrorRef.current?.();
         } else {
-          toastError(`${failureMessage}: ${msg}`, onRetry);
+          toastError(
+            `${failureMessage}: ${msg}`,
+            onRetry
+              ? () => {
+                  void onRetry();
+                }
+              : undefined,
+          );
         }
         return false;
       } finally {
@@ -1815,10 +1848,10 @@ export function useLinearData(
       projectId: string;
       debounceGroupKey?: string;
       apply: (proj: ProjectNode) => ProjectNode;
-      fields: (proj: ProjectNode) => Partial<ProjectNode>;
+      fields: (proj: ProjectNode) => FieldPatch<ProjectNode>;
       validate?: (proj: ProjectNode) => string | null;
       persist: () => Promise<void>;
-      undoPersist?: ((proj: ProjectNode, snapshot: Partial<ProjectNode>) => Promise<void>) | null;
+      undoPersist?: ((proj: ProjectNode, snapshot: FieldPatch<ProjectNode>) => Promise<void>) | null;
       successMessage: string;
       undoLabel: string;
       failureMessage: string;
@@ -1837,10 +1870,10 @@ export function useLinearData(
 
       const currentSnapshot = fields(proj);
       const existingBase = debounceGroupKey ? pendingProjectBasesRef.current.get(debounceGroupKey) : undefined;
-      const snapshot: Partial<ProjectNode> = existingBase
+      const snapshot: FieldPatch<ProjectNode> = existingBase
         ? { ...currentSnapshot, ...existingBase.snapshot }
         : currentSnapshot;
-      const baseProj: ProjectNode = existingBase ? { ...proj, ...snapshot } : proj;
+      const baseProj: ProjectNode = existingBase ? mergePatch(proj, snapshot) : proj;
       const applied = fields(apply(proj));
 
       const opToken = Symbol();
@@ -1853,7 +1886,7 @@ export function useLinearData(
           const cur = prev.get(projectId);
           if (!cur) return prev;
           const next = new Map(prev);
-          next.set(projectId, { ...cur, ...applied });
+          next.set(projectId, mergePatch(cur, applied));
           return next;
         });
       };
@@ -1863,7 +1896,7 @@ export function useLinearData(
           const cur = prev.get(projectId);
           if (!cur) return prev;
           const next = new Map(prev);
-          next.set(projectId, { ...cur, ...snapshot });
+          next.set(projectId, mergePatch(cur, snapshot));
           return next;
         });
       };
@@ -1889,7 +1922,9 @@ export function useLinearData(
         });
         toast(successMessage, 'success', {
           label: 'Undo',
-          onClick: () => void executeUndo(undoId),
+          onClick: () => {
+            void executeUndo(undoId);
+          },
         });
         return true;
       } catch (e) {
@@ -1903,7 +1938,14 @@ export function useLinearData(
           toastError('Linear session expired. Reconnecting...');
           onAuthErrorRef.current?.();
         } else {
-          toastError(`${failureMessage}: ${msg}`, onRetry);
+          toastError(
+            `${failureMessage}: ${msg}`,
+            onRetry
+              ? () => {
+                  void onRetry();
+                }
+              : undefined,
+          );
         }
         return false;
       } finally {
@@ -1931,10 +1973,10 @@ export function useLinearData(
       initiativeId: string;
       debounceGroupKey?: string;
       apply: (init: InitiativeNode) => InitiativeNode;
-      fields: (init: InitiativeNode) => Partial<InitiativeNode>;
+      fields: (init: InitiativeNode) => FieldPatch<InitiativeNode>;
       validate?: (init: InitiativeNode) => string | null;
       persist: () => Promise<void>;
-      undoPersist?: ((init: InitiativeNode, snapshot: Partial<InitiativeNode>) => Promise<void>) | null;
+      undoPersist?: ((init: InitiativeNode, snapshot: FieldPatch<InitiativeNode>) => Promise<void>) | null;
       successMessage: string;
       undoLabel: string;
       failureMessage: string;
@@ -1953,10 +1995,10 @@ export function useLinearData(
 
       const currentSnapshot = fields(init);
       const existingBase = debounceGroupKey ? pendingInitiativeBasesRef.current.get(debounceGroupKey) : undefined;
-      const snapshot: Partial<InitiativeNode> = existingBase
+      const snapshot: FieldPatch<InitiativeNode> = existingBase
         ? { ...currentSnapshot, ...existingBase.snapshot }
         : currentSnapshot;
-      const baseInit: InitiativeNode = existingBase ? { ...init, ...snapshot } : init;
+      const baseInit: InitiativeNode = existingBase ? mergePatch(init, snapshot) : init;
       const applied = fields(apply(init));
 
       const opToken = Symbol();
@@ -1969,7 +2011,7 @@ export function useLinearData(
           const cur = prev.get(initiativeId);
           if (!cur) return prev;
           const next = new Map(prev);
-          next.set(initiativeId, { ...cur, ...applied });
+          next.set(initiativeId, mergePatch(cur, applied));
           return next;
         });
       };
@@ -1979,7 +2021,7 @@ export function useLinearData(
           const cur = prev.get(initiativeId);
           if (!cur) return prev;
           const next = new Map(prev);
-          next.set(initiativeId, { ...cur, ...snapshot });
+          next.set(initiativeId, mergePatch(cur, snapshot));
           return next;
         });
       };
@@ -2005,7 +2047,9 @@ export function useLinearData(
         });
         toast(successMessage, 'success', {
           label: 'Undo',
-          onClick: () => void executeUndo(undoId),
+          onClick: () => {
+            void executeUndo(undoId);
+          },
         });
         return true;
       } catch (e) {
@@ -2019,7 +2063,14 @@ export function useLinearData(
           toastError('Linear session expired. Reconnecting...');
           onAuthErrorRef.current?.();
         } else {
-          toastError(`${failureMessage}: ${msg}`, onRetry);
+          toastError(
+            `${failureMessage}: ${msg}`,
+            onRetry
+              ? () => {
+                  void onRetry();
+                }
+              : undefined,
+          );
         }
         return false;
       } finally {
@@ -2037,7 +2088,7 @@ export function useLinearData(
         debounceGroupKey: `task-due:${taskUuid}`,
         promoteUnscheduled: true,
         validate: (t) => (t.startDate && newDueDate < t.startDate ? 'Due date cannot be before start date' : null),
-        apply: (t) => ({ ...t, due: newDueDate, isDueImplicit: undefined }),
+        apply: (t) => mergePatch(t, { due: newDueDate, isDueImplicit: undefined }),
         fields: (t) => ({ due: t.due, isDueImplicit: t.isDueImplicit }),
         persist: () => updateIssueDueDate(linearTokenRef.current, taskUuid, newDueDate),
         undoPersist: (task) => {
@@ -2084,7 +2135,7 @@ export function useLinearData(
         debounceGroupKey: `task-schedule:${taskUuid}`,
         promoteUnscheduled: true,
         validate: () => (newStartDate && newStartDate > newDueDate ? 'Start date cannot be after due date' : null),
-        apply: (t) => ({ ...t, due: newDueDate, startDate: newStartDate, isDueImplicit: undefined }),
+        apply: (t) => mergePatch(t, { due: newDueDate, startDate: newStartDate, isDueImplicit: undefined }),
         fields: (t) => ({ due: t.due, startDate: t.startDate, isDueImplicit: t.isDueImplicit }),
         persist: () =>
           updateIssueSchedule(linearTokenRef.current, taskUuid, { dueDate: newDueDate, startDate: newStartDate }),
@@ -2301,11 +2352,11 @@ export function useLinearData(
       if (plan.length === 0) return [];
 
       const planByUuid = new Map(plan.map((p) => [p.task.uuid, p]));
-      const applySnap = (t: Task, p: ScheduleSnap): Task => ({
-        ...t,
-        ...(p.startDate ? { startDate: p.startDate } : {}),
-        ...(p.due ? { due: p.due, isDueImplicit: undefined } : {}),
-      });
+      const applySnap = (t: Task, p: ScheduleSnap): Task =>
+        mergePatch(t, {
+          ...(p.startDate ? { startDate: p.startDate } : {}),
+          ...(p.due ? { due: p.due, isDueImplicit: undefined } : {}),
+        });
 
       mutationEpochRef.current++;
       updateAllCachedTasks((loaded) => {
@@ -2314,10 +2365,14 @@ export function useLinearData(
         if (!hasMatch) return loaded;
         return {
           ...loaded,
-          tasks: loaded.tasks.map((t) => (planByUuid.has(t.uuid) ? applySnap(t, planByUuid.get(t.uuid)!) : t)),
-          externalTasks: loaded.externalTasks.map((t) =>
-            planByUuid.has(t.uuid) ? applySnap(t, planByUuid.get(t.uuid)!) : t,
-          ),
+          tasks: loaded.tasks.map((t) => {
+            const snap = planByUuid.get(t.uuid);
+            return snap ? applySnap(t, snap) : t;
+          }),
+          externalTasks: loaded.externalTasks.map((t) => {
+            const snap = planByUuid.get(t.uuid);
+            return snap ? applySnap(t, snap) : t;
+          }),
         };
       });
 
@@ -2341,14 +2396,13 @@ export function useLinearData(
           const revertFailed = (list: Task[]) =>
             list.map((t) => {
               const applied = failedByUuid.get(t.uuid);
-              if (!applied) return t;
+              const snap = planByUuid.get(t.uuid);
+              if (!applied || !snap) return t;
               const original = applied.task;
-              const snap = planByUuid.get(t.uuid)!;
-              return {
-                ...t,
+              return mergePatch(t, {
                 ...(snap.startDate && !applied.startDate ? { startDate: original.startDate } : {}),
                 ...(snap.due && !applied.due ? { due: original.due, isDueImplicit: original.isDueImplicit } : {}),
-              };
+              });
             });
           updateAllCachedTasks((loaded) => ({
             ...loaded,
@@ -2356,7 +2410,7 @@ export function useLinearData(
             externalTasks: revertFailed(loaded.externalTasks),
           }));
           toastError(
-            `Could not fully move ${failed.length} ${failed.length === 1 ? 'task' : 'tasks'} off ${added.label}`,
+            `Could not fully move ${String(failed.length)} ${failed.length === 1 ? 'task' : 'tasks'} off ${added.label}`,
           );
         }
         if (scopeKeyString(activeScopeRef.current) !== originScopeKey) return [];
@@ -2369,26 +2423,24 @@ export function useLinearData(
             const p = savedByUuid.get(t.uuid);
             if (!p) return t;
             const original = p.task;
-            return {
-              ...t,
+            return mergePatch(t, {
               ...(p.startDate ? { startDate: original.startDate } : {}),
               ...(p.due ? { due: original.due, isDueImplicit: original.isDueImplicit } : {}),
-            };
+            });
           });
         const applySaved = (list: Task[]) =>
           list.map((t) => {
             const p = savedByUuid.get(t.uuid);
             if (!p) return t;
-            return {
-              ...t,
+            return mergePatch(t, {
               ...(p.startDate ? { startDate: p.startDate } : {}),
               ...(p.due ? { due: p.due, isDueImplicit: undefined } : {}),
-            };
+            });
           });
         pushUndoCommand({
           id: undoId,
           targetKey: `snap:${added.label}`,
-          label: `${saved.length} ${saved.length === 1 ? 'task' : 'tasks'} moved off ${added.label}`,
+          label: `${String(saved.length)} ${saved.length === 1 ? 'task' : 'tasks'} moved off ${added.label}`,
           revertLocal: () => {
             updateAllCachedTasks((loaded) => ({
               ...loaded,
@@ -2421,7 +2473,7 @@ export function useLinearData(
           },
         });
         toast(
-          `${added.label} added: moved ${saved.length} ${saved.length === 1 ? 'task' : 'tasks'} to the next workday`,
+          `${added.label} added: moved ${String(saved.length)} ${saved.length === 1 ? 'task' : 'tasks'} to the next workday`,
           'success',
           {
             label: 'Undo',
@@ -2477,16 +2529,17 @@ export function useLinearData(
         return false;
       }
 
+      const resolvedOwnerProjectId = ownerProjectId;
       const existingBase = pendingMilestoneBasesRef.current.get(milestoneId);
       const prevTargetDate = existingBase ? existingBase.prevTargetDate : milestone.targetDate;
       const opToken = Symbol();
       pendingMilestoneBasesRef.current.set(milestoneId, { prevTargetDate, token: opToken });
       const setLocalMilestone = (targetDate: string | null) => {
         setProjectsById((prev) => {
-          const cur = prev.get(ownerProjectId!);
+          const cur = prev.get(resolvedOwnerProjectId);
           if (!cur || !cur.milestones.some((m) => m.id === milestoneId)) return prev;
           const next = new Map(prev);
-          next.set(ownerProjectId!, {
+          next.set(resolvedOwnerProjectId, {
             ...cur,
             milestones: cur.milestones.map((m) => (m.id === milestoneId ? { ...m, targetDate } : m)),
           });
@@ -2527,13 +2580,19 @@ export function useLinearData(
           id: undoId,
           targetKey: `milestone:${milestoneId}`,
           label: `${milestone.name} moved`,
-          revertLocal: () => setLocalMilestone(prevTargetDate),
-          revertPersist: () => updateMilestoneTargetDate(linearTokenRef.current, milestoneId, prevTargetDate ?? null),
-          rollbackRevert: () => setLocalMilestone(newTargetDate),
+          revertLocal: () => {
+            setLocalMilestone(prevTargetDate);
+          },
+          revertPersist: () => updateMilestoneTargetDate(linearTokenRef.current, milestoneId, prevTargetDate),
+          rollbackRevert: () => {
+            setLocalMilestone(newTargetDate);
+          },
         });
         toast(`${milestone.name} moved`, 'success', {
           label: 'Undo',
-          onClick: () => void executeUndo(undoId),
+          onClick: () => {
+            void executeUndo(undoId);
+          },
         });
         return true;
       } catch (e) {
@@ -2563,7 +2622,7 @@ export function useLinearData(
     (params: {
       taskUuid: string;
       apply: (task: Task) => Task;
-      fields: (task: Task) => Partial<Task>;
+      fields: (task: Task) => FieldPatch<Task>;
       persist: () => Promise<void>;
       undoPersist: (() => Promise<void>) | null;
       successMessage: string;
@@ -2695,7 +2754,8 @@ export function useLinearData(
       const completedAt = nextType === 'completed' ? proj.completedAt || new Date().toISOString() : undefined;
       return mutateProjectField({
         projectId,
-        apply: (p) => ({ ...p, status: nextStatus.name, statusId: nextStatus.id, statusType: nextType, completedAt }),
+        apply: (p) =>
+          mergePatch(p, { status: nextStatus.name, statusId: nextStatus.id, statusType: nextType, completedAt }),
         fields: (p) => ({
           status: p.status,
           statusId: p.statusId,
@@ -2782,7 +2842,7 @@ export function useLinearData(
       const completedAt = nextType === 'completed' ? init.completedAt || new Date().toISOString() : undefined;
       return mutateInitiativeField({
         initiativeId,
-        apply: (i) => ({ ...i, status: nextStatus, statusType: nextType, completedAt }),
+        apply: (i) => mergePatch(i, { status: nextStatus, statusType: nextType, completedAt }),
         fields: (i) => ({ status: i.status, statusType: i.statusType, completedAt: i.completedAt }),
         persist: () => updateInitiativeStatus(linearTokenRef.current, initiativeId, nextStatus),
         undoPersist: () => updateInitiativeStatus(linearTokenRef.current, initiativeId, init.status),
@@ -3374,23 +3434,24 @@ export function useLinearData(
         }
 
         let authExpiredDuringLookup = false;
-        fetchResults.forEach((res, idx) => {
+        for (const [idx, res] of fetchResults.entries()) {
           const requestedId = toFetch[idx];
+          if (requestedId === undefined) continue;
           if (res.status === 'rejected') {
-            const msg = (res.reason as Error)?.message || String(res.reason || 'Failed to load issue');
+            const msg = res.reason instanceof Error ? res.reason.message : String(res.reason || 'Failed to load issue');
             if (msg.includes('authentication expired')) {
               authExpiredDuringLookup = true;
             }
             failed.push({ id: requestedId, reason: msg });
-            return;
+            continue;
           }
 
           const { task, projectSummary } = res.value;
           const accepted = tryValidateCandidate(task, true);
-          if (!accepted) return;
+          if (!accepted) continue;
 
           const latestPair = validPairs[validPairs.length - 1];
-          if (latestPair.addedTask) {
+          if (latestPair?.addedTask) {
             if (!task.isExternal) {
               addedLocalTasks.push(task);
             } else if (!task.isUnscheduledExternal) {
@@ -3402,7 +3463,7 @@ export function useLinearData(
               addedProjectSummariesMap.set(projectSummary.id, projectSummary);
             }
           }
-        });
+        }
 
         if (authExpiredDuringLookup) {
           toastError('Linear session expired. Reconnecting...');
@@ -3471,19 +3532,21 @@ export function useLinearData(
         const failedPairs: RelationPair[] = [];
         let authExpiredDuringPersist = false;
 
-        persistResults.forEach((res, idx) => {
+        for (const [idx, res] of persistResults.entries()) {
           const pair = validPairs[idx];
+          if (!pair) continue;
           if (res.status === 'fulfilled') {
             succeededPairs.push(pair);
           } else {
             failedPairs.push(pair);
-            const msg = (res.reason as Error)?.message || String(res.reason || 'Failed to create relation');
+            const msg =
+              res.reason instanceof Error ? res.reason.message : String(res.reason || 'Failed to create relation');
             if (msg.includes('authentication expired')) {
               authExpiredDuringPersist = true;
             }
             failed.push({ id: pair.counterpartyId, reason: msg });
           }
-        });
+        }
 
         if (authExpiredDuringPersist) {
           toastError('Linear session expired. Reconnecting...');
@@ -3512,16 +3575,17 @@ export function useLinearData(
           return { added: [], failed };
         }
 
-        if (succeededPairs.length > 0) {
+        const firstSucceeded = succeededPairs[0];
+        if (firstSucceeded) {
           const undoId = nextUndoId();
           const targetKey =
             succeededPairs.length === 1
-              ? `relation:${succeededPairs[0].sourceTask.id}:${succeededPairs[0].targetTask.id}`
+              ? `relation:${firstSucceeded.sourceTask.id}:${firstSucceeded.targetTask.id}`
               : `relations-batch:${undoId}`;
           const label =
             succeededPairs.length === 1
-              ? `${succeededPairs[0].sourceTask.id} blocks ${succeededPairs[0].targetTask.id}`
-              : `${succeededPairs.length} dependencies on ${anchorTask.id}`;
+              ? `${firstSucceeded.sourceTask.id} blocks ${firstSucceeded.targetTask.id}`
+              : `${String(succeededPairs.length)} dependencies on ${anchorTask.id}`;
 
           const revertLocal = () => {
             updateAllCachedTasks((loaded) => {
@@ -3609,12 +3673,14 @@ export function useLinearData(
           const hiddenSuffix = !showExternalRef.current && involvesExternal ? ' (cross-project rows hidden)' : '';
           const toastMsg =
             succeededPairs.length === 1
-              ? `${succeededPairs[0].sourceTask.id} now blocks ${succeededPairs[0].targetTask.id}${hiddenSuffix}`
-              : `Added ${succeededPairs.length} dependencies to ${anchorTask.id}${hiddenSuffix}`;
+              ? `${firstSucceeded.sourceTask.id} now blocks ${firstSucceeded.targetTask.id}${hiddenSuffix}`
+              : `Added ${String(succeededPairs.length)} dependencies to ${anchorTask.id}${hiddenSuffix}`;
 
           toast(toastMsg, 'success', {
             label: 'Undo',
-            onClick: () => void executeUndo(undoId),
+            onClick: () => {
+              void executeUndo(undoId);
+            },
           });
         }
 
@@ -3632,7 +3698,7 @@ export function useLinearData(
     if (!initialLoadAttemptedTokenRef.current) {
       initialLoadAttemptedTokenRef.current = linearToken;
       initialDirectoryInFlightRef.current = true;
-      (async () => {
+      void (async () => {
         try {
           const { initiatives: loadedInits, projects: loadedProjs } = await loadDirectory();
           await applyInitialScopeFromDirectory(loadedInits, loadedProjs, true);
@@ -3756,7 +3822,15 @@ export function useLinearData(
       if (e.defaultPrevented) return;
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z')) {
         const target = e.target as HTMLElement | null;
-        if (target?.closest?.('[role="dialog"]') || document.querySelector?.('[role="dialog"]')) return;
+        const inTargetDialog =
+          target !== null && typeof (target as { closest?: unknown }).closest === 'function'
+            ? target.closest('[role="dialog"]')
+            : null;
+        const inDocDialog =
+          typeof (document as { querySelector?: unknown }).querySelector === 'function'
+            ? document.querySelector('[role="dialog"]')
+            : null;
+        if (inTargetDialog || inDocDialog) return;
         const tag = target?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
         e.preventDefault();
@@ -3764,7 +3838,9 @@ export function useLinearData(
       }
     };
     document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
+    return () => {
+      document.removeEventListener('keydown', handler);
+    };
   }, [undo]);
 
   return {

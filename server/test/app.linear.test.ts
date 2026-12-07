@@ -28,11 +28,11 @@ const config: Config = {
 };
 
 /** Requests carrying `x-test-user` are authenticated (as BOB for 'bob', else USER); anything else is rejected. */
-const identify: AppDeps['identify'] = async (req) => {
+const identify: AppDeps['identify'] = (req) => {
   const who = req.headers.get('x-test-user');
-  if (who === null) throw new UnauthorizedError('Missing IAP assertion');
-  if (who === 'bob') return { ...BOB };
-  return { ...USER };
+  if (who === null) return Promise.reject(new UnauthorizedError('Missing IAP assertion'));
+  if (who === 'bob') return Promise.resolve({ ...BOB });
+  return Promise.resolve({ ...USER });
 };
 
 interface OAuthStub extends LinearOAuth {
@@ -60,18 +60,23 @@ function stubOAuth(overrides: Partial<LinearOAuth> = {}): OAuthStub {
       }
       return `https://linear.app/oauth/authorize?${params.toString()}`;
     },
-    async exchangeCode(code, codeVerifier) {
+    exchangeCode(code, codeVerifier) {
       stub.exchanged.push(code);
       stub.exchangedVerifiers.push(codeVerifier);
-      return { accessToken: 'access-new', refreshToken: 'refresh-new', expiresAt: null };
+      return Promise.resolve({ accessToken: 'access-new', refreshToken: 'refresh-new', expiresAt: null });
     },
-    async refresh(refreshToken) {
+    refresh(refreshToken) {
       stub.refreshed.push(refreshToken);
       issued++;
-      return { accessToken: `access-${issued}`, refreshToken: `refresh-${issued}`, expiresAt: null };
+      return Promise.resolve({
+        accessToken: `access-${String(issued)}`,
+        refreshToken: `refresh-${String(issued)}`,
+        expiresAt: null,
+      });
     },
-    async revoke(token) {
+    revoke(token) {
       stub.revoked.push(token);
+      return Promise.resolve();
     },
     ...overrides,
   };
@@ -89,12 +94,16 @@ function stubFetch(replies: (() => Response | Promise<Response>)[]) {
   const calls: LinearCall[] = [];
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const rawBody = typeof init?.body === 'string' ? init.body : '';
     calls.push({
-      url: String(input),
+      url,
       authorization: headers.get('authorization'),
-      body: JSON.parse(String(init?.body)),
+      body: JSON.parse(rawBody),
     });
-    return await replies[Math.min(calls.length - 1, replies.length - 1)]();
+    const reply = replies[Math.min(calls.length - 1, replies.length - 1)];
+    if (!reply) throw new Error('No mock reply configured');
+    return await reply();
   }) as typeof globalThis.fetch;
   return { fetch, calls };
 }
@@ -121,7 +130,7 @@ function setup(
     store,
     oauth,
     fetch: linear.fetch,
-    graphqlRateLimit: opts.graphqlRateLimit,
+    ...(opts.graphqlRateLimit ? { graphqlRateLimit: opts.graphqlRateLimit } : {}),
   });
   return { app, store, oauth, linear };
 }
@@ -141,7 +150,7 @@ function setCookieNamed(res: Response, name: string): string {
 
 function cookieValue(res: Response, name: string): string {
   const header = setCookieNamed(res, name);
-  const value = header.slice(name.length + 1).split(';', 1)[0];
+  const value = header.slice(name.length + 1).split(';', 1)[0] ?? '';
   return decodeURIComponent(value);
 }
 
@@ -159,8 +168,8 @@ function pkceFrom(res: Response): string {
 function cookiesFrom(res: Response): string {
   return res.headers
     .getSetCookie()
-    .map((header) => header.split(';', 1)[0])
-    .filter((pair) => !pair.endsWith('='))
+    .map((header) => header.split(';', 1)[0] ?? '')
+    .filter((pair) => pair !== '' && !pair.endsWith('='))
     .join('; ');
 }
 
@@ -177,7 +186,7 @@ async function startAuth(app: ReturnType<typeof setup>['app'], query = '', heade
 }
 
 let logLines: string[];
-let stdoutSpy: ReturnType<typeof vi.spyOn>;
+let stdoutSpy: { mockRestore(): void };
 beforeEach(() => {
   logLines = [];
   stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
@@ -223,9 +232,7 @@ describe('identity middleware', () => {
       config,
       store: createMemoryStore(),
       oauth: stubOAuth(),
-      identify: async () => {
-        throw new UnauthorizedError('Invalid IAP assertion (ERR_JWKS_TIMEOUT)', { cause });
-      },
+      identify: () => Promise.reject(new UnauthorizedError('Invalid IAP assertion (ERR_JWKS_TIMEOUT)', { cause })),
     });
     const res = await app.request('/api/me', { headers: { 'x-goog-iap-jwt-assertion': assertion } });
     expect(res.status).toBe(401);
@@ -253,9 +260,7 @@ describe('identity middleware', () => {
       config,
       store: createMemoryStore(),
       oauth: stubOAuth(),
-      identify: async () => {
-        throw new TypeError('boom');
-      },
+      identify: () => Promise.reject(new TypeError('boom')),
     });
     const res = await app.request('/api/me', { headers: authed() });
     expect(res.status).toBe(500);
@@ -451,9 +456,7 @@ describe('GET /api/linear/callback', () => {
 
   it('still succeeds when revoking old tokens fails on reconnect', async () => {
     const oauth = stubOAuth({
-      revoke: async () => {
-        throw new Error('revoke endpoint down');
-      },
+      revoke: () => Promise.reject(new Error('revoke endpoint down')),
     });
     const { app, store } = setup({ oauth });
     await store.saveTokens(USER.sub, USER.email, {
@@ -478,9 +481,7 @@ describe('GET /api/linear/callback', () => {
     const base = createMemoryStore();
     const store: Store = {
       ...base,
-      saveTokens: async () => {
-        throw new Error('store down');
-      },
+      saveTokens: () => Promise.reject(new Error('store down')),
     };
     await base.saveTokens(USER.sub, USER.email, {
       accessToken: 'old-access',
@@ -498,8 +499,8 @@ describe('GET /api/linear/callback', () => {
 
   it('does not revoke old tokens that match the newly issued ones', async () => {
     const oauth = stubOAuth({
-      async exchangeCode() {
-        return { accessToken: 'kept-access', refreshToken: 'refresh-new', expiresAt: null };
+      exchangeCode() {
+        return Promise.resolve({ accessToken: 'kept-access', refreshToken: 'refresh-new', expiresAt: null });
       },
     });
     const { app, store } = setup({ oauth });
@@ -747,9 +748,8 @@ describe('GET /api/linear/callback', () => {
 
   it('redirects with exchange_failed and logs ERROR when the code exchange fails', async () => {
     const oauth = stubOAuth({
-      exchangeCode: async () => {
-        throw new Error('Linear token request (authorization_code) failed: HTTP 400 invalid_grant');
-      },
+      exchangeCode: () =>
+        Promise.reject(new Error('Linear token request (authorization_code) failed: HTTP 400 invalid_grant')),
     });
     const { app, store } = setup({ oauth });
     const { state, cookieHeader } = await startAuth(app);
@@ -850,7 +850,7 @@ describe('POST /api/linear/disconnect', () => {
         if (!rotated && res) {
           rotated = true;
           // Simulate a concurrent token refresh rotating tokens on the same grant.
-          await base.swapTokens(sub, TOKENS.refreshToken!, rotatedTokens);
+          await base.swapTokens(sub, TOKENS.refreshToken ?? '', rotatedTokens);
         }
         return res;
       },
@@ -875,8 +875,8 @@ describe('POST /api/linear/disconnect', () => {
         if (res && res.tokens.refreshToken) {
           seq += 1;
           await base.swapTokens(sub, res.tokens.refreshToken, {
-            accessToken: `access-${seq}`,
-            refreshToken: `refresh-${seq}`,
+            accessToken: `access-${String(seq)}`,
+            refreshToken: `refresh-${String(seq)}`,
             expiresAt: null,
           });
         }
@@ -1030,9 +1030,7 @@ describe('POST /api/linear/graphql', () => {
 
   it('asks to reconnect when the forced refresh needs reauthorization', async () => {
     const oauth = stubOAuth({
-      refresh: async () => {
-        throw new LinearReauthRequired();
-      },
+      refresh: () => Promise.reject(new LinearReauthRequired()),
     });
     const { app, store } = await connected({ oauth, replies: [json({}, 401)] });
     const res = await app.request('/api/linear/graphql', post(JSON.stringify(QUERY)));
@@ -1043,9 +1041,7 @@ describe('POST /api/linear/graphql', () => {
 
   it('returns 502 and keeps the tokens when the refresh fails for another reason', async () => {
     const oauth = stubOAuth({
-      refresh: async () => {
-        throw new Error('Linear token request (refresh_token) failed: HTTP 500');
-      },
+      refresh: () => Promise.reject(new Error('Linear token request (refresh_token) failed: HTTP 500')),
     });
     const { app, store } = await connected({ oauth, replies: [json({}, 401)] });
     const res = await app.request('/api/linear/graphql', post(JSON.stringify(QUERY)));
@@ -1071,12 +1067,13 @@ describe('POST /api/linear/graphql', () => {
         else controller.close();
       },
     });
-    const req = new Request(`http://localhost/api/linear/graphql`, {
+    const init: RequestInit & { duplex: 'half' } = {
       method: 'POST',
       headers: authed({ origin: ORIGIN, 'content-type': 'application/json' }),
       body: stream,
       duplex: 'half',
-    } as RequestInit);
+    };
+    const req = new Request(`http://localhost/api/linear/graphql`, init);
     expect(req.headers.get('content-length')).toBeNull();
     const res = await app.request(req);
     expect(res.status).toBe(413);
@@ -1132,9 +1129,7 @@ describe('POST /api/linear/graphql', () => {
       'the forced refresh fails',
       {
         oauth: stubOAuth({
-          refresh: async () => {
-            throw new Error('Linear token request (refresh_token) failed: HTTP 500');
-          },
+          refresh: () => Promise.reject(new Error('Linear token request (refresh_token) failed: HTTP 500')),
         }),
         replies: [json({}, 401)],
       },

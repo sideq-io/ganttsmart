@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type SubmitEvent } from 'react';
 import { createFeedbackIssue, FeedbackTargetNotFoundError, type CreatedLinearIssue } from '@/api/linear';
 import { backend } from '@/backend';
 import {
@@ -102,7 +102,9 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
       }
     };
     document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
+    return () => {
+      document.removeEventListener('keydown', handler);
+    };
   }, [confirmingDiscard, requestClose]);
 
   const buildDescription = (): string => {
@@ -118,12 +120,14 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
       stepsToReproduce,
       expectedBehavior,
       includeContext,
-      appContext: includeContext
-        ? collectSafeAppContext({
-            backendMode: backend.kind,
-            projectName,
-          })
-        : undefined,
+      ...(includeContext
+        ? {
+            appContext: collectSafeAppContext({
+              backendMode: backend.kind,
+              ...(projectName !== undefined ? { projectName } : {}),
+            }),
+          }
+        : {}),
     });
   };
 
@@ -156,7 +160,7 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
     requestAnimationFrame(() => titleInputRef.current?.focus());
   };
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (submitting) return;
 
@@ -207,12 +211,14 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
 
   return (
     <div
+      role="presentation"
       data-dialog-backdrop="feedback"
       className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
       onMouseDown={(e) => {
         backdropMouseDownRef.current = e.target === e.currentTarget;
       }}
       onClick={(e) => {
+        e.stopPropagation();
         const startedOnBackdrop = backdropMouseDownRef.current;
         backdropMouseDownRef.current = false;
         if (startedOnBackdrop && e.target === e.currentTarget) {
@@ -225,7 +231,6 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
         aria-modal="true"
         aria-labelledby="feedback-dialog-title"
         className="bg-bg-card border border-border-secondary rounded-lg shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-border-primary shrink-0">
@@ -270,7 +275,9 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
               <button
                 ref={keepEditingRef}
                 type="button"
-                onClick={() => setConfirmingDiscard(false)}
+                onClick={() => {
+                  setConfirmingDiscard(false);
+                }}
                 className="px-2.5 py-1 rounded-md text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors cursor-pointer"
               >
                 Keep editing
@@ -290,6 +297,7 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
         <div className="px-6 pt-4 shrink-0">
           <div
             role="tablist"
+            tabIndex={-1}
             aria-label="Feedback type"
             onKeyDown={(e) => {
               if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -316,7 +324,9 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
               aria-selected={type === 'feature'}
               aria-controls={panelId}
               tabIndex={type === 'feature' ? 0 : -1}
-              onClick={() => handleTabChange('feature')}
+              onClick={() => {
+                handleTabChange('feature');
+              }}
               className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 type === 'feature'
                   ? 'bg-accent text-white shadow-sm'
@@ -347,7 +357,9 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
               aria-selected={type === 'bug'}
               aria-controls={panelId}
               tabIndex={type === 'bug' ? 0 : -1}
-              onClick={() => handleTabChange('bug')}
+              onClick={() => {
+                handleTabChange('bug');
+              }}
               className={`flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                 type === 'bug'
                   ? 'bg-accent text-white shadow-sm'
@@ -431,7 +443,13 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="px-6 py-4 flex flex-col gap-3.5 overflow-y-auto" noValidate>
+            <form
+              onSubmit={(e) => {
+                void handleSubmit(e);
+              }}
+              className="px-6 py-4 flex flex-col gap-3.5 overflow-y-auto"
+              noValidate
+            >
               <div>
                 <label htmlFor="feedback-title" className="text-[11px] font-medium text-text-secondary mb-1 block">
                   Title <span className="text-urgent">*</span>
@@ -464,7 +482,9 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
                       id="feedback-trying"
                       rows={2}
                       value={tryingToDo}
-                      onChange={(e) => setTryingToDo(e.target.value)}
+                      onChange={(e) => {
+                        setTryingToDo(e.target.value);
+                      }}
                       placeholder="Describe the workflow or goal..."
                       className={textareaCls}
                     />
@@ -477,7 +497,9 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
                       id="feedback-way"
                       rows={2}
                       value={gettingInTheWay}
-                      onChange={(e) => setGettingInTheWay(e.target.value)}
+                      onChange={(e) => {
+                        setGettingInTheWay(e.target.value);
+                      }}
                       placeholder="Describe the friction or limitation..."
                       className={textareaCls}
                     />
@@ -490,7 +512,9 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
                       id="feedback-help"
                       rows={3}
                       value={wouldHelp}
-                      onChange={(e) => setWouldHelp(e.target.value)}
+                      onChange={(e) => {
+                        setWouldHelp(e.target.value);
+                      }}
                       placeholder="Describe the ideal solution or capability..."
                       className={textareaCls}
                     />
@@ -509,7 +533,9 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
                       id="feedback-happened"
                       rows={2}
                       value={whatHappened}
-                      onChange={(e) => setWhatHappened(e.target.value)}
+                      onChange={(e) => {
+                        setWhatHappened(e.target.value);
+                      }}
                       placeholder="Describe the bug or unexpected behavior..."
                       className={textareaCls}
                     />
@@ -522,7 +548,9 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
                       id="feedback-steps"
                       rows={3}
                       value={stepsToReproduce}
-                      onChange={(e) => setStepsToReproduce(e.target.value)}
+                      onChange={(e) => {
+                        setStepsToReproduce(e.target.value);
+                      }}
                       placeholder="1. Open project...&#10;2. Click..."
                       className={textareaCls}
                     />
@@ -538,7 +566,9 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
                       id="feedback-expected"
                       rows={2}
                       value={expectedBehavior}
-                      onChange={(e) => setExpectedBehavior(e.target.value)}
+                      onChange={(e) => {
+                        setExpectedBehavior(e.target.value);
+                      }}
                       placeholder="What should have happened instead?"
                       className={textareaCls}
                     />
@@ -548,7 +578,9 @@ export default function FeedbackDialog({ initialType, linearToken, projectName, 
                       id="feedback-include-context"
                       type="checkbox"
                       checked={includeContext}
-                      onChange={(e) => setIncludeContext(e.target.checked)}
+                      onChange={(e) => {
+                        setIncludeContext(e.target.checked);
+                      }}
                       className="mt-0.5 accent-accent cursor-pointer"
                     />
                     <span>Include non-sensitive app context (route, viewport, backend mode)</span>

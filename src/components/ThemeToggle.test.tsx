@@ -17,6 +17,7 @@ describe('ThemeToggle', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -29,37 +30,39 @@ describe('ThemeToggle', () => {
     const onThemeChange = vi.fn();
 
     await act(async () => {
-      root!.render(<ThemeToggle theme="dark" onThemeChange={onThemeChange} />);
+      await Promise.resolve();
+      root?.render(<ThemeToggle theme="dark" onThemeChange={onThemeChange} />);
     });
 
-    const group = container!.querySelector('[role="group"][aria-label="Theme"]');
+    const group = container?.querySelector('[role="group"][aria-label="Theme"]');
     expect(group).not.toBeNull();
 
-    const buttons = container!.querySelectorAll('button');
+    const buttons = container?.querySelectorAll('button') ?? [];
     expect(buttons).toHaveLength(3);
 
-    expect(buttons[0].getAttribute('title')).toBe('Dark');
-    expect(buttons[0].getAttribute('aria-pressed')).toBe('true');
-    expect(buttons[0].className).toContain('bg-bg-card');
-    expect(buttons[1].getAttribute('title')).toBe('Light');
-    expect(buttons[1].getAttribute('aria-pressed')).toBe('false');
-    expect(buttons[1].className).not.toContain('bg-bg-card');
-    expect(buttons[2].getAttribute('title')).toBe('System');
-    expect(buttons[2].getAttribute('aria-pressed')).toBe('false');
-    expect(buttons[2].className).not.toContain('bg-bg-card');
+    expect(buttons[0]?.getAttribute('title')).toBe('Dark');
+    expect(buttons[0]?.getAttribute('aria-pressed')).toBe('true');
+    expect(buttons[0]?.className).toContain('bg-bg-card');
+    expect(buttons[1]?.getAttribute('title')).toBe('Light');
+    expect(buttons[1]?.getAttribute('aria-pressed')).toBe('false');
+    expect(buttons[1]?.className).not.toContain('bg-bg-card');
+    expect(buttons[2]?.getAttribute('title')).toBe('System');
+    expect(buttons[2]?.getAttribute('aria-pressed')).toBe('false');
+    expect(buttons[2]?.className).not.toContain('bg-bg-card');
 
     await act(async () => {
-      root!.render(<ThemeToggle theme="light" onThemeChange={onThemeChange} />);
+      await Promise.resolve();
+      root?.render(<ThemeToggle theme="light" onThemeChange={onThemeChange} />);
     });
 
-    expect(buttons[0].className).not.toContain('bg-bg-card');
-    expect(buttons[0].getAttribute('aria-pressed')).toBe('false');
-    expect(buttons[1].className).toContain('bg-bg-card');
-    expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
-    expect(buttons[2].className).not.toContain('bg-bg-card');
+    expect(buttons[0]?.className).not.toContain('bg-bg-card');
+    expect(buttons[0]?.getAttribute('aria-pressed')).toBe('false');
+    expect(buttons[1]?.className).toContain('bg-bg-card');
+    expect(buttons[1]?.getAttribute('aria-pressed')).toBe('true');
+    expect(buttons[2]?.className).not.toContain('bg-bg-card');
 
     // All icons use unified 1.5 strokeWidth
-    const svgs = Array.from(container!.querySelectorAll('svg'));
+    const svgs = Array.from(container?.querySelectorAll('svg') ?? []);
     expect(svgs).toHaveLength(3);
     for (const svg of svgs) {
       expect(svg.getAttribute('stroke-width')).toBe('1.5');
@@ -70,15 +73,17 @@ describe('ThemeToggle', () => {
     const onThemeChange = vi.fn();
 
     await act(async () => {
-      root!.render(<ThemeToggle theme="dark" onThemeChange={onThemeChange} />);
+      await Promise.resolve();
+      root?.render(<ThemeToggle theme="dark" onThemeChange={onThemeChange} />);
     });
 
-    const buttons = container!.querySelectorAll('button');
+    const buttons = container?.querySelectorAll('button') ?? [];
     const lightButton = buttons[1];
-    expect(lightButton.getAttribute('title')).toBe('Light');
+    expect(lightButton?.getAttribute('title')).toBe('Light');
 
     await act(async () => {
-      lightButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      lightButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(onThemeChange).toHaveBeenCalledTimes(1);
@@ -86,7 +91,8 @@ describe('ThemeToggle', () => {
 
     const systemButton = buttons[2];
     await act(async () => {
-      systemButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      systemButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(onThemeChange).toHaveBeenCalledTimes(2);
@@ -94,7 +100,8 @@ describe('ThemeToggle', () => {
 
     const darkButton = buttons[0];
     await act(async () => {
-      darkButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      darkButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(onThemeChange).toHaveBeenCalledTimes(3);

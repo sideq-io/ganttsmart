@@ -22,12 +22,12 @@ export default class ErrorBoundary extends Component<Props, State> {
     return { hasError: true, error };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
+  override componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('ErrorBoundary caught:', error, info.componentStack);
     this.props.onError?.(error, info);
   }
 
-  render() {
+  override render() {
     if (this.state.hasError) {
       if (this.props.fallback !== undefined) return this.props.fallback;
 
@@ -55,7 +55,9 @@ export default class ErrorBoundary extends Component<Props, State> {
               {this.state.error?.message || 'An unexpected error occurred'}
             </p>
             <button
-              onClick={() => this.setState({ hasError: false, error: null })}
+              onClick={() => {
+                this.setState({ hasError: false, error: null });
+              }}
               className="px-4 py-2 rounded-md bg-accent text-white text-sm font-medium hover:bg-accent/90 transition-colors cursor-pointer"
             >
               Try Again

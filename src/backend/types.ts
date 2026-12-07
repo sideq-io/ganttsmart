@@ -8,10 +8,10 @@ export interface AuthState {
   linearError: string | null;
   /** Why the user is signed out, if not an expired session (null = the default message). */
   signedOutMessage?: string | null;
-  connectLinear(): void;
-  refreshLinearToken(): Promise<string | null>;
-  disconnectLinear(): Promise<void>;
-  signOut(): Promise<void>;
+  connectLinear: () => void;
+  refreshLinearToken: () => Promise<string | null>;
+  disconnectLinear: () => Promise<void>;
+  signOut: () => Promise<void>;
 }
 
 /**

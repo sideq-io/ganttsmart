@@ -32,6 +32,7 @@ describe('AppRouter lazy-chunk recovery', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -48,16 +49,24 @@ describe('AppRouter lazy-chunk recovery', () => {
     const reloadSpy = vi.fn();
     Object.defineProperty(window, 'location', {
       configurable: true,
-      value: { ...window.location, reload: reloadSpy },
+      value: {
+        href: window.location.href,
+        pathname: window.location.pathname,
+        search: window.location.search,
+        hash: window.location.hash,
+        origin: window.location.origin,
+        reload: reloadSpy,
+      },
     });
 
     const toasts: Array<{ message: string; type: string; actionLabel?: string }> = [];
     registerToastHandler((t) => {
-      toasts.push({ message: t.message, type: t.type, actionLabel: t.action?.label });
+      toasts.push({ message: t.message, type: t.type, ...(t.action?.label ? { actionLabel: t.action.label } : {}) });
     });
 
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <MemoryRouter initialEntries={['/app']}>
           <AppRouter />
         </MemoryRouter>,
@@ -67,6 +76,7 @@ describe('AppRouter lazy-chunk recovery', () => {
     // First vite:preloadError triggers preventDefault + reload once
     const firstEvent = new Event('vite:preloadError', { cancelable: true });
     await act(async () => {
+      await Promise.resolve();
       window.dispatchEvent(firstEvent);
     });
     expect(firstEvent.defaultPrevented).toBe(true);
@@ -75,12 +85,13 @@ describe('AppRouter lazy-chunk recovery', () => {
     // Second vite:preloadError within cooldown does NOT infinite-reload; fires reload toast instead
     const secondEvent = new Event('vite:preloadError', { cancelable: true });
     await act(async () => {
+      await Promise.resolve();
       window.dispatchEvent(secondEvent);
     });
     expect(secondEvent.defaultPrevented).toBe(false);
     expect(reloadSpy).toHaveBeenCalledTimes(1);
     expect(toasts).toHaveLength(1);
-    expect(toasts[0].actionLabel).toBe('Reload');
+    expect(toasts[0]?.actionLabel).toBe('Reload');
   });
 
   it('renders a Reload fallback UI when route chunk rendering fails', async () => {
@@ -88,12 +99,19 @@ describe('AppRouter lazy-chunk recovery', () => {
     const reloadSpy = vi.fn();
     Object.defineProperty(window, 'location', {
       configurable: true,
-      value: { ...window.location, reload: reloadSpy },
+      value: {
+        href: window.location.href,
+        pathname: window.location.pathname,
+        search: window.location.search,
+        hash: window.location.hash,
+        origin: window.location.origin,
+        reload: reloadSpy,
+      },
     });
     failAppLoad = true;
 
     await act(async () => {
-      root!.render(
+      root?.render(
         <MemoryRouter initialEntries={['/app']}>
           <AppRouter />
         </MemoryRouter>,
@@ -103,10 +121,11 @@ describe('AppRouter lazy-chunk recovery', () => {
 
     expect(container?.textContent).toContain('Unable to load view');
     const reloadBtn = Array.from(container?.querySelectorAll('button') ?? []).find(
-      (b) => b.textContent?.trim() === 'Reload',
+      (b) => b.textContent.trim() === 'Reload',
     );
     expect(reloadBtn).toBeDefined();
     await act(async () => {
+      await Promise.resolve();
       reloadBtn?.click();
     });
     expect(reloadSpy).toHaveBeenCalledTimes(1);

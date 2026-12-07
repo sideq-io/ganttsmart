@@ -18,6 +18,7 @@ describe('InfoTooltip', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -29,7 +30,8 @@ describe('InfoTooltip', () => {
 
   it('shows after hover delay, links aria-describedby, carries data-export-hide/print:hidden, and hides on mouseleave', async () => {
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <InfoTooltip content="Counts workdays excluding weekends and Days Off." delayMs={150}>
           {(triggerProps) => (
             <button type="button" {...triggerProps}>
@@ -40,20 +42,25 @@ describe('InfoTooltip', () => {
       );
     });
 
-    const btn = container!.querySelector('button')!;
+    const btn = container?.querySelector('button');
+    expect(btn).not.toBeNull();
+    if (!btn) return;
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
     expect(btn.getAttribute('aria-describedby')).toBeNull();
 
     await act(async () => {
+      await Promise.resolve();
       btn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     });
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
 
     await act(async () => {
+      await Promise.resolve();
       vi.advanceTimersByTime(150);
     });
-    const tip = document.querySelector('[role="tooltip"]') as HTMLElement;
+    const tip = document.querySelector<HTMLElement>('[role="tooltip"]');
     expect(tip).not.toBeNull();
+    if (!tip) return;
     expect(tip.textContent).toBe('Counts workdays excluding weekends and Days Off.');
     expect(tip.hasAttribute('data-export-hide')).toBe(true);
     expect(tip.className).toContain('print:hidden');
@@ -61,6 +68,7 @@ describe('InfoTooltip', () => {
     expect(btn.getAttribute('aria-describedby')).toBe(tip.id);
 
     await act(async () => {
+      await Promise.resolve();
       btn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
     });
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
@@ -69,7 +77,8 @@ describe('InfoTooltip', () => {
 
   it('shows immediately on keyboard focus, suppresses focus flash after mousedown, and dismisses on Escape', async () => {
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <InfoTooltip content="Unlocks cross-project issues for editing in Linear.">
           {(triggerProps) => (
             <button type="button" {...triggerProps}>
@@ -80,21 +89,26 @@ describe('InfoTooltip', () => {
       );
     });
 
-    const btn = container!.querySelector('button')!;
+    const btn = container?.querySelector('button');
+    expect(btn).not.toBeNull();
+    if (!btn) return;
 
     // Pointer click (mousedown -> focus) does not flash tooltip
     await act(async () => {
+      await Promise.resolve();
       btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       btn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     });
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
 
     await act(async () => {
+      await Promise.resolve();
       btn.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
     });
 
     // Keyboard focus opens immediately
     await act(async () => {
+      await Promise.resolve();
       btn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     });
     const tip = document.querySelector('[role="tooltip"]');
@@ -102,6 +116,7 @@ describe('InfoTooltip', () => {
 
     // Escape dismisses tooltip cleanly
     await act(async () => {
+      await Promise.resolve();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
@@ -109,7 +124,8 @@ describe('InfoTooltip', () => {
 
   it('stays hidden when disabled is true', async () => {
     await act(async () => {
-      root!.render(
+      await Promise.resolve();
+      root?.render(
         <InfoTooltip content="Hidden while popover open" disabled={true}>
           {(triggerProps) => (
             <button type="button" {...triggerProps}>
@@ -120,9 +136,11 @@ describe('InfoTooltip', () => {
       );
     });
 
-    const btn = container!.querySelector('button')!;
+    const btn = container?.querySelector('button');
+    expect(btn).not.toBeNull();
     await act(async () => {
-      btn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      await Promise.resolve();
+      btn?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
       vi.advanceTimersByTime(300);
     });
     expect(document.querySelector('[role="tooltip"]')).toBeNull();

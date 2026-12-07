@@ -54,10 +54,15 @@ export function applyWorkflowStateToTask(
   completedAtIso: string = new Date().toISOString(),
 ): Task {
   const isCompleted = normalizeType(nextState.type) === 'completed';
-  return {
+  const next: Task = {
     ...task,
     status: nextState.name,
     statusType: nextState.type,
-    completedAt: isCompleted ? task.completedAt || completedAtIso : undefined,
   };
+  if (isCompleted) {
+    next.completedAt = task.completedAt || completedAtIso;
+  } else {
+    delete next.completedAt;
+  }
+  return next;
 }

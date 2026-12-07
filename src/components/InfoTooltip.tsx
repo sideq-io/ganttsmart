@@ -75,7 +75,9 @@ export default function InfoTooltip({
         hide();
       }
     };
-    const onScroll = () => hide();
+    const onScroll = () => {
+      hide();
+    };
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('scroll', onScroll, true);
     return () => {
@@ -167,7 +169,7 @@ export default function InfoTooltip({
 
   const triggerProps: InfoTooltipTriggerProps = {
     ref: setAnchorRef,
-    'aria-describedby': visible ? tooltipId : undefined,
+    ...(visible ? { 'aria-describedby': tooltipId } : {}),
     onMouseEnter,
     onMouseLeave,
     onFocus,

@@ -15,23 +15,27 @@ export function computeExportPixelRatio(width: number, height: number): number {
     const tooWide = byWidth < 0.5;
     const tooTall = byHeight < 0.5;
     if (tooTall && !tooWide) {
-      throw new Error(`Chart is too tall (${Math.round(height)}px) to export. Collapse some rows and try again.`);
+      throw new Error(
+        `Chart is too tall (${String(Math.round(height))}px) to export. Collapse some rows and try again.`,
+      );
     }
     if (tooWide && !tooTall) {
       throw new Error(
-        `Chart is too wide (${Math.round(width)}px) to export at current zoom. Zoom out to Month or Quarter and try again.`,
+        `Chart is too wide (${String(Math.round(width))}px) to export at current zoom. Zoom out to Month or Quarter and try again.`,
       );
     }
     if (tooWide && tooTall) {
       throw new Error(
-        `Chart is too large (${Math.round(width)}×${Math.round(height)}px) to export. Zoom out or collapse rows and try again.`,
+        `Chart is too large (${String(Math.round(width))}×${String(Math.round(height))}px) to export. Zoom out or collapse rows and try again.`,
       );
     }
     if (height > width) {
-      throw new Error(`Chart is too tall (${Math.round(height)}px) to export. Collapse some rows and try again.`);
+      throw new Error(
+        `Chart is too tall (${String(Math.round(height))}px) to export. Collapse some rows and try again.`,
+      );
     }
     throw new Error(
-      `Chart is too wide (${Math.round(width)}px) to export at current zoom. Zoom out to Month or Quarter and try again.`,
+      `Chart is too wide (${String(Math.round(width))}px) to export at current zoom. Zoom out to Month or Quarter and try again.`,
     );
   }
   return rawRatio;
@@ -81,7 +85,7 @@ async function captureAsDataUrl(element: HTMLElement): Promise<{ dataUrl: string
     el.style.display = 'none';
   });
 
-  element.style.width = element.scrollWidth + 'px';
+  element.style.width = `${String(element.scrollWidth)}px`;
 
   const scaledStrokes: Array<{ el: Element; orig: string | null }> = [];
   try {
@@ -105,7 +109,11 @@ async function captureAsDataUrl(element: HTMLElement): Promise<{ dataUrl: string
       height: captureHeight,
       backgroundColor: getComputedStyle(element).backgroundColor || '#08090a',
       // Leave interactive-only affordances (e.g. the column picker, unscheduled section) out of the image
-      filter: (node) => !(node as HTMLElement).hasAttribute?.('data-export-hide'),
+      filter: (node) =>
+        !(
+          typeof (node as { hasAttribute?: unknown }).hasAttribute === 'function' &&
+          node.hasAttribute('data-export-hide')
+        ),
     });
     return { dataUrl, pixelRatio };
   } finally {
@@ -114,7 +122,7 @@ async function captureAsDataUrl(element: HTMLElement): Promise<{ dataUrl: string
       else el.setAttribute('stroke-width', orig);
     });
     hiddenElements.forEach((el, i) => {
-      el.style.display = origDisplays[i];
+      el.style.display = origDisplays[i] ?? '';
     });
     element.style.overflow = origOverflow;
     element.style.overflowX = origOverflowX;
@@ -144,8 +152,12 @@ export async function exportAsPdf(element: HTMLElement): Promise<void> {
   // Load image to get dimensions
   const img = new Image();
   await new Promise<void>((resolve, reject) => {
-    img.onload = () => resolve();
-    img.onerror = () => reject(new Error('Failed to load captured image'));
+    img.onload = () => {
+      resolve();
+    };
+    img.onerror = () => {
+      reject(new Error('Failed to load captured image'));
+    };
     img.src = dataUrl;
   });
 

@@ -30,7 +30,7 @@ interface TokenOptions {
 
 async function sign(opts: TokenOptions = {}): Promise<string> {
   const claims: Record<string, unknown> = {};
-  if (opts.email !== null) claims.email = opts.email ?? 'someone@bluecore.energy';
+  if (opts.email !== null) claims['email'] = opts.email ?? 'someone@bluecore.energy';
   return new SignJWT(claims)
     .setProtectedHeader({ alg: 'ES256', kid: 'test-key' })
     .setSubject(opts.sub ?? 'accounts.google.com:1234567890')
@@ -59,7 +59,7 @@ describe('createIapVerifier', () => {
 
   it('rejects a tampered payload', async () => {
     const token = await sign();
-    const [h, , s] = token.split('.');
+    const [h = '', , s = ''] = token.split('.');
     const forged = Buffer.from(
       JSON.stringify({ sub: 'x', email: 'evil@bluecore.energy', aud: AUDIENCE, iss: ISSUER, exp: 9999999999 }),
     ).toString('base64url');

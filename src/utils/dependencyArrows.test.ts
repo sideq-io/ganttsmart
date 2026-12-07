@@ -31,6 +31,14 @@ const HIGHLIGHT_RING = 3;
 /** Longest arrowhead footprint, in px (3px tip gap + 7px triangle) */
 const ARROW_HEAD = 10;
 
+function at<T>(arr: readonly T[], idx: number): T {
+  const item = arr.at(idx);
+  if (item === undefined) {
+    throw new Error(`Expected element at index ${String(idx)} (length ${String(arr.length)})`);
+  }
+  return item;
+}
+
 /** Every x and y coordinate referenced by a path, in order */
 function points(path: string): { x: number; y: number }[] {
   const result: { x: number; y: number }[] = [];
@@ -39,7 +47,7 @@ function points(path: string): { x: number; y: number }[] {
   for (const cmd of path.trim().split(/\s(?=[MHVLQA])/)) {
     const [op, ...args] = cmd.split(/\s+/);
     if (op === 'M' || op === 'L') {
-      [x, y] = args.map(Number);
+      [x = 0, y = 0] = args.map(Number);
       result.push({ x, y });
     } else if (op === 'H') {
       x = Number(args[0]);
@@ -49,9 +57,9 @@ function points(path: string): { x: number; y: number }[] {
       result.push({ x, y });
     } else if (op === 'Q') {
       const nums = args.join(' ').replace(/,/g, ' ').trim().split(/\s+/).map(Number);
-      result.push({ x: nums[0], y: nums[1] });
-      x = nums[2];
-      y = nums[3];
+      result.push({ x: nums[0] ?? 0, y: nums[1] ?? 0 });
+      x = nums[2] ?? 0;
+      y = nums[3] ?? 0;
       result.push({ x, y });
     } else if (op === 'A') {
       x = Number(args[5]);
@@ -67,8 +75,10 @@ function verticals(path: string): { x: number; y1: number; y2: number }[] {
   const pts = points(path);
   const result: { x: number; y1: number; y2: number }[] = [];
   for (let i = 1; i < pts.length; i++) {
-    if (pts[i].x === pts[i - 1].x && pts[i].y !== pts[i - 1].y) {
-      result.push({ x: pts[i].x, y1: Math.min(pts[i].y, pts[i - 1].y), y2: Math.max(pts[i].y, pts[i - 1].y) });
+    const cur = pts[i];
+    const prev = pts[i - 1];
+    if (cur && prev && cur.x === prev.x && cur.y !== prev.y) {
+      result.push({ x: cur.x, y1: Math.min(cur.y, prev.y), y2: Math.max(cur.y, prev.y) });
     }
   }
   return result;
@@ -78,8 +88,10 @@ function horizontals(path: string): { y: number; x1: number; x2: number }[] {
   const pts = points(path);
   const result: { y: number; x1: number; x2: number }[] = [];
   for (let i = 1; i < pts.length; i++) {
-    if (pts[i].y === pts[i - 1].y && pts[i].x !== pts[i - 1].x) {
-      result.push({ y: pts[i].y, x1: Math.min(pts[i].x, pts[i - 1].x), x2: Math.max(pts[i].x, pts[i - 1].x) });
+    const cur = pts[i];
+    const prev = pts[i - 1];
+    if (cur && prev && cur.y === prev.y && cur.x !== prev.x) {
+      result.push({ y: cur.y, x1: Math.min(cur.x, prev.x), x2: Math.max(cur.x, prev.x) });
     }
   }
   return result;
@@ -97,6 +109,7 @@ function expectNoUnrelatedVerticalOverlap(routed: ReturnType<typeof route>) {
     for (let j = i + 1; j < routed.length; j++) {
       const a = routed[i];
       const b = routed[j];
+      if (!a || !b) continue;
       if (a.sourceId === b.sourceId || a.targetId === b.targetId) continue;
       for (const va of verticals(a.path)) {
         for (const vb of verticals(b.path)) {
@@ -104,7 +117,7 @@ function expectNoUnrelatedVerticalOverlap(routed: ReturnType<typeof route>) {
           if (overlap > 2) {
             expect(
               Math.abs(va.x - vb.x),
-              `${a.sourceId}->${a.targetId} (x=${va.x}) vs ${b.sourceId}->${b.targetId} (x=${vb.x})`,
+              `${a.sourceId}->${a.targetId} (x=${String(va.x)}) vs ${b.sourceId}->${b.targetId} (x=${String(vb.x)})`,
             ).toBeGreaterThanOrEqual(ARROW_STAGGER_STEP - 1);
           }
         }
@@ -151,7 +164,7 @@ describe('buildArrowPath', () => {
     expect(path.match(/Q/g)?.length).toBe(4);
 
     const sharp = buildArrowPath({ fromX: 300, fromY: 50, toX: 100, toY: 94 }, { cornerRadius: 0 });
-    expect(sharp).toBe(`M 300 50 H 310 V ${50 + ARROW_LANE_OFFSET} H 88 V 94 H 100`);
+    expect(sharp).toBe(`M 300 50 H 310 V ${String(50 + ARROW_LANE_OFFSET)} H 88 V 94 H 100`);
   });
 
   it('puts the lane on the side the target is on, so it never runs along another row', () => {
@@ -188,21 +201,21 @@ describe('buildArrowPath', () => {
     for (let gap = 0; gap < ARROW_DIRECT_MIN_GAP; gap++) {
       const path = buildArrowPath({ fromX: 100, fromY: 50, toX: 100 + gap, toY: 90 }, { cornerRadius: 0 });
       const pts = points(path);
-      expect(pts, `gap=${gap}`).toHaveLength(6);
+      expect(pts, `gap=${String(gap)}`).toHaveLength(6);
       // Exits >= EXIT_STUB right of source bar
-      expect(pts[1].x - 100, `gap=${gap}`).toBe(EXIT_STUB);
+      expect(at(pts, 1).x - 100, `gap=${String(gap)}`).toBe(EXIT_STUB);
       // Travels in row-divider gutter
-      expect(pts[2].y, `gap=${gap}`).toBe(50 + ROW_HEIGHT / 2);
+      expect(at(pts, 2).y, `gap=${String(gap)}`).toBe(50 + ROW_HEIGHT / 2);
       // Enters >= ENTRY_STUB left of target bar
-      expect(100 + gap - pts[4].x, `gap=${gap}`).toBe(ENTRY_STUB);
+      expect(100 + gap - at(pts, 4).x, `gap=${String(gap)}`).toBe(ENTRY_STUB);
     }
 
     // For dx >= 22: Z-shape never travels left of source and always enters with >= ENTRY_STUB
     for (let gap = ARROW_DIRECT_MIN_GAP; gap <= 40; gap++) {
       const pts = points(buildArrowPath({ fromX: 100, fromY: 50, toX: 100 + gap, toY: 90 }, { cornerRadius: 0 }));
-      expect(pts, `gap=${gap}`).toHaveLength(4);
+      expect(pts, `gap=${String(gap)}`).toHaveLength(4);
       expect(Math.min(...pts.map((p) => p.x))).toBe(100);
-      expect(100 + gap - pts[pts.length - 2].x).toBeGreaterThanOrEqual(ENTRY_STUB);
+      expect(100 + gap - at(pts, -2).x).toBeGreaterThanOrEqual(ENTRY_STUB);
     }
   });
 
@@ -216,7 +229,7 @@ describe('buildArrowPath', () => {
     ];
     for (const endpoints of cases) {
       const pts = points(buildArrowPath(endpoints, { cornerRadius: 0 }));
-      const approach = Math.abs(pts[pts.length - 1].x - pts[pts.length - 2].x);
+      const approach = Math.abs(at(pts, -1).x - at(pts, -2).x);
       expect(approach).toBeGreaterThanOrEqual(ARROW_HEAD);
     }
   });
@@ -238,8 +251,8 @@ describe('buildArrowPath', () => {
 
   it('never staggers lanes beyond the row gap, even with more overlapping lanes than tracks', () => {
     const arrows = Array.from({ length: ARROW_LANE_MAX_STEPS * 2 + 5 }, (_, i) => ({
-      sourceId: `S${i}`,
-      targetId: `T${i}`,
+      sourceId: `S${String(i)}`,
+      targetId: `T${String(i)}`,
       fromX: 400 - i * 20,
       fromY: 50,
       toX: 100 - i * 10,
@@ -255,7 +268,7 @@ describe('buildArrowPath', () => {
       const pts = points(buildArrowPath(endpoints));
       expect(pts[0]).toEqual({ x: endpoints.fromX, y: endpoints.fromY });
       expect(pts[pts.length - 1]).toEqual({ x: endpoints.toX, y: endpoints.toY });
-      expect(buildArrowPath(endpoints).endsWith(`H ${endpoints.toX}`)).toBe(true);
+      expect(buildArrowPath(endpoints).endsWith(`H ${String(endpoints.toX)}`)).toBe(true);
     }
   });
 });
@@ -268,10 +281,10 @@ describe('routeDependencyArrows', () => {
     ];
     const routed = routeDependencyArrows(arrows);
     expect(routed).toHaveLength(2);
-    expect(routed[0].midXOffset).toBe(0);
-    expect(routed[1].midXOffset).toBe(0);
-    expect(routed[0].path.startsWith('M 100 50 H 105 Q 110 50, 110 55')).toBe(true);
-    expect(routed[1].path.startsWith('M 100 50 H 105 Q 110 50, 110 55')).toBe(true);
+    expect(at(routed, 0).midXOffset).toBe(0);
+    expect(at(routed, 1).midXOffset).toBe(0);
+    expect(at(routed, 0).path.startsWith('M 100 50 H 105 Q 110 50, 110 55')).toBe(true);
+    expect(at(routed, 1).path.startsWith('M 100 50 H 105 Q 110 50, 110 55')).toBe(true);
   });
 
   it('never emits PCB jump-hop arcs or junction dots', () => {
@@ -282,7 +295,7 @@ describe('routeDependencyArrows', () => {
     ]);
     for (const r of routed) {
       expect(r.path).not.toContain(' A ');
-      expect((r as Record<string, unknown>).junctions).toBeUndefined();
+      expect((r as Record<string, unknown>)['junctions']).toBeUndefined();
     }
   });
 
@@ -293,8 +306,8 @@ describe('routeDependencyArrows', () => {
     ];
     const routed = routeDependencyArrows(arrows);
     expect(routed).toHaveLength(2);
-    expect(routed[0].path.endsWith('H 400')).toBe(true);
-    expect(routed[1].path.endsWith('H 400')).toBe(true);
+    expect(at(routed, 0).path.endsWith('H 400')).toBe(true);
+    expect(at(routed, 1).path.endsWith('H 400')).toBe(true);
   });
 
   it('staggers vertical tracks of unrelated arrows that share the same midX column and overlap vertically', () => {
@@ -304,8 +317,8 @@ describe('routeDependencyArrows', () => {
     ];
     const routed = routeDependencyArrows(arrows);
     expect(routed).toHaveLength(2);
-    expect(routed[0].midXOffset).not.toBe(routed[1].midXOffset);
-    expect(Math.abs(routed[0].midXOffset - routed[1].midXOffset)).toBeGreaterThanOrEqual(ARROW_STAGGER_STEP);
+    expect(at(routed, 0).midXOffset).not.toBe(at(routed, 1).midXOffset);
+    expect(Math.abs(at(routed, 0).midXOffset - at(routed, 1).midXOffset)).toBeGreaterThanOrEqual(ARROW_STAGGER_STEP);
   });
 
   it('does not stagger arrows when vertical spans do not overlap', () => {
@@ -314,8 +327,8 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'task-3', targetId: 'task-4', fromX: 100, fromY: 150, toX: 300, toY: 200 },
     ];
     const routed = routeDependencyArrows(arrows);
-    expect(routed[0].midXOffset).toBe(0);
-    expect(routed[1].midXOffset).toBe(0);
+    expect(at(routed, 0).midXOffset).toBe(0);
+    expect(at(routed, 1).midXOffset).toBe(0);
   });
 
   it('places shorter vertical drops closer to bars than longer overlapping drops', () => {
@@ -324,8 +337,8 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'S_long', targetId: 'T_long', fromX: 100, fromY: 50, toX: 400, toY: 250 },
       { sourceId: 'S_short', targetId: 'T_short', fromX: 100, fromY: 90, toX: 400, toY: 130 },
     ]);
-    const longV = verticals(routed[0].path)[0];
-    const shortV = verticals(routed[1].path)[0];
+    const longV = at(verticals(at(routed, 0).path), 0);
+    const shortV = at(verticals(at(routed, 1).path), 0);
     // Shorter drop sits closer to the source bar (110); longer drop steps outward (116)
     expect(shortV.x).toBe(100 + EXIT_STUB);
     expect(longV.x).toBeGreaterThanOrEqual(shortV.x + ARROW_STAGGER_STEP);
@@ -338,7 +351,10 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'B', targetId: 'T2', fromX: 100, fromY: 106, toX: 400, toY: 218 },
       { sourceId: 'B', targetId: 'T3', fromX: 100, fromY: 106, toX: 300, toY: 274 },
     ]);
-    const [aT1, aT2, bT2, bT3] = routed.map((r) => verticals(r.path).at(-1)!);
+    const aT1 = at(verticals(at(routed, 0).path), -1);
+    const aT2 = at(verticals(at(routed, 1).path), -1);
+    const bT2 = at(verticals(at(routed, 2).path), -1);
+    const bT3 = at(verticals(at(routed, 3).path), -1);
 
     expect(aT2.x).toBe(bT2.x);
     expect(Math.abs(aT1.x - bT3.x)).toBeGreaterThanOrEqual(ARROW_STAGGER_STEP);
@@ -351,7 +367,7 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'B', targetId: 'TB', fromX: 100, fromY: 78, toX: 300, toY: 246 },
       { sourceId: 'C', targetId: 'TC', fromX: 106, fromY: 106, toX: 300, toY: 274 },
     ]);
-    const xs = routed.map((r) => verticals(r.path)[0].x);
+    const xs = routed.map((r) => at(verticals(r.path), 0).x);
     expect(new Set(xs).size).toBe(3);
     expectNoUnrelatedVerticalOverlap(routed);
   });
@@ -361,7 +377,8 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'A', targetId: 'wide', fromX: 100, fromY: 50, toX: 300, toY: 162 },
       { sourceId: 'A', targetId: 'near', fromX: 100, fromY: 50, toX: 122, toY: 218 },
     ]);
-    const [wide, near] = routed.map((r) => verticals(r.path)[0]);
+    const wide = at(verticals(at(routed, 0).path), 0);
+    const near = at(verticals(at(routed, 1).path), 0);
     expect(wide.x).toBe(near.x);
     expect(wide.x).toBe(110);
     expect(300 - wide.x).toBeGreaterThanOrEqual(ENTRY_STUB);
@@ -369,12 +386,13 @@ describe('routeDependencyArrows', () => {
   });
 
   it('draws the exact assigned column instead of recomputing it', () => {
-    const [routed] = routeDependencyArrows(
+    const routedList = routeDependencyArrows(
       [{ sourceId: 'A', targetId: 'B', fromX: 100, fromY: 50, toX: 300, toY: 162 }],
       {
         cornerRadius: 0,
       },
     );
+    const routed = at(routedList, 0);
     expect(routed.path).toBe('M 100 50 H 110 V 162 H 300');
     expect(buildArrowPath({ fromX: 100, fromY: 50, toX: 300, toY: 162 }, { cornerRadius: 0, turnX: 130 })).toBe(
       'M 100 50 H 130 V 162 H 300',
@@ -386,9 +404,13 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'S1', targetId: 'T1', fromX: 400, fromY: 50, toX: 100, toY: 162 },
       { sourceId: 'S2', targetId: 'T2', fromX: 420, fromY: 106, toX: 100, toY: 218 },
     ]);
-    const entries = routed.map((r) => verticals(r.path).find((v) => v.x < 100)!);
+    const entries = routed.map((r) => {
+      const found = verticals(r.path).find((v) => v.x < 100);
+      if (!found) throw new Error('Expected entry vertical');
+      return found;
+    });
     expect(entries.some((e) => e.x === 100 - ENTRY_STUB)).toBe(true);
-    expect(entries[0].x).not.toBe(entries[1].x);
+    expect(at(entries, 0).x).not.toBe(at(entries, 1).x);
     expect(Math.max(...entries.map((e) => e.x))).toBeLessThanOrEqual(100 - ENTRY_STUB);
     expectNoUnrelatedVerticalOverlap(routed);
   });
@@ -398,18 +420,22 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'S1', targetId: 'T', fromX: 400, fromY: 50, toX: 100, toY: 218 },
       { sourceId: 'S2', targetId: 'T', fromX: 420, fromY: 106, toX: 100, toY: 218 },
     ]);
-    const entries = routed.map((r) => verticals(r.path).find((v) => v.x < 100)!);
-    expect(entries[0].x).toBe(entries[1].x);
+    const entries = routed.map((r) => {
+      const found = verticals(r.path).find((v) => v.x < 100);
+      if (!found) throw new Error('Expected entry vertical');
+      return found;
+    });
+    expect(at(entries, 0).x).toBe(at(entries, 1).x);
 
     const sameSource = route([
       { sourceId: 'S', targetId: 'T1', fromX: 400, fromY: 50, toX: 100, toY: 162 },
       { sourceId: 'S', targetId: 'T2', fromX: 400, fromY: 50, toX: 80, toY: 218 },
     ]);
-    const exits = sameSource.map((r) => verticals(r.path)[0]);
-    expect(exits[0].x).toBe(410);
-    expect(exits[1].x).toBe(410);
-    expect(horizontals(sameSource[0].path).some((h) => h.y === 50 + ARROW_LANE_OFFSET)).toBe(true);
-    expect(horizontals(sameSource[1].path).some((h) => h.y === 50 + ARROW_LANE_OFFSET)).toBe(true);
+    const exits = sameSource.map((r) => at(verticals(r.path), 0));
+    expect(at(exits, 0).x).toBe(410);
+    expect(at(exits, 1).x).toBe(410);
+    expect(horizontals(at(sameSource, 0).path).some((h) => h.y === 50 + ARROW_LANE_OFFSET)).toBe(true);
+    expect(horizontals(at(sameSource, 1).path).some((h) => h.y === 50 + ARROW_LANE_OFFSET)).toBe(true);
   });
 
   it('staggers forward columns against backwards exit and entry columns in the same system', () => {
@@ -418,8 +444,8 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'B', targetId: 'TB', fromX: 100, fromY: 106, toX: 60, toY: 218 },
       { sourceId: 'C', targetId: 'TC', fromX: 500, fromY: 50, toX: 300, toY: 218 },
     ]);
-    const forwardX = verticals(routed[0].path)[0].x;
-    const exitX = verticals(routed[1].path)[0].x;
+    const forwardX = at(verticals(at(routed, 0).path), 0).x;
+    const exitX = at(verticals(at(routed, 1).path), 0).x;
     expect(forwardX).not.toBe(exitX);
     expectNoUnrelatedVerticalOverlap(routed);
   });
@@ -466,8 +492,8 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'S1', targetId: 'T1', fromX: 200, fromY: 50, toX: 100, toY: 170 }, // x: 88..210
       { sourceId: 'S2', targetId: 'T2', fromX: 500, fromY: 50, toX: 400, toY: 210 }, // x: 388..510
     ]);
-    expect(routed[0].laneYOffset).toBe(0);
-    expect(routed[1].laneYOffset).toBe(0);
+    expect(at(routed, 0).laneYOffset).toBe(0);
+    expect(at(routed, 1).laneYOffset).toBe(0);
   });
 
   it('keeps clamped columns from landing on an occupied column', () => {
@@ -476,11 +502,11 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'A', targetId: 'TA', fromX: 100, fromY: 50, toX: 128, toY: 162 },
       { sourceId: 'B', targetId: 'TB', fromX: 100, fromY: 78, toX: 128, toY: 218 },
     ]);
-    const xs = routed.map((r) => verticals(r.path)[0].x);
+    const xs = routed.map((r) => at(verticals(r.path), 0).x);
     expect(new Set(xs).size).toBe(2);
     for (const r of routed) {
       const pts = points(r.path);
-      expect(128 - pts[pts.length - 2].x).toBeGreaterThanOrEqual(ENTRY_STUB);
+      expect(128 - at(pts, -2).x).toBeGreaterThanOrEqual(ENTRY_STUB);
     }
     expectNoUnrelatedVerticalOverlap(routed);
   });
@@ -491,12 +517,12 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'task-2', targetId: 'task-3', fromX: 200, fromY: 100, toX: 400, toY: 150 },
     ];
     const routed = route(arrows);
-    const [v1] = verticals(routed[0].path);
-    const [v2] = verticals(routed[1].path);
+    const v1 = at(verticals(at(routed, 0).path), 0);
+    const v2 = at(verticals(at(routed, 1).path), 0);
     expect(v1.x).toBe(388);
     expect(v2.x).toBe(388);
-    expect(routed[0].path.endsWith('H 400')).toBe(true);
-    expect(routed[1].path.endsWith('H 400')).toBe(true);
+    expect(at(routed, 0).path.endsWith('H 400')).toBe(true);
+    expect(at(routed, 1).path.endsWith('H 400')).toBe(true);
     expectNoUnrelatedVerticalOverlap(routed);
   });
 
@@ -506,7 +532,9 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'B', targetId: 'C', fromX: 200, fromY: 100, toX: 400, toY: 200 },
       { sourceId: 'A', targetId: 'D', fromX: 100, fromY: 50, toX: 300, toY: 260 },
     ]);
-    const [aC, bC, aD] = routed.map((r) => verticals(r.path).at(-1)!);
+    const aC = at(verticals(at(routed, 0).path), -1);
+    const bC = at(verticals(at(routed, 1).path), -1);
+    const aD = at(verticals(at(routed, 2).path), -1);
 
     expect(aC.x).toBe(388);
     expect(bC.x).toBe(388);
@@ -520,15 +548,16 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'B', targetId: 'C', fromX: 285, fromY: 100, toX: 300, toY: 150 }, // dx = 15 < 22 -> compact gutter step
       { sourceId: 'A', targetId: 'D', fromX: 100, fromY: 50, toX: 300, toY: 260 },
     ]);
-    const [vAC, , vAD] = routed.map((r) => verticals(r.path)[0]);
+    const vAC = at(verticals(at(routed, 0).path), 0);
+    const vAD = at(verticals(at(routed, 2).path), 0);
     expect(vAC.x).toBe(110);
     expect(vAD.x).toBe(110);
 
     // B->C uses compact gutter step: exits +10 (295), steps in divider (120), enters +12 (288 -> 300)
-    const bPts = points(routed[1].path);
+    const bPts = points(at(routed, 1).path);
     expect(bPts).toHaveLength(6);
-    expect(bPts[1].x).toBe(295);
-    expect(bPts[4].x).toBe(288);
+    expect(at(bPts, 1).x).toBe(295);
+    expect(at(bPts, 4).x).toBe(288);
     expectNoUnrelatedVerticalOverlap(routed);
   });
 
@@ -540,7 +569,8 @@ describe('routeDependencyArrows', () => {
       { sourceId: 'U1', targetId: 'U2', fromX: 378, fromY: 60, toX: 500, toY: 140 },
     ]);
 
-    const [aC, bC] = routed.slice(0, 2).map((r) => verticals(r.path)[0]);
+    const aC = at(verticals(at(routed, 0).path), 0);
+    const bC = at(verticals(at(routed, 1).path), 0);
     expect(aC.x).toBe(382);
     expect(bC.x).toBe(382);
     expect(bC.x).toBeGreaterThanOrEqual(376 + 4);
@@ -563,7 +593,7 @@ describe('routeDependencyArrows', () => {
         violated: true,
       },
     ]);
-    expect(nonViolatedBack[0].path).toBe(violatedBack[0].path);
+    expect(at(nonViolatedBack, 0).path).toBe(at(violatedBack, 0).path);
   });
 
   it('clamps all exit, entry, and turn columns to minX (timelineLeft + 2)', () => {
@@ -599,10 +629,11 @@ describe('routeDependencyArrows', () => {
       { left: 95, right: 190, top: 121, bottom: 139, ownerId: 'P1', kind: 'milestone' },
     ];
 
-    const [avoided] = route([{ sourceId: 'S', targetId: 'T', fromX: 100, fromY: 50, toX: 400, toY: 170 }], {
+    const avoidedList = route([{ sourceId: 'S', targetId: 'T', fromX: 100, fromY: 50, toX: 400, toY: 170 }], {
       obstacles,
     });
-    const turnX = verticals(avoided.path)[0].x;
+    const avoided = at(avoidedList, 0);
+    const turnX = at(verticals(avoided.path), 0).x;
     // Picked a 0-collision column (such as the empty left corridor of T at 388, or past obstacles)
     expect(turnX).toBeGreaterThan(190);
     expect(avoided.hasObstacleCrossing).toBeUndefined();
@@ -611,10 +642,10 @@ describe('routeDependencyArrows', () => {
     const wallObstacles: ObstacleRect[] = [
       { left: 90, right: 410, top: 78, bottom: 102, ownerId: 'WALL', kind: 'bar' },
     ];
-    const [unavoidable] = route([{ sourceId: 'S', targetId: 'T', fromX: 100, fromY: 50, toX: 400, toY: 130 }], {
+    const unavoidableList = route([{ sourceId: 'S', targetId: 'T', fromX: 100, fromY: 50, toX: 400, toY: 130 }], {
       obstacles: wallObstacles,
     });
-    expect(unavoidable.hasObstacleCrossing).toBe(true);
+    expect(at(unavoidableList, 0).hasObstacleCrossing).toBe(true);
   });
 
   it('separates reciprocal rolled-up A<->B edges on adjacent rows cleanly without overlapping', () => {
@@ -624,10 +655,11 @@ describe('routeDependencyArrows', () => {
     ]);
     expect(routed).toHaveLength(2);
 
-    const hA = horizontals(routed[0].path).find((h) => h.y > 50 && h.y < 90)!;
-    const hB = horizontals(routed[1].path).find((h) => h.y > 50 && h.y < 90)!;
+    const hA = horizontals(at(routed, 0).path).find((h) => h.y > 50 && h.y < 90);
+    const hB = horizontals(at(routed, 1).path).find((h) => h.y > 50 && h.y < 90);
     expect(hA).toBeDefined();
     expect(hB).toBeDefined();
+    if (!hA || !hB) return;
     // Distinct horizontal lanes in the shared row-divider gutter
     expect(Math.abs(hA.y - hB.y)).toBeGreaterThanOrEqual(ARROW_LANE_STAGGER_STEP);
     // Distinct vertical entry & exit columns
@@ -650,8 +682,8 @@ describe('routeDependencyArrows', () => {
         const fromX = 200 + (i % 12) * 36;
         const toX = fromX + 120 + Math.floor(nextRand() * 4) * 30;
         return {
-          sourceId: `S-${i}`,
-          targetId: `T-${i}`,
+          sourceId: `S-${String(i)}`,
+          targetId: `T-${String(i)}`,
           fromX,
           fromY: y1,
           toX,
@@ -672,8 +704,8 @@ describe('routeDependencyArrows', () => {
         const isBack = i % 3 === 0;
         const base = 100 + (i % 100) * 14;
         return {
-          sourceId: `S-${i}`,
-          targetId: `T-${i}`,
+          sourceId: `S-${String(i)}`,
+          targetId: `T-${String(i)}`,
           fromX: isBack ? base + 250 : base,
           fromY: y1,
           toX: isBack ? base : base + 280,
@@ -813,7 +845,7 @@ describe('resolveDependencyEdges', () => {
   it('keeps every relation as-is when nothing is hidden', () => {
     const edges = resolveDependencyEdges([task('A', ['B']), task('B'), task('C', ['B'])]);
     expect(pairs(edges)).toEqual(['A->B', 'C->B']);
-    expect(edges[0].members).toEqual([{ sourceId: 'A', targetId: 'B' }]);
+    expect(at(edges, 0).members).toEqual([{ sourceId: 'A', targetId: 'B' }]);
   });
 
   it('takes the union of task.blocks and task.blockedBy (matching computeDepViolations) and deduplicates', () => {
@@ -823,8 +855,8 @@ describe('resolveDependencyEdges', () => {
       task('C', []),
     ]);
     expect(pairs(edges)).toEqual(['A->B', 'C->B']);
-    expect(edges[0].members).toEqual([{ sourceId: 'A', targetId: 'B' }]);
-    expect(edges[1].members).toEqual([{ sourceId: 'C', targetId: 'B' }]);
+    expect(at(edges, 0).members).toEqual([{ sourceId: 'A', targetId: 'B' }]);
+    expect(at(edges, 1).members).toEqual([{ sourceId: 'C', targetId: 'B' }]);
   });
 
   it('preserves separate directed edges for reciprocal rolled-up A<->B dependencies', () => {
@@ -844,8 +876,8 @@ describe('resolveDependencyEdges', () => {
     ]);
     const edges = resolveDependencyEdges(tasks, hidden);
     expect(pairs(edges)).toEqual(['P->Q', 'Q->P']);
-    expect(edges[0].members).toEqual([{ sourceId: 'P1', targetId: 'Q1' }]);
-    expect(edges[1].members).toEqual([{ sourceId: 'Q2', targetId: 'P2' }]);
+    expect(at(edges, 0).members).toEqual([{ sourceId: 'P1', targetId: 'Q1' }]);
+    expect(at(edges, 1).members).toEqual([{ sourceId: 'Q2', targetId: 'P2' }]);
   });
 
   it('skips relations whose target is not in the list', () => {
@@ -881,7 +913,7 @@ describe('resolveDependencyEdges', () => {
       ]),
     );
     expect(pairs(edges)).toEqual(['P->X']);
-    expect(edges[0].members).toEqual([
+    expect(at(edges, 0).members).toEqual([
       { sourceId: 'P1', targetId: 'X' },
       { sourceId: 'P2', targetId: 'X' },
     ]);
@@ -891,7 +923,7 @@ describe('resolveDependencyEdges', () => {
     const tasks = [task('P', ['X']), task('P1', ['X']), task('X')];
     const edges = resolveDependencyEdges(tasks, new Map([['P1', 'P']]));
     expect(pairs(edges)).toEqual(['P->X']);
-    expect(edges[0].members).toHaveLength(2);
+    expect(at(edges, 0).members).toHaveLength(2);
   });
 
   it('drops relations internal to a collapsed parent', () => {

@@ -93,8 +93,9 @@ export function useGcpAuth(): AuthState {
   }, []);
 
   // Clears the IAP login cookie for GanttSmart only (not Google) and reloads `/`.
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(() => {
     window.location.href = GCP_SIGN_OUT_URL;
+    return Promise.resolve();
   }, []);
 
   const user = useMemo(() => (email !== null ? { id: email, email } : null), [email]);

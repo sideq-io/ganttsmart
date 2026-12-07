@@ -108,7 +108,7 @@ interface Props {
   ) => Promise<{ added: string[]; failed: Array<{ id: string; reason: string }> }>;
   onRemoveRelation?: (sourceTaskId: string, targetTaskId: string) => Promise<void>;
   onReorder?: (draggedUuid: string, targetUuid: string, placeAfter: boolean) => void;
-  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<boolean | void>;
+  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<boolean | undefined>;
   dateFrom?: string;
   dateTo?: string;
   externalTasksForViolations?: Task[];
@@ -248,9 +248,12 @@ function ResizeHandle({
   );
 
   return (
+    // WAI-ARIA Window Splitter: focusable role="separator" with aria-valuenow
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <div
       data-column-resize={col}
       role="separator"
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
       aria-orientation="vertical"
       aria-label={`Resize ${columnLabel} column`}
@@ -275,9 +278,9 @@ function timelineGridBackgroundStyle(
     const satOffset = (6 - chartStart.getDay() + 7) % 7;
     const lineStart = Math.max(dayWidth - 1, 0);
     return {
-      backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${lineStart}px, color-mix(in srgb, var(--color-border-primary) 30%, transparent) ${lineStart}px, color-mix(in srgb, var(--color-border-primary) 30%, transparent) ${dayWidth}px), repeating-linear-gradient(to right, color-mix(in srgb, var(--color-bg-hover) 30%, transparent) 0, color-mix(in srgb, var(--color-bg-hover) 30%, transparent) ${2 * dayWidth}px, transparent ${2 * dayWidth}px, transparent ${7 * dayWidth}px)`,
-      backgroundSize: `${dayWidth}px 100%, ${7 * dayWidth}px 100%`,
-      backgroundPosition: `0 0, ${satOffset * dayWidth}px 0`,
+      backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${String(lineStart)}px, color-mix(in srgb, var(--color-border-primary) 30%, transparent) ${String(lineStart)}px, color-mix(in srgb, var(--color-border-primary) 30%, transparent) ${String(dayWidth)}px), repeating-linear-gradient(to right, color-mix(in srgb, var(--color-bg-hover) 30%, transparent) 0, color-mix(in srgb, var(--color-bg-hover) 30%, transparent) ${String(2 * dayWidth)}px, transparent ${String(2 * dayWidth)}px, transparent ${String(7 * dayWidth)}px)`,
+      backgroundSize: `${String(dayWidth)}px 100%, ${String(7 * dayWidth)}px 100%`,
+      backgroundPosition: `0 0, ${String(satOffset * dayWidth)}px 0`,
     };
   }
   if (timeScale === 'week') {
@@ -286,9 +289,9 @@ function timelineGridBackgroundStyle(
     const daysToMonday = (1 - chartStart.getDay() + 7) % 7;
     const shift = daysToMonday === 0 ? 0 : daysToMonday * dayWidth - weekPx;
     return {
-      backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${lineStart}px, color-mix(in srgb, var(--color-border-primary) 30%, transparent) ${lineStart}px, color-mix(in srgb, var(--color-border-primary) 30%, transparent) ${weekPx}px)`,
-      backgroundSize: `${weekPx}px 100%`,
-      backgroundPosition: `${shift}px 0`,
+      backgroundImage: `repeating-linear-gradient(to right, transparent 0, transparent ${String(lineStart)}px, color-mix(in srgb, var(--color-border-primary) 30%, transparent) ${String(lineStart)}px, color-mix(in srgb, var(--color-border-primary) 30%, transparent) ${String(weekPx)}px)`,
+      backgroundSize: `${String(weekPx)}px 100%`,
+      backgroundPosition: `${String(shift)}px 0`,
     };
   }
   return undefined;
@@ -396,7 +399,9 @@ export default function GanttChart({
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const updateViewport = () => setViewportWidth(window.innerWidth);
+    const updateViewport = () => {
+      setViewportWidth(window.innerWidth);
+    };
     updateViewport();
     window.addEventListener('resize', updateViewport);
     return () => {
@@ -507,7 +512,7 @@ export default function GanttChart({
       connectCleanupRef.current?.();
 
       // Find exact source bar in the clicked row first (disambiguates shared projects under multiple initiatives)
-      const rowBar = (e.currentTarget as Element | null)?.closest?.('.group\\/bar')?.querySelector('[data-task-bar]');
+      const rowBar = (e.currentTarget as Element | null)?.closest('.group\\/bar')?.querySelector('[data-task-bar]');
       const bar = (rowBar ?? container.querySelector(`[data-task-bar="${taskId}"]`)) as HTMLElement | null;
       if (!bar) return;
 
@@ -568,7 +573,7 @@ export default function GanttChart({
         const src = connectingSourcePos.current;
         const path = connectionPathRef.current;
         const head = connectionHeadRef.current;
-        if (!src || !path || !head || !container) return;
+        if (!src || !path || !head) return;
 
         const rect = container.getBoundingClientRect();
         const mx = ev.clientX - rect.left;
@@ -641,9 +646,9 @@ export default function GanttChart({
 
         if (targetId && targetId !== taskId && onCreateRelation) {
           if (direction === 'blocks') {
-            onCreateRelation(taskId, targetId);
+            void onCreateRelation(taskId, targetId);
           } else {
-            onCreateRelation(targetId, taskId);
+            void onCreateRelation(targetId, taskId);
           }
         }
       };
@@ -742,7 +747,9 @@ export default function GanttChart({
     };
 
     el.addEventListener('wheel', onWheel, { passive: false });
-    wheelCleanupRef.current = () => el.removeEventListener('wheel', onWheel);
+    wheelCleanupRef.current = () => {
+      el.removeEventListener('wheel', onWheel);
+    };
   }, []);
 
   useEffect(() => () => wheelCleanupRef.current?.(), []);
@@ -873,7 +880,7 @@ export default function GanttChart({
         milestones,
         tasks: milestoneTasks ?? tasks,
         unscheduledTasks,
-        projectTargetDate,
+        ...(projectTargetDate !== undefined ? { projectTargetDate } : {}),
         today,
       }),
     [classifiedMilestonesProp, milestones, milestoneTasks, tasks, unscheduledTasks, projectTargetDate, today],
@@ -890,14 +897,14 @@ export default function GanttChart({
         primaryProject: {
           id: primaryProjectId,
           name: primaryProjectName,
-          startDate: projectStartDate,
-          targetDate: projectTargetDate,
+          ...(projectStartDate !== undefined ? { startDate: projectStartDate } : {}),
+          ...(projectTargetDate !== undefined ? { targetDate: projectTargetDate } : {}),
         },
         tasks,
         unscheduledTasks: allUnscheduledTasks,
         scheduledMilestones,
         unscheduledMilestones,
-        externalProjects,
+        ...(externalProjects !== undefined ? { externalProjects } : {}),
         today,
       }),
     [
@@ -947,12 +954,12 @@ export default function GanttChart({
       primaryProject: {
         id: primaryProjectId,
         name: primaryProjectName,
-        startDate: projectStartDate,
-        targetDate: projectTargetDate,
+        ...(projectStartDate !== undefined ? { startDate: projectStartDate } : {}),
+        ...(projectTargetDate !== undefined ? { targetDate: projectTargetDate } : {}),
       },
       unscheduledTasks: allUnscheduledTasks,
       unscheduledMilestones,
-      externalProjects,
+      ...(externalProjects !== undefined ? { externalProjects } : {}),
       tasks: unfilteredTasksForMilestones,
       today,
     });
@@ -977,18 +984,17 @@ export default function GanttChart({
     filters,
   ]);
   const isUnscheduledGrouped = isProjectScope && unscheduledProjectGroups.length >= 2;
+  const singleUnscheduledGroup = unscheduledProjectGroups.length === 1 ? unscheduledProjectGroups[0] : undefined;
   const ungroupedUnscheduledMilestones = !isProjectScope
     ? []
-    : unscheduledProjectGroups.length === 1
-      ? unscheduledProjectGroups[0].unscheduledMilestones
+    : singleUnscheduledGroup
+      ? singleUnscheduledGroup.unscheduledMilestones
       : unscheduledMilestones;
-  const ungroupedIsExternalMilestone =
-    isProjectScope && unscheduledProjectGroups.length === 1 && !unscheduledProjectGroups[0].isPrimary;
+  const ungroupedIsExternalMilestone = Boolean(
+    isProjectScope && singleUnscheduledGroup && !singleUnscheduledGroup.isPrimary,
+  );
   const canEditSingleUngroupedExternal =
-    !isProjectScope ||
-    unscheduledProjectGroups.length !== 1 ||
-    unscheduledProjectGroups[0].isPrimary ||
-    allowExternalEdits;
+    !isProjectScope || !singleUnscheduledGroup || singleUnscheduledGroup.isPrimary || allowExternalEdits;
   const ungroupedMilestoneDateHandler = canEditSingleUngroupedExternal ? onUpdateMilestoneDate : undefined;
   const ungroupedTaskRescheduleHandler = canEditSingleUngroupedExternal ? onReschedule : undefined;
   const totalUnscheduledTasks = isUnscheduledGrouped
@@ -1037,7 +1043,9 @@ export default function GanttChart({
       setSelectedArrow(null);
     };
     document.addEventListener('click', onDocClick);
-    return () => document.removeEventListener('click', onDocClick);
+    return () => {
+      document.removeEventListener('click', onDocClick);
+    };
   }, [activeSelectedArrow]);
 
   const handleRemoveArrow = useCallback(
@@ -1074,7 +1082,9 @@ export default function GanttChart({
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [activeSelectedArrow, onRemoveRelation, handleRemoveArrow]);
 
   const highlightedTaskIds = useMemo(() => {
@@ -1249,7 +1259,7 @@ export default function GanttChart({
             : timeScale === 'week'
               ? formatDateCompact(iso, false)
               : timeScale === 'quarter'
-                ? `Q${Math.floor(c.start.getMonth() / 3) + 1}`
+                ? `Q${String(Math.floor(c.start.getMonth() / 3) + 1)}`
                 : formatMonthShortLabel(c.start),
         sub: timeScale === 'day' ? ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'][c.start.getDay()] : undefined,
       };
@@ -1287,8 +1297,12 @@ export default function GanttChart({
     for (const t of [...(milestoneTasks ?? tasks), ...allUnscheduledTasks]) {
       if (!t.milestoneId || seen.has(t.uuid)) continue;
       seen.add(t.uuid);
-      if (!map.has(t.milestoneId)) map.set(t.milestoneId, []);
-      map.get(t.milestoneId)!.push(t);
+      let list = map.get(t.milestoneId);
+      if (!list) {
+        list = [];
+        map.set(t.milestoneId, list);
+      }
+      list.push(t);
     }
     return map;
   }, [milestoneTasks, tasks, allUnscheduledTasks]);
@@ -1429,13 +1443,13 @@ export default function GanttChart({
         }
 
         const days = Math.round((ev.clientX - ref.startX) / dayWidth);
-        const anchorDate = milestone.effectiveTargetDate ?? milestone.targetDate;
+        const anchorDate = milestone.effectiveTargetDate;
         if (days === 0 || !anchorDate) return;
 
         const nd = new Date(anchorDate + 'T00:00:00');
         nd.setDate(nd.getDate() + days);
-        const iso = `${nd.getFullYear()}-${String(nd.getMonth() + 1).padStart(2, '0')}-${String(nd.getDate()).padStart(2, '0')}`;
-        onUpdateMilestoneDate(milestone.id, iso);
+        const iso = `${String(nd.getFullYear())}-${String(nd.getMonth() + 1).padStart(2, '0')}-${String(nd.getDate()).padStart(2, '0')}`;
+        void onUpdateMilestoneDate(milestone.id, iso);
       };
 
       milestoneDragCleanupRef.current = cleanup;
@@ -1453,7 +1467,7 @@ export default function GanttChart({
   const handleMilestoneKeyReschedule = useCallback(
     (milestone: ClassifiedMilestone, deltaDays: number) => {
       if (!onUpdateMilestoneDate || deltaDays === 0) return;
-      const anchorDate = milestone.effectiveTargetDate ?? milestone.targetDate;
+      const anchorDate = milestone.effectiveTargetDate;
       if (!anchorDate) return;
       const nd = new Date(anchorDate + 'T00:00:00');
       nd.setDate(nd.getDate() + deltaDays);
@@ -1475,7 +1489,7 @@ export default function GanttChart({
   /** Date label shown while dragging, reflecting the snapped day offset. */
   const draggedDateLabel = useCallback(
     (m: ClassifiedMilestone & { dayOffset: number }) => {
-      const anchorDate = m.effectiveTargetDate ?? m.targetDate;
+      const anchorDate = m.effectiveTargetDate;
       if (milestoneDrag?.id !== m.id || !anchorDate) return null;
       const days = Math.round(milestoneDrag.delta / dayWidth);
       if (days === 0) return null;
@@ -1515,7 +1529,14 @@ export default function GanttChart({
         const top = hasMultipleLanes ? rowTop + (lane === 0 ? 3 : 23) : rowTop + (ROW_HEIGHT - 18) / 2;
         const left = flipLeft ? x - width - 8 : x - 8;
         const right = flipLeft ? x + 8 : x + width + 8;
-        obstacles.push({ left, right, top, bottom: top + 18, ownerId, kind: 'milestone' });
+        obstacles.push({
+          left,
+          right,
+          top,
+          bottom: top + 18,
+          ...(ownerId !== undefined ? { ownerId } : {}),
+          kind: 'milestone',
+        });
       }
     };
 
@@ -1550,10 +1571,10 @@ export default function GanttChart({
             const labelText = isDone
               ? '✓ Done'
               : row.totalChildren > 0
-                ? `${row.completedChildren}/${row.totalChildren}`
+                ? `${String(row.completedChildren)}/${String(row.totalChildren)}`
                 : daysLeft < 0
-                  ? `${Math.abs(daysLeft)}d late`
-                  : `${daysLeft}d`;
+                  ? `${String(Math.abs(daysLeft))}d late`
+                  : `${String(daysLeft)}d`;
             const estLabelWidth = Math.max(24, labelText.length * 6.5 + 14);
             const labelLeft = right + 6;
             obstacles.push({
@@ -1589,10 +1610,9 @@ export default function GanttChart({
     };
 
     const addGroupSummaryAndMilestones = (group: (typeof projectGroups)[number], rowTop: number) => {
-      const hasSummarySpan = Boolean(group.summaryStart && group.summaryEnd);
-      if (hasSummarySpan) {
-        const summaryStartOffset = daysBetween(chartStart, new Date(group.summaryStart! + 'T00:00:00'));
-        const summaryEndOffset = daysBetween(chartStart, new Date(group.summaryEnd! + 'T00:00:00'));
+      if (group.summaryStart && group.summaryEnd) {
+        const summaryStartOffset = daysBetween(chartStart, new Date(group.summaryStart + 'T00:00:00'));
+        const summaryEndOffset = daysBetween(chartStart, new Date(group.summaryEnd + 'T00:00:00'));
         const summaryLeft = summaryStartOffset * dayWidth;
         const summaryWidth = Math.max((summaryEndOffset - summaryStartOffset + 1) * dayWidth, dayWidth);
         const barId = projectBarId(group.id);
@@ -1780,7 +1800,7 @@ export default function GanttChart({
               >
                 {loadingAllProjects
                   ? 'Loading projects…'
-                  : `Load all ${unloadedProjectCount} projects to search issues`}
+                  : `Load all ${String(unloadedProjectCount)} projects to search issues`}
               </button>
             )}
             <span>Try:</span>
@@ -1850,9 +1870,9 @@ export default function GanttChart({
             <p className="text-sm text-text-secondary max-w-md mx-auto">
               {totalUnscheduledTasks > 0
                 ? isProjectScope
-                  ? `${totalUnscheduledTasks} ${totalUnscheduledTasks === 1 ? 'issue' : 'issues'} need a due date — or add a target date to the project in Linear, and they'll all line up against it.`
-                  : `${totalUnscheduledTasks} unscheduled ${totalUnscheduledTasks === 1 ? 'item needs' : 'items need'} a target date.`
-                : `${totalUnscheduledMilestones} ${totalUnscheduledMilestones === 1 ? 'milestone has' : 'milestones have'} no target date yet.`}
+                  ? `${String(totalUnscheduledTasks)} ${totalUnscheduledTasks === 1 ? 'issue' : 'issues'} need a due date — or add a target date to the project in Linear, and they'll all line up against it.`
+                  : `${String(totalUnscheduledTasks)} unscheduled ${totalUnscheduledTasks === 1 ? 'item needs' : 'items need'} a target date.`
+                : `${String(totalUnscheduledMilestones)} ${totalUnscheduledMilestones === 1 ? 'milestone has' : 'milestones have'} no target date yet.`}
             </p>
           </div>
           {isUnscheduledGrouped ? (
@@ -1869,8 +1889,8 @@ export default function GanttChart({
                       </div>
                       <UnscheduledList
                         tasks={group.unscheduledTasks}
-                        onReschedule={group.isPrimary || allowExternalEdits ? onReschedule : undefined}
-                        onOpenRowDetail={onOpenRowDetail}
+                        {...(group.isPrimary || allowExternalEdits ? (onReschedule ? { onReschedule } : {}) : {})}
+                        {...(onOpenRowDetail ? { onOpenRowDetail } : {})}
                         expanded
                       />
                     </div>
@@ -1882,9 +1902,11 @@ export default function GanttChart({
                       </div>
                       <UnscheduledMilestoneList
                         milestones={group.unscheduledMilestones}
-                        onUpdateMilestoneDate={
-                          group.isPrimary || allowExternalEdits ? onUpdateMilestoneDate : undefined
-                        }
+                        {...(group.isPrimary || allowExternalEdits
+                          ? onUpdateMilestoneDate
+                            ? { onUpdateMilestoneDate }
+                            : {}
+                          : {})}
                         isExternal={!group.isPrimary}
                         expanded
                       />
@@ -1903,9 +1925,9 @@ export default function GanttChart({
                   <UnscheduledList
                     tasks={extraExternalUnscheduledTasks}
                     rows={unifiedUnscheduledRows}
-                    onReschedule={ungroupedTaskRescheduleHandler}
-                    onRescheduleRow={onRescheduleRow}
-                    onOpenRowDetail={onOpenRowDetail}
+                    {...(ungroupedTaskRescheduleHandler ? { onReschedule: ungroupedTaskRescheduleHandler } : {})}
+                    {...(onRescheduleRow ? { onRescheduleRow } : {})}
+                    {...(onOpenRowDetail ? { onOpenRowDetail } : {})}
                     allowExternalEdits={allowExternalEdits}
                     expanded
                   />
@@ -1918,7 +1940,7 @@ export default function GanttChart({
                   </div>
                   <UnscheduledMilestoneList
                     milestones={ungroupedUnscheduledMilestones}
-                    onUpdateMilestoneDate={ungroupedMilestoneDateHandler}
+                    {...(ungroupedMilestoneDateHandler ? { onUpdateMilestoneDate: ungroupedMilestoneDateHandler } : {})}
                     isExternal={ungroupedIsExternalMilestone}
                     expanded
                   />
@@ -1946,7 +1968,7 @@ export default function GanttChart({
       const width = estimateMilestoneWidth(labelText);
       const flipLeft = isMilestoneLabelFlipped(x, totalDays * dayWidth, width);
       const dateDisplay = m.isTargetImplicit
-        ? `~${m.effectiveTargetDate} (estimated from ${m.derivedIssueCount} ${m.derivedIssueCount === 1 ? 'issue' : 'issues'})`
+        ? `~${m.effectiveTargetDate} (estimated from ${String(m.derivedIssueCount)} ${m.derivedIssueCount === 1 ? 'issue' : 'issues'})`
         : m.effectiveTargetDate;
       const tooltip = canDrag
         ? `${m.name} — ${dateDisplay} · drag to reschedule, click for details`
@@ -1975,7 +1997,9 @@ export default function GanttChart({
             className={`absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-accent rounded ${
               canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
             }`}
-            onMouseDown={(e) => handleMilestoneMouseDown(e, m, canDrag, isExternal)}
+            onMouseDown={(e) => {
+              handleMilestoneMouseDown(e, m, canDrag, isExternal);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
@@ -2002,6 +2026,7 @@ export default function GanttChart({
 
           {/* Milestone name beside the diamond */}
           <span
+            role="presentation"
             className={`absolute top-1/2 -translate-y-1/2 whitespace-nowrap text-[11px] max-w-[150px] truncate ${
               flipLeft ? 'right-[11px] text-right' : 'left-[11px] text-left'
             } ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
@@ -2011,7 +2036,9 @@ export default function GanttChart({
                   ? 'font-normal italic text-text-secondary hover:text-accent transition-colors'
                   : 'font-medium text-text-primary hover:text-accent transition-colors'
             }`}
-            onMouseDown={(e) => handleMilestoneMouseDown(e, m, canDrag, isExternal)}
+            onMouseDown={(e) => {
+              handleMilestoneMouseDown(e, m, canDrag, isExternal);
+            }}
             title={tooltip}
           >
             {labelText}
@@ -2030,19 +2057,17 @@ export default function GanttChart({
         key={row.rowKey}
         row={row}
         getAllKnownTasks={getKnownTasksList}
-        projectTasks={
-          row.kind === 'project' && row.projectId
-            ? (primaryTasksByProject.get(row.projectId) ?? EMPTY_TASKS)
-            : undefined
-        }
-        taskByIdMap={hasDeps ? taskByIdMap : undefined}
+        {...(row.kind === 'project' && row.projectId
+          ? { projectTasks: primaryTasksByProject.get(row.projectId) ?? EMPTY_TASKS }
+          : {})}
+        {...(hasDeps ? { taskByIdMap } : {})}
         getTaskByIdMap={getTaskByIdMap}
         depth={row.depth}
         childCount={row.childCount}
         showTreeGutter={hasAnyExpandableRow}
         collapsed={!row.isExpanded}
         toggleLocked={ignoreCollapsed && (row.isAutoExpanded ?? row.kind === 'issue')}
-        onToggleCollapse={onToggleExpand}
+        {...(onToggleExpand ? { onToggleCollapse: onToggleExpand } : {})}
         chartStart={chartStart}
         totalDays={totalDays}
         today={today}
@@ -2052,30 +2077,33 @@ export default function GanttChart({
         colWidths={colWidths}
         stickyOffsets={stickyColumnInfo.offsets}
         lastFrozenColumn={stickyColumnInfo.lastFrozenKey}
-        onReschedule={onReschedule}
-        onRescheduleStart={onRescheduleStart}
-        onRescheduleRange={onRescheduleRange}
-        onRescheduleRow={onRescheduleRow}
-        onRescheduleStartRow={onRescheduleStartRow}
-        onRescheduleRangeRow={onRescheduleRangeRow}
-        inlineEdit={inlineEdit}
-        rowInlineEdit={rowInlineEdit}
-        onOpenDetail={onOpenRowDetail}
+        {...(onReschedule ? { onReschedule } : {})}
+        {...(onRescheduleStart ? { onRescheduleStart } : {})}
+        {...(onRescheduleRange ? { onRescheduleRange } : {})}
+        {...(onRescheduleRow ? { onRescheduleRow } : {})}
+        {...(onRescheduleStartRow ? { onRescheduleStartRow } : {})}
+        {...(onRescheduleRangeRow ? { onRescheduleRangeRow } : {})}
+        {...(inlineEdit ? { inlineEdit } : {})}
+        {...(rowInlineEdit ? { rowInlineEdit } : {})}
+        {...(onOpenRowDetail ? { onOpenDetail: onOpenRowDetail } : {})}
         showInlineMilestones={!isProjectScope}
         onMilestoneMouseDown={handleMilestoneMouseDown}
         onMilestoneClick={handleMilestoneClick}
-        onMilestoneKeyReschedule={onUpdateMilestoneDate ? handleMilestoneKeyReschedule : undefined}
+        {...(onUpdateMilestoneDate ? { onMilestoneKeyReschedule: handleMilestoneKeyReschedule } : {})}
         activeMilestoneDrag={rowMilestoneDrag}
-        onConnectStart={onCreateRelation && row.kind === 'issue' ? handleConnectStart : undefined}
-        onCreateRelationsByIdentifiers={onCreateRelationsByIdentifiers}
-        onRemoveRelation={onRemoveRelation}
+        {...(onCreateRelation && row.kind === 'issue' ? { onConnectStart: handleConnectStart } : {})}
+        {...(onCreateRelationsByIdentifiers ? { onCreateRelationsByIdentifiers } : {})}
+        {...(onRemoveRelation ? { onRemoveRelation } : {})}
         isConnecting={isConnecting}
-        depViolation={row.kind === 'issue' ? depViolations.get(row.id) : undefined}
-        onReorder={onReorder}
+        {...(() => {
+          const v = row.kind === 'issue' ? depViolations.get(row.id) : undefined;
+          return v ? { depViolation: v } : {};
+        })()}
+        {...(onReorder ? { onReorder } : {})}
         isExternalReadOnly={Boolean(row.isExternal && !allowExternalEdits)}
-        isHighlighted={highlightedTaskIds?.has(barKey) || highlightedTaskIds?.has(row.rowKey)}
-        connectHighlight={connectTarget?.id === barKey ? (connectTarget.isCycle ? 'cycle' : 'valid') : undefined}
-        daysOff={daysOff}
+        isHighlighted={Boolean(highlightedTaskIds?.has(barKey) || highlightedTaskIds?.has(row.rowKey))}
+        {...(connectTarget?.id === barKey ? { connectHighlight: connectTarget.isCycle ? 'cycle' : 'valid' } : {})}
+        {...(daysOff ? { daysOff } : {})}
         multiYear={isMultiYear}
         onBarDrag={handleBarDrag}
       />
@@ -2088,6 +2116,7 @@ export default function GanttChart({
   return (
     <div
       ref={scrollContainerRef}
+      role="presentation"
       onMouseDown={handleBackgroundPan}
       id="gantt-export-target"
       className="h-full w-full bg-bg-primary overflow-auto print:overflow-visible print:border-0"
@@ -2104,7 +2133,9 @@ export default function GanttChart({
             aria-expanded={unscheduledVisible}
             aria-controls={unscheduledVisible ? unscheduledPanelId : undefined}
             className="w-full flex items-center justify-between px-4 py-3 text-sm text-text-secondary hover:bg-bg-hover transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            onClick={() => setUnscheduledVisible((v) => !v)}
+            onClick={() => {
+              setUnscheduledVisible((v) => !v);
+            }}
           >
             <div className="flex items-center gap-2">
               <svg
@@ -2139,7 +2170,7 @@ export default function GanttChart({
               <span className="font-medium">Unscheduled</span>
               <span
                 className="inline-flex items-center gap-1 text-xs text-text-muted bg-bg-hover rounded-[4px] px-1.5 py-0.5"
-                title={`${totalUnscheduledTasks} unscheduled ${isProjectScope ? (totalUnscheduledTasks === 1 ? 'issue' : 'issues') : totalUnscheduledTasks === 1 ? 'item' : 'items'}`}
+                title={`${String(totalUnscheduledTasks)} unscheduled ${isProjectScope ? (totalUnscheduledTasks === 1 ? 'issue' : 'issues') : totalUnscheduledTasks === 1 ? 'item' : 'items'}`}
               >
                 <span data-testid="unscheduled-count" className="font-mono tabular-nums">
                   {totalUnscheduledTasks}
@@ -2156,7 +2187,7 @@ export default function GanttChart({
               </span>
               <span
                 className="inline-flex items-center gap-1 text-xs text-text-muted bg-bg-hover rounded-[4px] px-1.5 py-0.5"
-                title={`${totalUnscheduledMilestones} unscheduled ${totalUnscheduledMilestones === 1 ? 'milestone' : 'milestones'}`}
+                title={`${String(totalUnscheduledMilestones)} unscheduled ${totalUnscheduledMilestones === 1 ? 'milestone' : 'milestones'}`}
               >
                 <span data-testid="unscheduled-milestones-count" className="font-mono tabular-nums">
                   {totalUnscheduledMilestones}
@@ -2186,8 +2217,8 @@ export default function GanttChart({
                         </div>
                         <UnscheduledList
                           tasks={group.unscheduledTasks}
-                          onReschedule={group.isPrimary || allowExternalEdits ? onReschedule : undefined}
-                          onOpenRowDetail={onOpenRowDetail}
+                          {...(group.isPrimary || allowExternalEdits ? (onReschedule ? { onReschedule } : {}) : {})}
+                          {...(onOpenRowDetail ? { onOpenRowDetail } : {})}
                         />
                       </div>
                     )}
@@ -2198,9 +2229,11 @@ export default function GanttChart({
                         </div>
                         <UnscheduledMilestoneList
                           milestones={group.unscheduledMilestones}
-                          onUpdateMilestoneDate={
-                            group.isPrimary || allowExternalEdits ? onUpdateMilestoneDate : undefined
-                          }
+                          {...(group.isPrimary || allowExternalEdits
+                            ? onUpdateMilestoneDate
+                              ? { onUpdateMilestoneDate }
+                              : {}
+                            : {})}
                           isExternal={!group.isPrimary}
                         />
                       </div>
@@ -2217,9 +2250,9 @@ export default function GanttChart({
                       <UnscheduledList
                         tasks={extraExternalUnscheduledTasks}
                         rows={unifiedUnscheduledRows}
-                        onReschedule={ungroupedTaskRescheduleHandler}
-                        onRescheduleRow={onRescheduleRow}
-                        onOpenRowDetail={onOpenRowDetail}
+                        {...(ungroupedTaskRescheduleHandler ? { onReschedule: ungroupedTaskRescheduleHandler } : {})}
+                        {...(onRescheduleRow ? { onRescheduleRow } : {})}
+                        {...(onOpenRowDetail ? { onOpenRowDetail } : {})}
                         allowExternalEdits={allowExternalEdits}
                       />
                     </div>
@@ -2231,7 +2264,9 @@ export default function GanttChart({
                       </div>
                       <UnscheduledMilestoneList
                         milestones={ungroupedUnscheduledMilestones}
-                        onUpdateMilestoneDate={ungroupedMilestoneDateHandler}
+                        {...(ungroupedMilestoneDateHandler
+                          ? { onUpdateMilestoneDate: ungroupedMilestoneDateHandler }
+                          : {})}
                         isExternal={ungroupedIsExternalMilestone}
                       />
                     </div>
@@ -2340,7 +2375,9 @@ export default function GanttChart({
                             aria-label={searchPlaceholder}
                             placeholder={searchPlaceholder}
                             value={filters.search}
-                            onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
+                            onChange={(e) => {
+                              onFiltersChange({ ...filters, search: e.target.value });
+                            }}
                             className={`h-7 w-full min-w-0 pl-6 ${
                               filters.search ? 'pr-6' : 'pr-2'
                             } bg-bg-card border border-border-primary rounded-md text-text-primary text-xs font-normal normal-case tracking-normal outline-none transition-colors hover:border-border-secondary focus:border-accent placeholder:text-text-muted [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden`}
@@ -2507,13 +2544,12 @@ export default function GanttChart({
                     const groupVisibleRows = isGroupCollapsed
                       ? []
                       : group.tasks.filter((t) => t.isExternal).map((t) => taskToRow(t, t.id, 0, 0, false, false));
-                    const hasSummarySpan = Boolean(group.summaryStart && group.summaryEnd);
-                    const summaryStartOffset = hasSummarySpan
-                      ? daysBetween(chartStart, new Date(group.summaryStart! + 'T00:00:00'))
-                      : 0;
-                    const summaryEndOffset = hasSummarySpan
-                      ? daysBetween(chartStart, new Date(group.summaryEnd! + 'T00:00:00'))
-                      : 0;
+                    const summaryStart = group.summaryStart;
+                    const summaryEnd = group.summaryEnd;
+                    const summaryStartOffset =
+                      summaryStart && summaryEnd ? daysBetween(chartStart, new Date(summaryStart + 'T00:00:00')) : 0;
+                    const summaryEndOffset =
+                      summaryStart && summaryEnd ? daysBetween(chartStart, new Date(summaryEnd + 'T00:00:00')) : 0;
                     const summaryLeft = summaryStartOffset * dayWidth;
                     const summaryWidth = Math.max((summaryEndOffset - summaryStartOffset + 1) * dayWidth, dayWidth);
 
@@ -2524,7 +2560,7 @@ export default function GanttChart({
                           data-project-collapsed={isGroupCollapsed ? 'true' : undefined}
                           role="row"
                           tabIndex={0}
-                          aria-label={`${group.name}, ${group.tasks.length} ${group.tasks.length === 1 ? 'issue' : 'issues'}`}
+                          aria-label={`${group.name}, ${String(group.tasks.length)} ${group.tasks.length === 1 ? 'issue' : 'issues'}`}
                           onKeyDown={(e) => {
                             if (e.key === 'ArrowDown') {
                               e.preventDefault();
@@ -2573,12 +2609,14 @@ export default function GanttChart({
                                       type="button"
                                       data-project-group-toggle={group.id}
                                       aria-expanded={!isGroupCollapsed}
-                                      aria-label={`${isGroupCollapsed ? 'Expand' : 'Collapse'} ${group.name} (${group.tasks.length} ${group.tasks.length === 1 ? 'issue' : 'issues'})`}
+                                      aria-label={`${isGroupCollapsed ? 'Expand' : 'Collapse'} ${group.name} (${String(group.tasks.length)} ${group.tasks.length === 1 ? 'issue' : 'issues'})`}
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         toggleProjectCollapsed(group.id);
                                       }}
-                                      onMouseDown={(e) => e.stopPropagation()}
+                                      onMouseDown={(e) => {
+                                        e.stopPropagation();
+                                      }}
                                       className="inline-flex items-center justify-center w-5 h-5 -ml-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                     >
                                       <svg
@@ -2647,16 +2685,19 @@ export default function GanttChart({
                                   style={{ left: todayOffset * dayWidth + dayWidth / 2 }}
                                 />
                               )}
-                              {hasSummarySpan && (
+                              {summaryStart && summaryEnd && (
                                 <div
+                                  role="presentation"
                                   data-task-bar={projectBarId(group.id)}
                                   data-project-summary-bar={group.id}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     toggleProjectCollapsed(group.id);
                                   }}
-                                  onMouseDown={(e) => e.stopPropagation()}
-                                  title={`${group.name}: ${group.summaryStart} → ${group.summaryEnd}`}
+                                  onMouseDown={(e) => {
+                                    e.stopPropagation();
+                                  }}
+                                  title={`${group.name}: ${summaryStart} → ${summaryEnd}`}
                                   className="absolute top-1/2 -translate-y-1/2 h-[22px] rounded-[4px] bg-bg-hover/90 border border-border-secondary/80 z-[2] cursor-pointer hover:border-accent/60 transition-colors"
                                   style={{ left: summaryLeft, width: summaryWidth }}
                                 />
@@ -2777,13 +2818,12 @@ export default function GanttChart({
                 const groupTaskUuids = new Set(group.tasks.map((t) => t.uuid));
                 const groupVisibleRows = isGroupCollapsed ? [] : unifiedRows.filter((r) => groupTaskUuids.has(r.uuid));
 
-                const hasSummarySpan = Boolean(group.summaryStart && group.summaryEnd);
-                const summaryStartOffset = hasSummarySpan
-                  ? daysBetween(chartStart, new Date(group.summaryStart! + 'T00:00:00'))
-                  : 0;
-                const summaryEndOffset = hasSummarySpan
-                  ? daysBetween(chartStart, new Date(group.summaryEnd! + 'T00:00:00'))
-                  : 0;
+                const summaryStart = group.summaryStart;
+                const summaryEnd = group.summaryEnd;
+                const summaryStartOffset =
+                  summaryStart && summaryEnd ? daysBetween(chartStart, new Date(summaryStart + 'T00:00:00')) : 0;
+                const summaryEndOffset =
+                  summaryStart && summaryEnd ? daysBetween(chartStart, new Date(summaryEnd + 'T00:00:00')) : 0;
                 const summaryLeft = summaryStartOffset * dayWidth;
                 const summaryWidth = Math.max((summaryEndOffset - summaryStartOffset + 1) * dayWidth, dayWidth);
 
@@ -2794,7 +2834,7 @@ export default function GanttChart({
                       data-project-collapsed={isGroupCollapsed ? 'true' : undefined}
                       role="row"
                       tabIndex={0}
-                      aria-label={`${group.name}, ${group.tasks.length} ${group.tasks.length === 1 ? 'issue' : 'issues'}`}
+                      aria-label={`${group.name}, ${String(group.tasks.length)} ${group.tasks.length === 1 ? 'issue' : 'issues'}`}
                       onKeyDown={(e) => {
                         if (e.key === 'ArrowDown') {
                           e.preventDefault();
@@ -2842,12 +2882,14 @@ export default function GanttChart({
                                   type="button"
                                   data-project-group-toggle={group.id}
                                   aria-expanded={!isGroupCollapsed}
-                                  aria-label={`${isGroupCollapsed ? 'Expand' : 'Collapse'} ${group.name} (${group.tasks.length} ${group.tasks.length === 1 ? 'issue' : 'issues'})`}
+                                  aria-label={`${isGroupCollapsed ? 'Expand' : 'Collapse'} ${group.name} (${String(group.tasks.length)} ${group.tasks.length === 1 ? 'issue' : 'issues'})`}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     toggleProjectCollapsed(group.id);
                                   }}
-                                  onMouseDown={(e) => e.stopPropagation()}
+                                  onMouseDown={(e) => {
+                                    e.stopPropagation();
+                                  }}
                                   className="inline-flex items-center justify-center w-5 h-5 -ml-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                 >
                                   <svg
@@ -2921,16 +2963,19 @@ export default function GanttChart({
                           )}
 
                           {/* Project summary span bar (also serves as collapsed arrow anchor) */}
-                          {hasSummarySpan && (
+                          {summaryStart && summaryEnd && (
                             <div
+                              role="presentation"
                               data-task-bar={projectBarId(group.id)}
                               data-project-summary-bar={group.id}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 toggleProjectCollapsed(group.id);
                               }}
-                              onMouseDown={(e) => e.stopPropagation()}
-                              title={`${group.name}: ${group.summaryStart} → ${group.summaryEnd}`}
+                              onMouseDown={(e) => {
+                                e.stopPropagation();
+                              }}
+                              title={`${group.name}: ${summaryStart} → ${summaryEnd}`}
                               className="absolute top-1/2 -translate-y-1/2 h-[22px] rounded-[4px] bg-bg-hover/90 border border-border-secondary/80 z-[2] cursor-pointer hover:border-accent/60 transition-colors"
                               style={{ left: summaryLeft, width: summaryWidth }}
                             />
@@ -2986,7 +3031,7 @@ export default function GanttChart({
           activeBarDrag={activeBarDrag}
           selectedArrow={activeSelectedArrow}
           onSelectArrow={handleSelectArrow}
-          onRemoveArrow={onRemoveRelation ? handleRemoveArrow : undefined}
+          {...(onRemoveRelation ? { onRemoveArrow: handleRemoveArrow } : {})}
           isConnecting={isConnecting}
         />
 
@@ -3049,7 +3094,7 @@ function UnscheduledList({
 }) {
   const todayStr = (() => {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   })();
 
   const items: Array<{
@@ -3075,8 +3120,8 @@ function UnscheduledList({
       status: r.status,
       priority: r.priority,
       priorityVal: r.priorityVal,
-      kindLabel: r.kind === 'initiative' ? 'Initiative' : r.kind === 'project' ? 'Project' : undefined,
-      isExternal: r.isExternal,
+      ...(r.kind === 'initiative' ? { kindLabel: 'Initiative' } : r.kind === 'project' ? { kindLabel: 'Project' } : {}),
+      ...(r.isExternal !== undefined ? { isExternal: r.isExternal } : {}),
       row: r,
     })),
     ...tasks.map((t) => ({
@@ -3088,7 +3133,7 @@ function UnscheduledList({
       status: t.status,
       priority: t.priority,
       priorityVal: t.priorityVal,
-      isExternal: t.isExternal,
+      ...(t.isExternal !== undefined ? { isExternal: t.isExternal } : {}),
       task: t,
     })),
   ];
@@ -3097,29 +3142,36 @@ function UnscheduledList({
     <div className={`grid gap-2 ${expanded ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'}`}>
       {items.map((item) => {
         const isLockedExternal = Boolean(item.isExternal && !allowExternalEdits);
+        const itemRow = item.row;
+        const itemTask = item.task;
         const onOpenDetail =
-          item.row && onOpenRowDetail
-            ? () => onOpenRowDetail(item.row!)
-            : item.row && item.row.kind === 'issue'
-              ? () => openDetailPanel({ ...item.row! })
-              : item.task
-                ? () => openDetailPanel(item.task!)
+          itemRow && onOpenRowDetail
+            ? () => {
+                onOpenRowDetail(itemRow);
+              }
+            : itemRow && itemRow.kind === 'issue'
+              ? () => {
+                  openDetailPanel({ ...itemRow });
+                }
+              : itemTask
+                ? () => {
+                    openDetailPanel(itemTask);
+                  }
                 : undefined;
+        const onSchedule = isLockedExternal
+          ? undefined
+          : itemRow && onRescheduleRow
+            ? (date: string) => onRescheduleRow(itemRow, date)
+            : onReschedule
+              ? (date: string) => onReschedule(item.uuid, date)
+              : undefined;
         return (
           <UnscheduledRow
             key={item.key}
             item={item}
             todayStr={todayStr}
-            onOpenDetail={onOpenDetail}
-            onSchedule={
-              isLockedExternal
-                ? undefined
-                : item.row && onRescheduleRow
-                  ? (date) => onRescheduleRow(item.row!, date)
-                  : onReschedule
-                    ? (date) => onReschedule(item.uuid, date)
-                    : undefined
-            }
+            {...(onOpenDetail ? { onOpenDetail } : {})}
+            {...(onSchedule ? { onSchedule } : {})}
           />
         );
       })}
@@ -3166,8 +3218,11 @@ function UnscheduledRow({
   );
 
   return (
+    // Card container handles row-level Enter/i shortcuts for keyboard parity with GanttRow while keeping nested buttons outside any role="button" wrapper
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
       data-unscheduled-card={item.id}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
       aria-label={`${item.id}: ${item.title}, ${item.priority} priority, ${item.status}, unscheduled`}
       onKeyDown={(e) => {
@@ -3188,9 +3243,17 @@ function UnscheduledRow({
       className="flex items-center gap-3 bg-bg-card border border-border-primary rounded-lg p-2.5 hover:border-border-secondary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent"
     >
       <Avatar name={item.assignee} size="sm" />
+      {/* Keyboard activation is handled on the parent card container via Enter / Space / i */}
+      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
       <div
         className={`min-w-0 flex-1 ${onOpenDetail ? 'cursor-pointer' : ''}`}
-        onClick={onOpenDetail ? () => onOpenDetail() : undefined}
+        onClick={
+          onOpenDetail
+            ? () => {
+                onOpenDetail();
+              }
+            : undefined
+        }
         title={onOpenDetail ? 'Open details (Enter / i)' : undefined}
       >
         <div className="flex items-center gap-1.5 mb-0.5">
@@ -3217,14 +3280,18 @@ function UnscheduledRow({
           ariaLabel={`Select due date for ${item.id}`}
           popoverLabel={`Due date for ${item.id}`}
           title={`Due date: ${date}`}
-          onChange={(iso) => setDate(iso)}
+          onChange={(iso) => {
+            setDate(iso);
+          }}
           className="bg-bg-primary border border-border-primary rounded-md text-text-primary text-xs font-mono tabular-nums px-2 py-1 outline-none hover:border-border-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {date}
         </SingleDatePicker>
         <button
           type="button"
-          onClick={() => schedule(date)}
+          onClick={() => {
+            void schedule(date);
+          }}
           disabled={busy || !onSchedule || !date}
           aria-label={`Schedule ${item.id}`}
           className="px-2.5 py-1 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-light transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
@@ -3245,13 +3312,13 @@ function UnscheduledMilestoneList({
   expanded,
 }: {
   milestones: Milestone[];
-  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<boolean | void>;
+  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<boolean | undefined>;
   isExternal?: boolean;
   expanded?: boolean;
 }) {
   const todayStr = (() => {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return `${String(d.getFullYear())}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   })();
 
   return (
@@ -3261,7 +3328,7 @@ function UnscheduledMilestoneList({
           key={m.id}
           milestone={m}
           todayStr={todayStr}
-          onUpdateMilestoneDate={onUpdateMilestoneDate}
+          {...(onUpdateMilestoneDate ? { onUpdateMilestoneDate } : {})}
           isExternal={isExternal}
         />
       ))}
@@ -3277,7 +3344,7 @@ function UnscheduledMilestoneRow({
 }: {
   milestone: Milestone;
   todayStr: string;
-  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<boolean | void>;
+  onUpdateMilestoneDate?: (milestoneId: string, newTargetDate: string) => Promise<boolean | undefined>;
   isExternal?: boolean;
 }) {
   const [date, setDate] = useState(todayStr);
@@ -3307,7 +3374,9 @@ function UnscheduledMilestoneRow({
       />
       <button
         type="button"
-        onClick={() => openMilestonePanel(milestone, [], { isExternal })}
+        onClick={() => {
+          openMilestonePanel(milestone, [], { isExternal });
+        }}
         className="min-w-0 flex-1 text-left cursor-pointer group"
         title="Open milestone details"
       >
@@ -3325,13 +3394,17 @@ function UnscheduledMilestoneRow({
             type="date"
             aria-label={`Target date for ${milestone.name}`}
             value={date}
-            onChange={(e) => setDate(e.target.value)}
+            onChange={(e) => {
+              setDate(e.target.value);
+            }}
             disabled={busy}
             className="bg-bg-primary border border-border-primary rounded-md text-text-primary text-xs px-2 py-1 outline-none hover:border-border-secondary focus:border-accent disabled:opacity-50"
           />
           <button
             type="button"
-            onClick={() => schedule(date)}
+            onClick={() => {
+              void schedule(date);
+            }}
             disabled={busy || !date}
             aria-label={`Schedule ${milestone.name}`}
             className="px-2.5 py-1 rounded-md bg-accent text-white text-xs font-medium hover:bg-accent-light transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"

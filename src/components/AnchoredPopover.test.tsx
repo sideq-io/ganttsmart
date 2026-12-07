@@ -17,6 +17,7 @@ describe('AnchoredPopover', () => {
 
   afterEach(async () => {
     await act(async () => {
+      await Promise.resolve();
       root?.unmount();
     });
     root = null;
@@ -77,7 +78,8 @@ describe('AnchoredPopover', () => {
 
   it('portals content into document.body by default', async () => {
     await act(async () => {
-      root!.render(<TestHarness />);
+      await Promise.resolve();
+      root?.render(<TestHarness />);
     });
 
     const popover = document.body.querySelector('[data-testid="test-popover"]');
@@ -94,7 +96,8 @@ describe('AnchoredPopover', () => {
 
     try {
       await act(async () => {
-        root!.render(<TestHarness popoverProps={{ portalContainer: customContainer }} />);
+        await Promise.resolve();
+        root?.render(<TestHarness popoverProps={{ portalContainer: customContainer }} />);
       });
 
       const popover = customContainer.querySelector('[data-testid="test-popover"]');
@@ -109,11 +112,15 @@ describe('AnchoredPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
-      root!.render(<TestHarness popoverProps={{ onClose }} />);
+      await Promise.resolve();
+      root?.render(<TestHarness popoverProps={{ onClose }} />);
     });
 
-    const insideBtn = document.body.querySelector('#inside-btn')!;
-    const triggerBtn = document.body.querySelector('#trigger-btn')!;
+    const insideBtn = document.body.querySelector('#inside-btn');
+    const triggerBtn = document.body.querySelector('#trigger-btn');
+    expect(insideBtn).not.toBeNull();
+    expect(triggerBtn).not.toBeNull();
+    if (!insideBtn || !triggerBtn) return;
     const outsideBtn = document.createElement('button');
     outsideBtn.id = 'outside-btn';
     document.body.appendChild(outsideBtn);
@@ -121,6 +128,7 @@ describe('AnchoredPopover', () => {
     try {
       // 1. Click inside popover -> does NOT call onClose
       await act(async () => {
+        await Promise.resolve();
         insideBtn.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
         insideBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       });
@@ -128,6 +136,7 @@ describe('AnchoredPopover', () => {
 
       // 2. Click on anchor/trigger -> does NOT call onClose
       await act(async () => {
+        await Promise.resolve();
         triggerBtn.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
         triggerBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       });
@@ -135,6 +144,7 @@ describe('AnchoredPopover', () => {
 
       // 3. Click outside element -> calls onClose(false) exactly ONCE even if pointerdown + mousedown fire
       await act(async () => {
+        await Promise.resolve();
         outsideBtn.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
         outsideBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       });
@@ -149,19 +159,24 @@ describe('AnchoredPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
-      root!.render(<TestHarness popoverProps={{ onClose, restoreFocusOnClose: true }} />);
+      await Promise.resolve();
+      root?.render(<TestHarness popoverProps={{ onClose, restoreFocusOnClose: true }} />);
     });
 
-    const triggerBtn = document.body.querySelector<HTMLButtonElement>('#trigger-btn')!;
+    const triggerBtn = document.body.querySelector<HTMLButtonElement>('#trigger-btn');
+    const insideBtn = document.body.querySelector<HTMLButtonElement>('#inside-btn');
+    expect(triggerBtn).not.toBeNull();
+    expect(insideBtn).not.toBeNull();
+    if (!triggerBtn || !insideBtn) return;
     triggerBtn.focus();
     expect(document.activeElement).toBe(triggerBtn);
 
-    const insideBtn = document.body.querySelector<HTMLButtonElement>('#inside-btn')!;
     insideBtn.focus();
     expect(document.activeElement).toBe(insideBtn);
 
     // Press Escape
     await act(async () => {
+      await Promise.resolve();
       const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
       window.dispatchEvent(escapeEvent);
     });
@@ -182,7 +197,14 @@ describe('AnchoredPopover', () => {
 
       return (
         <div>
-          <button ref={customReturnRef} type="button" id="explicit-return-btn" onClick={() => setShowPopover(true)}>
+          <button
+            ref={customReturnRef}
+            type="button"
+            id="explicit-return-btn"
+            onClick={() => {
+              setShowPopover(true);
+            }}
+          >
             Explicit Return Focus
           </button>
           <div
@@ -215,24 +237,31 @@ describe('AnchoredPopover', () => {
     }
 
     await act(async () => {
-      root!.render(<NonFocusableAnchorHarness />);
+      await Promise.resolve();
+      root?.render(<NonFocusableAnchorHarness />);
     });
 
-    const btn = document.body.querySelector<HTMLButtonElement>('#explicit-return-btn')!;
+    const btn = document.body.querySelector<HTMLButtonElement>('#explicit-return-btn');
+    expect(btn).not.toBeNull();
+    if (!btn) return;
     btn.focus();
     expect(document.activeElement).toBe(btn);
 
     // Open popover by clicking button
     await act(async () => {
+      await Promise.resolve();
       btn.click();
     });
 
-    const insideBtn = document.body.querySelector<HTMLButtonElement>('#inside-test-btn')!;
+    const insideBtn = document.body.querySelector<HTMLButtonElement>('#inside-test-btn');
+    expect(insideBtn).not.toBeNull();
+    if (!insideBtn) return;
     insideBtn.focus();
     expect(document.activeElement).toBe(insideBtn);
 
     // Press Escape
     await act(async () => {
+      await Promise.resolve();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
 
@@ -245,11 +274,13 @@ describe('AnchoredPopover', () => {
     const onClose = vi.fn();
 
     await act(async () => {
-      root!.render(<TestHarness popoverProps={{ onClose }} />);
+      await Promise.resolve();
+      root?.render(<TestHarness popoverProps={{ onClose }} />);
     });
 
     // 1. isComposing = true (IME active)
     await act(async () => {
+      await Promise.resolve();
       const composingEvent = new KeyboardEvent('keydown', {
         key: 'Escape',
         bubbles: true,
@@ -262,6 +293,7 @@ describe('AnchoredPopover', () => {
 
     // 2. defaultPrevented = true
     await act(async () => {
+      await Promise.resolve();
       const preventedEvent = new KeyboardEvent('keydown', {
         key: 'Escape',
         bubbles: true,
@@ -301,11 +333,13 @@ describe('AnchoredPopover', () => {
     }
 
     await act(async () => {
-      root!.render(<NestedHarness />);
+      await Promise.resolve();
+      root?.render(<NestedHarness />);
     });
 
     // First Escape closes only the topmost popover
     await act(async () => {
+      await Promise.resolve();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
 
@@ -343,7 +377,7 @@ describe('AnchoredPopover', () => {
             }}
             anchorRef={anchorRef}
             placement="top"
-            flip={flip}
+            {...(flip !== undefined ? { flip } : {})}
             open={true}
             onClose={vi.fn()}
             data-testid="placement-popover"
@@ -356,14 +390,16 @@ describe('AnchoredPopover', () => {
 
     // When flip is false, stays on top
     await act(async () => {
-      root!.render(<TopPlacementHarness flip={false} />);
+      await Promise.resolve();
+      root?.render(<TopPlacementHarness flip={false} />);
     });
     let popover = document.body.querySelector('[data-testid="placement-popover"]');
     expect(popover?.getAttribute('data-placement')).toBe('top');
 
     // When flip is true and near top of screen with 100px popover height, flips to bottom
     await act(async () => {
-      root!.render(<TopPlacementHarness flip={true} />);
+      await Promise.resolve();
+      root?.render(<TopPlacementHarness flip={true} />);
     });
     popover = document.body.querySelector('[data-testid="placement-popover"]');
     expect(popover?.getAttribute('data-placement')).toBe('bottom');
@@ -374,11 +410,13 @@ describe('AnchoredPopover', () => {
       const onClose = vi.fn();
 
       await act(async () => {
-        root!.render(<TestHarness popoverProps={{ onClose, closeOnScroll: true }} />);
+        await Promise.resolve();
+        root?.render(<TestHarness popoverProps={{ onClose, closeOnScroll: true }} />);
       });
 
       // Dispatch scroll while anchor has not moved
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new Event('scroll'));
       });
 
@@ -389,15 +427,19 @@ describe('AnchoredPopover', () => {
       const onClose = vi.fn();
 
       await act(async () => {
-        root!.render(<TestHarness popoverProps={{ onClose, closeOnScroll: true }} />);
+        await Promise.resolve();
+        root?.render(<TestHarness popoverProps={{ onClose, closeOnScroll: true }} />);
       });
 
-      const triggerBtn = document.body.querySelector<HTMLButtonElement>('#trigger-btn')!;
+      const triggerBtn = document.body.querySelector<HTMLButtonElement>('#trigger-btn');
+      expect(triggerBtn).not.toBeNull();
+      if (!triggerBtn) return;
       // Simulate anchor moving by 10px vertically
       triggerBtn.getBoundingClientRect = () =>
         ({ top: 110, left: 100, bottom: 140, right: 180, width: 80, height: 30 }) as DOMRect;
 
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new Event('scroll'));
       });
 
@@ -409,11 +451,15 @@ describe('AnchoredPopover', () => {
       const onClose = vi.fn();
 
       await act(async () => {
-        root!.render(<TestHarness popoverProps={{ onClose, closeOnScroll: false, gap: 4 }} />);
+        await Promise.resolve();
+        root?.render(<TestHarness popoverProps={{ onClose, closeOnScroll: false, gap: 4 }} />);
       });
 
-      const triggerBtn = document.body.querySelector<HTMLButtonElement>('#trigger-btn')!;
-      const popover = document.body.querySelector<HTMLDivElement>('[data-testid="test-popover"]')!;
+      const triggerBtn = document.body.querySelector<HTMLButtonElement>('#trigger-btn');
+      const popover = document.body.querySelector<HTMLDivElement>('[data-testid="test-popover"]');
+      expect(triggerBtn).not.toBeNull();
+      expect(popover).not.toBeNull();
+      if (!triggerBtn || !popover) return;
 
       // Initial position based on top: 100, bottom: 130, gap: 4 -> top = 134
       expect(popover.style.top).toBe('134px');
@@ -423,6 +469,7 @@ describe('AnchoredPopover', () => {
         ({ top: 140, left: 100, bottom: 170, right: 180, width: 80, height: 30 }) as DOMRect;
 
       await act(async () => {
+        await Promise.resolve();
         window.dispatchEvent(new Event('scroll'));
       });
 
@@ -436,14 +483,17 @@ describe('AnchoredPopover', () => {
       const onClose = vi.fn();
 
       await act(async () => {
-        root!.render(<TestHarness popoverProps={{ onClose, closeOnScroll: true }} />);
+        await Promise.resolve();
+        root?.render(<TestHarness popoverProps={{ onClose, closeOnScroll: true }} />);
       });
 
-      const popover = document.body.querySelector('[data-testid="test-popover"]')!;
+      const popover = document.body.querySelector('[data-testid="test-popover"]');
+      expect(popover).not.toBeNull();
       const insideScroll = new Event('scroll', { bubbles: true });
 
       await act(async () => {
-        popover.dispatchEvent(insideScroll);
+        await Promise.resolve();
+        popover?.dispatchEvent(insideScroll);
       });
 
       expect(onClose).not.toHaveBeenCalled();
@@ -484,18 +534,21 @@ describe('AnchoredPopover', () => {
     }
 
     await act(async () => {
-      root!.render(<KeyHarness anchorKey="a" />);
+      await Promise.resolve();
+      root?.render(<KeyHarness anchorKey="a" />);
     });
 
-    const popover = document.body.querySelector<HTMLDivElement>('[data-testid="key-popover"]')!;
-    expect(popover.style.top).toBe('134px'); // 100 + 30 + 4
+    const popover = document.body.querySelector<HTMLDivElement>('[data-testid="key-popover"]');
+    expect(popover).not.toBeNull();
+    expect(popover?.style.top).toBe('134px'); // 100 + 30 + 4
 
     // Change anchorKey to 'b'
     await act(async () => {
-      root!.render(<KeyHarness anchorKey="b" />);
+      await Promise.resolve();
+      root?.render(<KeyHarness anchorKey="b" />);
     });
 
-    expect(popover.style.top).toBe('234px'); // 200 + 30 + 4
+    expect(popover?.style.top).toBe('234px'); // 200 + 30 + 4
   });
 
   it('FilterBar regression: mousedown and focusin inside portalled date-range picker do not close filter panel', async () => {
@@ -518,6 +571,7 @@ describe('AnchoredPopover', () => {
           <div
             ref={panelRef}
             id="filter-panel"
+            role="presentation"
             tabIndex={-1}
             onMouseDown={(e) => {
               if (!isInsideFilter(e.target as Node)) closeFilter();
@@ -544,14 +598,17 @@ describe('AnchoredPopover', () => {
     }
 
     await act(async () => {
-      root!.render(<FilterBarWithDatePickerSimulation />);
+      await Promise.resolve();
+      root?.render(<FilterBarWithDatePickerSimulation />);
     });
 
-    const dayBtn = document.body.querySelector<HTMLButtonElement>('#day-cell-btn')!;
+    const dayBtn = document.body.querySelector<HTMLButtonElement>('#day-cell-btn');
     expect(dayBtn).not.toBeNull();
+    if (!dayBtn) return;
 
     // Mousedown on day cell in portalled popover
     await act(async () => {
+      await Promise.resolve();
       dayBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       dayBtn.focus();
     });

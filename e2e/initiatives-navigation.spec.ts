@@ -54,7 +54,9 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
 
     // Opening Shared Core DetailPanel displays its uppercased slugId instead of generic PROJECT
     const coreBar = page.locator('[data-task-bar="proj:proj-core"]');
-    const coreBarBox = (await coreBar.boundingBox())!;
+    const coreBarBox = await coreBar.boundingBox();
+    expect(coreBarBox).not.toBeNull();
+    if (!coreBarBox) return;
     const visibleBarX = Math.max(coreBarBox.x + 12, 820);
     await page.mouse.click(
       Math.min(visibleBarX, coreBarBox.x + coreBarBox.width - 12, 1240),
@@ -143,15 +145,17 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
     await titleInput.press('Enter');
 
     await expect(page.getByText('Renamed BC15 Gen 1')).toBeVisible();
-    await expect.poll(() => initiativeUpdates.some((u) => u.input.name === 'BC15 Gen 1 Updated')).toBe(true);
+    await expect.poll(() => initiativeUpdates.some((u) => u.input['name'] === 'BC15 Gen 1 Updated')).toBe(true);
 
     // Undo rename with Ctrl+Z (wait for toast Undo button so undo stack is guaranteed committed)
     await page.keyboard.press('Control+z');
-    await expect.poll(() => initiativeUpdates.some((u) => u.input.name === 'BC15 Gen 1')).toBe(true);
+    await expect.poll(() => initiativeUpdates.some((u) => u.input['name'] === 'BC15 Gen 1')).toBe(true);
 
     // Drag Initiative bar horizontally -> clears targetDateResolution, then Ctrl+Z restores 'year'
     const initBar = page.locator('[data-task-bar="init:init-root"]');
-    const initBox = (await initBar.boundingBox())!;
+    const initBox = await initBar.boundingBox();
+    expect(initBox).not.toBeNull();
+    if (!initBox) return;
     const initDragStartX = initBox.x + Math.min(80, initBox.width / 2);
     await page.mouse.move(initDragStartX, initBox.y + initBox.height / 2);
     await page.mouse.down();
@@ -160,12 +164,12 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
 
     await expect(page.getByText('Initiative schedule updated')).toBeVisible();
     await expect
-      .poll(() => initiativeUpdates.some((u) => u.id === 'init-root' && u.input.targetDateResolution === null))
+      .poll(() => initiativeUpdates.some((u) => u.id === 'init-root' && u.input['targetDateResolution'] === null))
       .toBe(true);
 
     await page.keyboard.press('Control+z');
     await expect
-      .poll(() => initiativeUpdates.some((u) => u.id === 'init-root' && u.input.targetDateResolution === 'year'))
+      .poll(() => initiativeUpdates.some((u) => u.id === 'init-root' && u.input['targetDateResolution'] === 'year'))
       .toBe(true);
 
     // Drill into BC15 Gen 1 via folder breadcrumb and edit Shared Core status + drag bar
@@ -175,11 +179,13 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
     await projRow.locator('[data-status-cell="proj:proj-core"]').click();
     await page.getByRole('option', { name: 'In Progress' }).click();
     await expect(page.getByText('Status → In Progress')).toBeVisible();
-    await expect.poll(() => projectUpdates.some((u) => u.input.statusId === 'ps-started')).toBe(true);
+    await expect.poll(() => projectUpdates.some((u) => u.input['statusId'] === 'ps-started')).toBe(true);
 
     // Drag Shared Core bar horizontally -> clears targetDateResolution to null
     const projBar = page.locator('[data-task-bar="proj:proj-core"]');
-    const box = (await projBar.boundingBox())!;
+    const box = await projBar.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
     const dragStartX = box.x + Math.min(80, box.width / 2);
     await page.mouse.move(dragStartX, box.y + box.height / 2);
     await page.mouse.down();
@@ -188,13 +194,13 @@ test.describe('Initiatives, Sub-initiatives, Projects & Breadcrumb Navigation', 
 
     await expect(page.getByText('Project schedule updated')).toBeVisible();
     await expect
-      .poll(() => projectUpdates.some((u) => u.id === 'proj-core' && u.input.targetDateResolution === null))
+      .poll(() => projectUpdates.some((u) => u.id === 'proj-core' && u.input['targetDateResolution'] === null))
       .toBe(true);
 
     // Undo bar drag -> restores prior 'quarter' resolution
     await page.keyboard.press('Control+z');
     await expect
-      .poll(() => projectUpdates.some((u) => u.id === 'proj-core' && u.input.targetDateResolution === 'quarter'))
+      .poll(() => projectUpdates.some((u) => u.id === 'proj-core' && u.input['targetDateResolution'] === 'quarter'))
       .toBe(true);
 
     expect(errors).toEqual([]);

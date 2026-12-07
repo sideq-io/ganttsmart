@@ -12,9 +12,9 @@ describe('date quarter & compact formatting helpers', () => {
   it('builds quarter cells whose day counts sum to totalDays', () => {
     const chartStart = new Date(2026, 1, 15); // Feb 15, 2026
     const cells = buildTimeCells(chartStart, 365, 'quarter');
-    expect(cells[0].start).toEqual(chartStart);
-    expect(cells[1].start).toEqual(new Date(2026, 3, 1)); // Apr 1
-    expect(cells[2].start).toEqual(new Date(2026, 6, 1)); // Jul 1
+    expect(cells[0]?.start).toEqual(chartStart);
+    expect(cells[1]?.start).toEqual(new Date(2026, 3, 1)); // Apr 1
+    expect(cells[2]?.start).toEqual(new Date(2026, 6, 1)); // Jul 1
     expect(cells.reduce((acc, c) => acc + c.days, 0)).toBe(365);
   });
 

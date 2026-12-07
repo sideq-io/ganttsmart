@@ -54,8 +54,9 @@ export async function mockLinearIssues(
 
     const recordScheduleBody = (issueId: string, body: string) => {
       const m = body.match(/start:\s*(\d{4}-\d{2}-\d{2})/i);
-      if (m && m[1] !== currentStartById.get(issueId)) {
-        currentStartById.set(issueId, m[1]);
+      const startDate = m?.[1];
+      if (startDate && startDate !== currentStartById.get(issueId)) {
+        currentStartById.set(issueId, startDate);
         startUpdates.push({ id: issueId, body });
       }
     };
@@ -119,7 +120,7 @@ export async function mockLinearIssues(
     if (query.includes('relations')) return reply({ issues: { nodes: [] } });
     if (query.includes('ScheduleComments')) return reply({ issues: { nodes: [] } });
     if (query.includes('IssueSchedule')) {
-      const issueId = String(payload?.variables?.id ?? '');
+      const issueId = payload?.variables?.id ?? '';
       const issue = issues.find((i) => i.id === issueId);
       return reply({
         issue: {
@@ -131,18 +132,18 @@ export async function mockLinearIssues(
       });
     }
     if (query.includes('commentCreate')) {
-      const issueId = String(payload?.variables?.issueId ?? '');
-      const body = String(payload?.variables?.body ?? '');
+      const issueId = payload?.variables?.issueId ?? '';
+      const body = payload?.variables?.body ?? '';
       const now = new Date().toISOString();
       const list = commentsByIssue.get(issueId) ?? [];
-      list.push({ id: `comment-${issueId}-${list.length + 1}`, body, createdAt: now, updatedAt: now });
+      list.push({ id: `comment-${issueId}-${String(list.length + 1)}`, body, createdAt: now, updatedAt: now });
       commentsByIssue.set(issueId, list);
       recordScheduleBody(issueId, body);
       return reply({ commentCreate: { success: true } });
     }
     if (query.includes('commentUpdate')) {
-      const commentId = String(payload?.variables?.commentId ?? '');
-      const body = String(payload?.variables?.body ?? '');
+      const commentId = payload?.variables?.commentId ?? '';
+      const body = payload?.variables?.body ?? '';
       for (const [issueId, list] of commentsByIssue.entries()) {
         const hit = list.find((c) => c.id === commentId);
         if (hit) {
@@ -209,12 +210,12 @@ export async function mockSubtaskProject(page: Page, scheduleMock: ScheduleMock 
     parent: number | null,
     description = '',
   ) => ({
-    id: `uuid-${n}`,
-    identifier: `ENG-${n}`,
+    id: `uuid-${String(n)}`,
+    identifier: `ENG-${String(n)}`,
     title,
     description,
     dueDate: isoOffsetDays(dueInDays),
-    url: `https://linear.app/bluecoreenergy/issue/ENG-${n}`,
+    url: `https://linear.app/bluecoreenergy/issue/ENG-${String(n)}`,
     priority,
     state: { name: 'Todo', type: 'unstarted' },
     createdAt: '2026-01-01T00:00:00Z',
@@ -223,20 +224,20 @@ export async function mockSubtaskProject(page: Page, scheduleMock: ScheduleMock 
     assignee: { name: assignee },
     team: { id: 'team-1' },
     projectMilestone: null,
-    parent: parent === null ? null : { id: `uuid-${parent}`, identifier: `ENG-${parent}` },
+    parent: parent === null ? null : { id: `uuid-${String(parent)}`, identifier: `ENG-${String(parent)}` },
   });
   const relation = (n: number, blocks: number[], blockedBy: number[], children: number[]) => ({
-    id: `uuid-${n}`,
-    identifier: `ENG-${n}`,
+    id: `uuid-${String(n)}`,
+    identifier: `ENG-${String(n)}`,
     relations: {
       nodes: [
-        ...blocks.map((b) => ({ type: 'blocks', relatedIssue: { identifier: `ENG-${b}` } })),
-        ...blockedBy.map((b) => ({ type: 'blocked_by', relatedIssue: { identifier: `ENG-${b}` } })),
+        ...blocks.map((b) => ({ type: 'blocks', relatedIssue: { identifier: `ENG-${String(b)}` } })),
+        ...blockedBy.map((b) => ({ type: 'blocked_by', relatedIssue: { identifier: `ENG-${String(b)}` } })),
       ],
     },
     children: {
       nodes: children.map((c) => ({
-        id: `uuid-${c}`,
+        id: `uuid-${String(c)}`,
         completedAt: null,
         state: { name: 'Todo', type: 'unstarted' },
       })),
@@ -446,11 +447,11 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
       milestones: [{ id: 'ms-core-1', name: 'Core GA', targetDate: '2027-03-01' }],
     },
     ...Array.from({ length: extraCount }, (_, i) => ({
-      id: `proj-extra-${i + 1}`,
+      id: `proj-extra-${String(i + 1)}`,
       slugId: `ext${String(i + 1).padStart(9, '0')}`,
       name: `Workstream ${String(i + 1).padStart(2, '0')}`,
       description: '',
-      url: `https://linear.app/bluecoreenergy/project/ws-${i + 1}`,
+      url: `https://linear.app/bluecoreenergy/project/ws-${String(i + 1)}`,
       startDate: '2026-04-01',
       startDateResolution: null,
       targetDate: '2027-11-30',
@@ -583,7 +584,7 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
       });
     }
     if (query.includes('ExternalProjectMilestones')) {
-      const ids = (variables.ids as string[] | undefined) ?? [];
+      const ids = (variables['ids'] as string[] | undefined) ?? [];
       return respond({
         projects: {
           nodes: projectsState
@@ -598,32 +599,36 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
       });
     }
     if (query.includes('InitiativeExternalLinks')) {
-      const init = initiativesState.find((i) => i.id === variables.id);
+      const init = initiativesState.find((i) => i.id === variables['id']);
       return respond({ initiative: { url: init?.url ?? null, externalLinks: { nodes: [] } } });
     }
     if (query.includes('ProjectExternalLinks')) {
-      const proj = projectsState.find((p) => p.id === variables.id);
+      const proj = projectsState.find((p) => p.id === variables['id']);
       return respond({ project: { url: proj?.url ?? null, externalLinks: { nodes: [] } } });
     }
     if (query.includes('entityExternalLinkCreate')) {
-      const input = (variables.input as Record<string, unknown>) ?? {};
+      const input = (variables['input'] as Record<string, unknown> | undefined) ?? {};
       externalLinkCreates.push(input);
       return respond({
         entityExternalLinkCreate: {
           success: true,
-          entityExternalLink: { id: 'ext-1', label: String(input.label ?? ''), url: String(input.url ?? '') },
+          entityExternalLink: {
+            id: 'ext-1',
+            label: typeof input['label'] === 'string' ? input['label'] : '',
+            url: typeof input['url'] === 'string' ? input['url'] : '',
+          },
         },
       });
     }
     if (query.includes('ProjectSchedule')) {
-      const pid = String(variables.id ?? '');
+      const pid = typeof variables['id'] === 'string' ? variables['id'] : '';
       const proj = projectsState.find((p) => p.id === pid);
       return respond({
         project: proj ? { startDate: proj.startDate, targetDate: proj.targetDate } : null,
       });
     }
     if (query.includes('project(id:')) {
-      const pid = String(variables.id ?? '');
+      const pid = typeof variables['id'] === 'string' ? variables['id'] : '';
       projectIssueFetches.push(pid);
       const proj = projectsState.find((p) => p.id === pid);
       return respond({
@@ -638,7 +643,7 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
       });
     }
     if (query.includes('relations')) {
-      const ids = (variables.ids as string[] | undefined) ?? [];
+      const ids = (variables['ids'] as string[] | undefined) ?? [];
       return respond({
         issues: {
           nodes: ids.map((id) => relationsByIssueId[id]).filter(Boolean),
@@ -670,31 +675,31 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
       });
     }
     if (query.includes('InitiativeSchedule')) {
-      const init = initiativesState.find((i) => i.id === variables.id);
+      const init = initiativesState.find((i) => i.id === variables['id']);
       return respond({
         initiative: init ? { content: init.content, description: init.description, targetDate: init.targetDate } : null,
       });
     }
     if (query.includes('initiativeUpdate')) {
-      const id = String(variables.id ?? '');
-      const rawInput = (variables.input as Record<string, unknown> | undefined) ?? {
-        ...(variables.name !== undefined ? { name: variables.name } : {}),
-        ...(variables.status !== undefined ? { status: variables.status } : {}),
-        ...(variables.ownerId !== undefined ? { ownerId: variables.ownerId } : {}),
-        ...(variables.priority !== undefined ? { priority: variables.priority } : {}),
+      const id = typeof variables['id'] === 'string' ? variables['id'] : '';
+      const rawInput = (variables['input'] as Record<string, unknown> | undefined) ?? {
+        ...(variables['name'] !== undefined ? { name: variables['name'] } : {}),
+        ...(variables['status'] !== undefined ? { status: variables['status'] } : {}),
+        ...(variables['ownerId'] !== undefined ? { ownerId: variables['ownerId'] } : {}),
+        ...(variables['priority'] !== undefined ? { priority: variables['priority'] } : {}),
       };
       initiativeUpdates.push({ id, input: rawInput });
       const init = initiativesState.find((i) => i.id === id);
       if (init) {
-        if (typeof rawInput.name === 'string') init.name = rawInput.name;
-        if (typeof rawInput.content === 'string') init.content = rawInput.content;
-        if (rawInput.targetDate !== undefined) init.targetDate = (rawInput.targetDate as string | null) ?? null;
-        if (rawInput.targetDateResolution !== undefined) {
-          init.targetDateResolution = (rawInput.targetDateResolution as string | null) ?? null;
+        if (typeof rawInput['name'] === 'string') init.name = rawInput['name'];
+        if (typeof rawInput['content'] === 'string') init.content = rawInput['content'];
+        if (rawInput['targetDate'] !== undefined) init.targetDate = (rawInput['targetDate'] as string | null) ?? null;
+        if (rawInput['targetDateResolution'] !== undefined) {
+          init.targetDateResolution = (rawInput['targetDateResolution'] as string | null) ?? null;
         }
-        if (typeof rawInput.status === 'string') init.status = rawInput.status;
+        if (typeof rawInput['status'] === 'string') init.status = rawInput['status'];
         if ('ownerId' in rawInput) {
-          const ownerId = (rawInput.ownerId as string | null) ?? null;
+          const ownerId = (rawInput['ownerId'] as string | null) ?? null;
           const user = ownerId
             ? [
                 { id: 'usr-1', name: 'Demo User' },
@@ -707,35 +712,35 @@ export async function mockInitiativeWorkspace(page: Page, options: MockInitiativ
       return respond({ initiativeUpdate: { success: true } });
     }
     if (query.includes('projectUpdate')) {
-      const id = String(variables.id ?? '');
-      const rawInput = (variables.input as Record<string, unknown> | undefined) ?? {
-        ...(variables.name !== undefined ? { name: variables.name } : {}),
-        ...(variables.statusId !== undefined ? { statusId: variables.statusId } : {}),
-        ...(variables.leadId !== undefined ? { leadId: variables.leadId } : {}),
-        ...(variables.priority !== undefined ? { priority: variables.priority } : {}),
+      const id = typeof variables['id'] === 'string' ? variables['id'] : '';
+      const rawInput = (variables['input'] as Record<string, unknown> | undefined) ?? {
+        ...(variables['name'] !== undefined ? { name: variables['name'] } : {}),
+        ...(variables['statusId'] !== undefined ? { statusId: variables['statusId'] } : {}),
+        ...(variables['leadId'] !== undefined ? { leadId: variables['leadId'] } : {}),
+        ...(variables['priority'] !== undefined ? { priority: variables['priority'] } : {}),
       };
       projectUpdates.push({ id, input: rawInput });
       const proj = projectsState.find((p) => p.id === id);
       if (proj) {
-        if (typeof rawInput.name === 'string') proj.name = rawInput.name;
-        if (rawInput.startDate !== undefined) proj.startDate = (rawInput.startDate as string | null) ?? null;
-        if (rawInput.startDateResolution !== undefined) {
-          proj.startDateResolution = (rawInput.startDateResolution as string | null) ?? null;
+        if (typeof rawInput['name'] === 'string') proj.name = rawInput['name'];
+        if (rawInput['startDate'] !== undefined) proj.startDate = (rawInput['startDate'] as string | null) ?? null;
+        if (rawInput['startDateResolution'] !== undefined) {
+          proj.startDateResolution = (rawInput['startDateResolution'] as string | null) ?? null;
         }
-        if (rawInput.targetDate !== undefined) proj.targetDate = (rawInput.targetDate as string | null) ?? null;
-        if (rawInput.targetDateResolution !== undefined) {
-          proj.targetDateResolution = (rawInput.targetDateResolution as string | null) ?? null;
+        if (rawInput['targetDate'] !== undefined) proj.targetDate = (rawInput['targetDate'] as string | null) ?? null;
+        if (rawInput['targetDateResolution'] !== undefined) {
+          proj.targetDateResolution = (rawInput['targetDateResolution'] as string | null) ?? null;
         }
-        if (typeof rawInput.statusId === 'string') {
+        if (typeof rawInput['statusId'] === 'string') {
           const st = [
             { id: 'ps-planned', name: 'Planned', type: 'planned' },
             { id: 'ps-started', name: 'In Progress', type: 'started' },
             { id: 'ps-completed', name: 'Completed', type: 'completed' },
-          ].find((s) => s.id === rawInput.statusId);
+          ].find((s) => s.id === rawInput['statusId']);
           if (st) proj.status = st;
         }
         if ('leadId' in rawInput) {
-          const leadId = (rawInput.leadId as string | null) ?? null;
+          const leadId = (rawInput['leadId'] as string | null) ?? null;
           const user = leadId
             ? [
                 { id: 'usr-1', name: 'Demo User' },
