@@ -49,6 +49,7 @@ import CellMenu, { type CellMenuOption } from './CellMenu';
 import DependencyCellPopover from './DependencyCellPopover';
 import { openDetailPanel } from './detailPanelStore';
 import DueDatePicker from './DueDatePicker';
+import InfoTooltip from './InfoTooltip';
 import PriorityIcon from './PriorityIcon';
 import SingleDatePicker from './SingleDatePicker';
 import StatusIcon from './StatusIcon';
@@ -1540,6 +1541,11 @@ const GanttRow = memo(function GanttRow({
       case 'start': {
         const formattedStart = hasStartDate ? formatCompactIso(item.startDate!) : '';
         const startTitle = hasStartDate ? formattedStart : 'No start date — the bar starts on its due date';
+        const implicitStartTooltip = item.isStartImplicit
+          ? isIssueRow
+            ? "Estimated from the parent project's dates because this issue has no explicit start date in Linear."
+            : 'Estimated from child dates because no explicit start date is set in Linear.'
+          : undefined;
         const startLabel = hasStartDate ? (
           item.isStartImplicit ? (
             <span className="italic opacity-75">~{formattedStart}</span>
@@ -1556,6 +1562,7 @@ const GanttRow = memo(function GanttRow({
               kind="start"
               value={item.startDate}
               title={startTitle}
+              tooltip={implicitStartTooltip}
               maxDate={item.due || undefined}
               onClear={hasStartDate && !item.isStartImplicit ? () => void triggerRescheduleStart(null) : undefined}
               onChange={(iso) => {
@@ -1569,13 +1576,18 @@ const GanttRow = memo(function GanttRow({
           );
         }
         return (
-          <span
-            data-start-cell={cellAttrId}
-            className="text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap"
-            title={startTitle}
-          >
-            {startLabel}
-          </span>
+          <InfoTooltip content={implicitStartTooltip ?? ''} disabled={!implicitStartTooltip}>
+            {(tipProps) => (
+              <span
+                data-start-cell={cellAttrId}
+                className="text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap"
+                title={implicitStartTooltip ? undefined : startTitle}
+                {...tipProps}
+              >
+                {startLabel}
+              </span>
+            )}
+          </InfoTooltip>
         );
       }
 
@@ -1588,6 +1600,12 @@ const GanttRow = memo(function GanttRow({
             (item.isDueImplicit ? (isIssueRow ? ' (from project target)' : ' (estimated from child dates)') : '') +
             (isDone ? ' · Completed' : overdue ? ` · ${Math.abs(daysLeft)}d late` : ` · ${daysLeft}d left`)
           : 'No target date — click to set date';
+        const implicitDueTooltip =
+          hasRealDue && item.isDueImplicit
+            ? isIssueRow
+              ? "Estimated from the parent project's target date because this issue has no explicit due date in Linear."
+              : 'Estimated from child dates because no explicit target date is set in Linear.'
+            : undefined;
         const dueLabel = !hasRealDue ? (
           <span className="text-text-muted">—</span>
         ) : item.isDueImplicit ? (
@@ -1601,6 +1619,7 @@ const GanttRow = memo(function GanttRow({
               taskId={cellAttrId}
               value={hasRealDue ? item.due : ''}
               title={dueTitle}
+              tooltip={implicitDueTooltip}
               color={dueColor}
               minDate={item.startDate}
               onChange={(iso) => {
@@ -1615,14 +1634,19 @@ const GanttRow = memo(function GanttRow({
           );
         }
         return (
-          <span
-            data-due-cell={cellAttrId}
-            className="text-[11.5px] font-mono tabular-nums whitespace-nowrap"
-            style={{ color: dueColor }}
-            title={dueTitle}
-          >
-            {dueLabel}
-          </span>
+          <InfoTooltip content={implicitDueTooltip ?? ''} disabled={!implicitDueTooltip}>
+            {(tipProps) => (
+              <span
+                data-due-cell={cellAttrId}
+                className="text-[11.5px] font-mono tabular-nums whitespace-nowrap"
+                style={{ color: dueColor }}
+                title={implicitDueTooltip ? undefined : dueTitle}
+                {...tipProps}
+              >
+                {dueLabel}
+              </span>
+            )}
+          </InfoTooltip>
         );
       }
 
@@ -1666,35 +1690,49 @@ const GanttRow = memo(function GanttRow({
           }
           if (canEditDuration) {
             return (
-              <button
-                ref={durationButtonRef}
-                type="button"
-                data-duration-cell={cellAttrId}
-                aria-label={`Edit duration for ${item.id}, currently ${durationTitle}`}
-                title={`${durationTitle} — click to edit`}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  startDurationEdit();
-                }}
-                onDoubleClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-                }}
-                className="-mx-1.5 px-1.5 py-0.5 rounded text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap bg-transparent border-0 cursor-pointer hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                {workdays ?? 0}d
-              </button>
+              <InfoTooltip content="Counts workdays between start and due dates, excluding weekends and the assignee's Days Off. Click to edit and shift the due date.">
+                {({ ref: tipRef, onMouseDown: tipMouseDown, ...tipProps }) => (
+                  <button
+                    ref={(el) => {
+                      durationButtonRef.current = el;
+                      tipRef(el);
+                    }}
+                    type="button"
+                    data-duration-cell={cellAttrId}
+                    aria-label={`Edit duration for ${item.id}, currently ${durationTitle}`}
+                    {...tipProps}
+                    onMouseDown={(e) => {
+                      tipMouseDown();
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startDurationEdit();
+                    }}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+                    }}
+                    className="-mx-1.5 px-1.5 py-0.5 rounded text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap bg-transparent border-0 cursor-pointer hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    {workdays ?? 0}d
+                  </button>
+                )}
+              </InfoTooltip>
             );
           }
           return (
-            <span
-              data-duration-cell={cellAttrId}
-              className="text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap"
-              title={durationTitle}
-            >
-              {workdays ?? 0}d
-            </span>
+            <InfoTooltip content="Counts workdays between start and due dates, excluding weekends and the assignee's Days Off.">
+              {(tipProps) => (
+                <span
+                  data-duration-cell={cellAttrId}
+                  className="text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap"
+                  {...tipProps}
+                >
+                  {workdays ?? 0}d
+                </span>
+              )}
+            </InfoTooltip>
           );
         }
         if (canDragStart && hasRescheduleStart) {
@@ -1871,16 +1909,25 @@ const GanttRow = memo(function GanttRow({
             }}
             onDoubleClick={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              aria-haspopup="listbox"
-              aria-expanded={menu === key}
-              aria-label={`${isBlockedBy ? 'Edit blockers' : 'Edit blocked issues'} for ${item.id}${ids.length > 0 ? `, currently ${ids.join(', ')}` : ''}`}
-              title={depTitle}
-              className="min-w-0 w-full text-left truncate cursor-pointer outline-none rounded hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent"
+            <InfoTooltip
+              content="Linear dependency links for this issue. Click to add dependencies, or drag from a bar's edge dot."
+              disabled={menu === key || entries.length > 0}
             >
-              {depContent}
-            </button>
+              {({ onMouseDown: tipMouseDown, ...tipProps }) => (
+                <button
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={menu === key}
+                  aria-label={`${isBlockedBy ? 'Edit blockers' : 'Edit blocked issues'} for ${item.id}${ids.length > 0 ? `, currently ${ids.join(', ')}` : ''}`}
+                  title={entries.length > 0 ? depTitle : undefined}
+                  {...tipProps}
+                  onMouseDown={() => tipMouseDown()}
+                  className="min-w-0 w-full text-left truncate cursor-pointer outline-none rounded hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  {depContent}
+                </button>
+              )}
+            </InfoTooltip>
             {menu === key && (
               <DependencyCellPopover
                 task={popoverTask}
@@ -2228,36 +2275,54 @@ const GanttRow = memo(function GanttRow({
               {/* Bi-directional connection dots — outside bar div to avoid overflow:hidden clipping (issues only) */}
               {canConnect && !isDone && !isAnyDrag && (
                 <>
-                  <div
-                    data-connect-dot="blockedBy"
-                    aria-label="Add blocker (drag to another task)"
-                    title="Add blocker (drag to another task)"
-                    className="absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity opacity-0 group-hover/row:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100"
-                    style={{ left: -16 }}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onConnectStart?.(item.id, 'blockedBy', e);
-                    }}
-                    onClick={(e) => e.stopPropagation()}
+                  <InfoTooltip
+                    content="Drag onto another task bar to mark it as blocking this issue in Linear."
+                    placement="top"
+                    disabled={isConnecting || isAnyDrag}
                   >
-                    <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
-                  </div>
-                  <div
-                    data-connect-dot="blocks"
-                    aria-label="Add blocked task (drag to another task)"
-                    title="Add blocked task (drag to another task)"
-                    className="absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity opacity-0 group-hover/row:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100"
-                    style={{ left: Math.max(displayBarWidth, 20) + 4 }}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onConnectStart?.(item.id, 'blocks', e);
-                    }}
-                    onClick={(e) => e.stopPropagation()}
+                    {({ onMouseDown: tipMouseDown, ...tipProps }) => (
+                      <div
+                        data-connect-dot="blockedBy"
+                        aria-label="Add blocker (drag to another task)"
+                        {...tipProps}
+                        className="absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity opacity-0 group-hover/row:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100"
+                        style={{ left: -16 }}
+                        onMouseDown={(e) => {
+                          tipMouseDown();
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onConnectStart?.(item.id, 'blockedBy', e);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
+                      </div>
+                    )}
+                  </InfoTooltip>
+                  <InfoTooltip
+                    content="Drag onto another task bar to mark this issue as blocking it in Linear."
+                    placement="top"
+                    disabled={isConnecting || isAnyDrag}
                   >
-                    <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
-                  </div>
+                    {({ onMouseDown: tipMouseDown, ...tipProps }) => (
+                      <div
+                        data-connect-dot="blocks"
+                        aria-label="Add blocked task (drag to another task)"
+                        {...tipProps}
+                        className="absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity opacity-0 group-hover/row:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100"
+                        style={{ left: Math.max(displayBarWidth, 20) + 4 }}
+                        onMouseDown={(e) => {
+                          tipMouseDown();
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onConnectStart?.(item.id, 'blocks', e);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span className="w-[10px] h-[10px] rounded-full bg-accent border-2 border-bg-card shadow-sm transition-transform hover:scale-125" />
+                      </div>
+                    )}
+                  </InfoTooltip>
                 </>
               )}
             </div>

@@ -9,6 +9,7 @@ import { stripMarkdown } from '@/utils/markdown';
 import { calendarFor } from '@/utils/daysOff';
 import { isTaskDone } from '@/utils/tasks';
 import PriorityIcon from './PriorityIcon';
+import InfoTooltip from './InfoTooltip';
 import StatusIcon from './StatusIcon';
 import { openMilestonePanel } from './milestonePanelStore';
 import {
@@ -305,17 +306,22 @@ export default function DetailPanel() {
                   </button>
                 )}
                 {onToggleExternalEdits && (
-                  <button
-                    type="button"
-                    onClick={() => onToggleExternalEdits(!allowExternalEdits)}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
-                      allowExternalEdits
-                        ? 'bg-medium/15 border-medium/40 text-medium'
-                        : 'bg-bg-card border-border-secondary text-text-secondary hover:text-text-primary'
-                    }`}
-                  >
-                    {allowExternalEdits ? 'Lock external edits' : 'Unlock editing'}
-                  </button>
+                  <InfoTooltip content="Allows dragging and inline editing cross-project issues directly in Linear, or locks them back to read-only.">
+                    {(tipProps) => (
+                      <button
+                        type="button"
+                        onClick={() => onToggleExternalEdits(!allowExternalEdits)}
+                        {...tipProps}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                          allowExternalEdits
+                            ? 'bg-medium/15 border-medium/40 text-medium'
+                            : 'bg-bg-card border-border-secondary text-text-secondary hover:text-text-primary'
+                        }`}
+                      >
+                        {allowExternalEdits ? 'Lock external edits' : 'Unlock editing'}
+                      </button>
+                    )}
+                  </InfoTooltip>
                 )}
               </div>
             </div>
@@ -406,12 +412,16 @@ export default function DetailPanel() {
                   return (
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-text-muted">Duration</span>
-                      <span
-                        className="text-xs font-medium text-text-primary tabular-nums"
-                        title="Weekends and this assignee's days off are not counted"
-                      >
-                        {workdays} {workdays === 1 ? 'workday' : 'workdays'}
-                      </span>
+                      <InfoTooltip content="Workdays between start and due dates, excluding weekends and this assignee's Days Off.">
+                        {(tipProps) => (
+                          <span
+                            className="text-xs font-medium text-text-primary tabular-nums cursor-help"
+                            {...tipProps}
+                          >
+                            {workdays} {workdays === 1 ? 'workday' : 'workdays'}
+                          </span>
+                        )}
+                      </InfoTooltip>
                     </div>
                   );
                 })()}
@@ -677,9 +687,13 @@ export default function DetailPanel() {
                   <span className="text-xs font-medium text-text-primary tabular-nums">
                     {formatDateShort(proj.startDate)}
                     {proj.startDateResolution && (
-                      <span className="ml-1.5 text-[10px] font-normal text-text-muted">
-                        ({formatResolutionLabel(proj.startDateResolution)})
-                      </span>
+                      <InfoTooltip content="Linear fuzzy date precision; the timeline bar spans through the end of this period.">
+                        {(tipProps) => (
+                          <span className="ml-1.5 text-[10px] font-normal text-text-muted cursor-help" {...tipProps}>
+                            ({formatResolutionLabel(proj.startDateResolution!)})
+                          </span>
+                        )}
+                      </InfoTooltip>
                     )}
                   </span>
                 </div>
@@ -692,9 +706,13 @@ export default function DetailPanel() {
                   <span className="text-xs font-medium text-text-primary tabular-nums">
                     {formatDateShort(proj.targetDate)}
                     {proj.targetDateResolution && (
-                      <span className="ml-1.5 text-[10px] font-normal text-text-muted">
-                        ({formatResolutionLabel(proj.targetDateResolution)})
-                      </span>
+                      <InfoTooltip content="Linear fuzzy date precision; the timeline bar spans through the end of this period.">
+                        {(tipProps) => (
+                          <span className="ml-1.5 text-[10px] font-normal text-text-muted cursor-help" {...tipProps}>
+                            ({formatResolutionLabel(proj.targetDateResolution!)})
+                          </span>
+                        )}
+                      </InfoTooltip>
                     )}
                   </span>
                 ) : (
@@ -900,9 +918,13 @@ export default function DetailPanel() {
                   <span className="text-xs font-medium text-text-primary tabular-nums">
                     {formatDateShort(init.targetDate)}
                     {init.targetDateResolution && (
-                      <span className="ml-1.5 text-[10px] font-normal text-text-muted">
-                        ({formatResolutionLabel(init.targetDateResolution)})
-                      </span>
+                      <InfoTooltip content="Linear fuzzy date precision; the timeline bar spans through the end of this period.">
+                        {(tipProps) => (
+                          <span className="ml-1.5 text-[10px] font-normal text-text-muted cursor-help" {...tipProps}>
+                            ({formatResolutionLabel(init.targetDateResolution!)})
+                          </span>
+                        )}
+                      </InfoTooltip>
                     )}
                   </span>
                 ) : (

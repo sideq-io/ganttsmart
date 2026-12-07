@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import type { Filters } from '@/types';
+import InfoTooltip from './InfoTooltip';
 
 interface Props {
   filters: Filters;
@@ -194,42 +195,44 @@ export default function FilterBar({
           {showCrossProject && (
             <>
               {(showLoadAllProjects || statusColumnHidden) && <div className="w-px h-5 bg-border-primary shrink-0" />}
-              <button
-                type="button"
-                onClick={() => onShowExternalChange!(!showExternal)}
-                aria-pressed={showExternal}
-                title={
-                  showExternal ? 'Hide cross-project dependency ghost rows' : 'Show cross-project dependency ghost rows'
-                }
-                className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
-                  showExternal
-                    ? 'border-accent/60 text-accent bg-accent/10'
-                    : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
-                }`}
-              >
-                <CrossProjectIcon />
-                Cross-project
-                <span className="font-mono text-[10px] opacity-80">{externalCount}</span>
-              </button>
+              <InfoTooltip content="Shows or hides linked issues from other projects as read-only rows with cross-project dependency arrows.">
+                {(tipProps) => (
+                  <button
+                    type="button"
+                    onClick={() => onShowExternalChange!(!showExternal)}
+                    aria-pressed={showExternal}
+                    {...tipProps}
+                    className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
+                      showExternal
+                        ? 'border-accent/60 text-accent bg-accent/10'
+                        : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
+                    }`}
+                  >
+                    <CrossProjectIcon />
+                    Cross-project
+                    <span className="font-mono text-[10px] opacity-80">{externalCount}</span>
+                  </button>
+                )}
+              </InfoTooltip>
               {showExternal && onAllowExternalEditsChange && (
-                <button
-                  type="button"
-                  onClick={() => onAllowExternalEditsChange(!allowExternalEdits)}
-                  aria-pressed={allowExternalEdits}
-                  title={
-                    allowExternalEdits
-                      ? 'External issues are editable — click to lock read-only'
-                      : 'External issues are read-only — click to enable inline editing'
-                  }
-                  className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
-                    allowExternalEdits
-                      ? 'border-medium/60 text-medium bg-medium/10'
-                      : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
-                  }`}
-                >
-                  <LockIcon unlocked={allowExternalEdits} />
-                  {allowExternalEdits ? 'Editing external' : 'Edit external'}
-                </button>
+                <InfoTooltip content="Unlocks cross-project issues for dragging and inline editing directly in Linear, or locks them back to read-only.">
+                  {(tipProps) => (
+                    <button
+                      type="button"
+                      onClick={() => onAllowExternalEditsChange(!allowExternalEdits)}
+                      aria-pressed={allowExternalEdits}
+                      {...tipProps}
+                      className={`h-7 px-2.5 rounded-[5px] text-[11px] font-medium cursor-pointer transition-all border select-none active:scale-95 inline-flex items-center gap-1.5 shrink-0 ${
+                        allowExternalEdits
+                          ? 'border-medium/60 text-medium bg-medium/10'
+                          : 'bg-bg-card border-border-primary text-text-muted hover:border-border-secondary hover:text-text-secondary'
+                      }`}
+                    >
+                      <LockIcon unlocked={allowExternalEdits} />
+                      {allowExternalEdits ? 'Editing external' : 'Edit external'}
+                    </button>
+                  )}
+                </InfoTooltip>
               )}
             </>
           )}

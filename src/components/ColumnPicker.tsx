@@ -1,5 +1,6 @@
 import { useCallback, useId, useRef } from 'react';
 import AnchoredPopover from '@/components/AnchoredPopover';
+import InfoTooltip from '@/components/InfoTooltip';
 import { COLUMN_DEFS, DEFAULT_VISIBLE_COLUMNS, type ColumnKey } from '@/utils/scheduleColumns';
 
 interface Props {
@@ -54,21 +55,32 @@ export default function ColumnPicker({ open, onOpenChange, visible, onChange }: 
 
   return (
     <span className="inline-flex shrink-0">
-      <button
-        ref={triggerRef}
-        type="button"
-        onClick={() => onOpenChange(!open)}
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        aria-label="Choose columns"
-        title="Choose columns"
-        data-export-hide
-        className={`inline-flex items-center justify-center w-5 h-5 rounded transition-colors cursor-pointer print:hidden hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-          open ? 'text-accent' : 'text-text-muted/70'
-        }`}
+      <InfoTooltip
+        content="Show or hide optional schedule columns. You can also right-click any column header."
+        disabled={open}
+        align="start"
       >
-        <ColumnsIcon />
-      </button>
+        {({ ref: tipRef, ...tipProps }) => (
+          <button
+            ref={(el) => {
+              triggerRef.current = el;
+              tipRef(el);
+            }}
+            type="button"
+            onClick={() => onOpenChange(!open)}
+            aria-expanded={open}
+            aria-controls={open ? menuId : undefined}
+            aria-label="Choose columns"
+            data-export-hide
+            {...tipProps}
+            className={`inline-flex items-center justify-center w-5 h-5 rounded transition-colors cursor-pointer print:hidden hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              open ? 'text-accent' : 'text-text-muted/70'
+            }`}
+          >
+            <ColumnsIcon />
+          </button>
+        )}
+      </InfoTooltip>
 
       {open && (
         <AnchoredPopover

@@ -4,6 +4,7 @@ import { formatDateShort } from '@/utils/date';
 import { stripMarkdown } from '@/utils/markdown';
 import { isTaskDone } from '@/utils/tasks';
 import SingleDatePicker from './SingleDatePicker';
+import InfoTooltip from './InfoTooltip';
 import { openDetailPanel } from './detailPanelStore';
 import {
   closeMilestonePanel,
@@ -313,11 +314,19 @@ export default function MilestonePanel() {
               {currentMilestone.isTargetImplicit && currentMilestone.effectiveTargetDate && (
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-xs text-text-muted shrink-0">Estimated</span>
-                  <span className="text-xs text-text-secondary tabular-nums" data-testid="milestone-estimated-date">
-                    ~{formatDateShort(currentMilestone.effectiveTargetDate)} (from{' '}
-                    {currentMilestone.derivedIssueCount ?? currentIssues.length}{' '}
-                    {(currentMilestone.derivedIssueCount ?? currentIssues.length) === 1 ? 'issue' : 'issues'})
-                  </span>
+                  <InfoTooltip content="Estimated from the latest due date of assigned issues because no explicit target date is set in Linear.">
+                    {(tipProps) => (
+                      <span
+                        className="text-xs text-text-secondary tabular-nums cursor-help"
+                        data-testid="milestone-estimated-date"
+                        {...tipProps}
+                      >
+                        ~{formatDateShort(currentMilestone.effectiveTargetDate!)} (from{' '}
+                        {currentMilestone.derivedIssueCount ?? currentIssues.length}{' '}
+                        {(currentMilestone.derivedIssueCount ?? currentIssues.length) === 1 ? 'issue' : 'issues'})
+                      </span>
+                    )}
+                  </InfoTooltip>
                 </div>
               )}
 

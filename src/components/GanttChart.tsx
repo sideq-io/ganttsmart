@@ -77,6 +77,7 @@ import ColumnFilterPopover from './ColumnFilterPopover';
 import DependencyArrows, { type ActiveBarDrag } from './DependencyArrows';
 import { openDetailPanel } from './detailPanelStore';
 import GanttRow from './GanttRow';
+import InfoTooltip from './InfoTooltip';
 import { openMilestonePanel } from './milestonePanelStore';
 import SingleDatePicker from './SingleDatePicker';
 
@@ -2203,6 +2204,15 @@ export default function GanttChart({
                   : false;
                 const isFilterOpen = openFilterKey === key;
 
+                const headerTooltip =
+                  key === 'duration'
+                    ? "Counts workdays (excluding weekends and the assignee's Days Off). Editing duration shifts the due date."
+                    : key === 'blockedBy' || key === 'blocks'
+                      ? "Linear dependency links. Click any cell or drag from a bar's edge dot to add or remove dependencies."
+                      : key === 'start' || key === 'due'
+                        ? 'Click a date cell to edit, or filter by date range. Dashed ~ dates fall back to the parent project or child dates.'
+                        : null;
+
                 return (
                   <th
                     key={key}
@@ -2219,12 +2229,21 @@ export default function GanttChart({
                       left: isSticky ? stickyLeft : undefined,
                     }}
                     onContextMenu={togglePickerFromContextMenu}
-                    title={i === 0 ? 'Right-click any column header to choose columns' : undefined}
                   >
                     <div className="flex items-center gap-1.5 min-w-0 w-full">
-                      <span className={key === 'task' ? 'shrink-0' : 'truncate'}>
-                        {key === 'task' && !isProjectScope ? 'Item' : getColumnDef(key).label}
-                      </span>
+                      {headerTooltip ? (
+                        <InfoTooltip content={headerTooltip} align="start">
+                          {(tipProps) => (
+                            <span {...tipProps} className={`${key === 'task' ? 'shrink-0' : 'truncate'} cursor-help`}>
+                              {key === 'task' && !isProjectScope ? 'Item' : getColumnDef(key).label}
+                            </span>
+                          )}
+                        </InfoTooltip>
+                      ) : (
+                        <span className={key === 'task' ? 'shrink-0' : 'truncate'}>
+                          {key === 'task' && !isProjectScope ? 'Item' : getColumnDef(key).label}
+                        </span>
+                      )}
                       {/* Keyboard-reachable way to the same picker */}
                       {i === 0 && (
                         <ColumnPicker
@@ -2371,35 +2390,42 @@ export default function GanttChart({
                   ))}
                 </div>
                 {/* The date ruler doubles as a drag surface for panning */}
-                <div data-timeline-background className="flex relative cursor-grab">
-                  {bottomCells.map((d, i) => (
-                    <div
-                      key={i}
-                      data-header-current={d.isCurrent ? 'true' : undefined}
-                      className={`text-[10px] text-center py-1.5 shrink-0 border-r border-border-primary/60 overflow-hidden whitespace-nowrap ${
-                        d.isCurrent
-                          ? 'text-accent font-bold bg-accent/[0.08]'
-                          : d.isWeekend
-                            ? 'bg-bg-hover/40 text-text-muted'
-                            : 'text-text-muted'
-                      } ${d.dayOff ? 'nonwork-company' : ''}`}
-                      data-header-day-off={d.dayOff}
-                      title={d.dayOff}
-                      style={{
-                        width: d.days * dayWidth,
-                      }}
-                    >
-                      <div className="leading-none">{d.label}</div>
-                      {d.sub !== undefined && (
+                <InfoTooltip
+                  content="Scroll with Ctrl/⌘ or press + / - to zoom, and drag the timeline header to pan."
+                  align="start"
+                >
+                  {(tipProps) => (
+                    <div data-timeline-background {...tipProps} className="flex relative cursor-grab">
+                      {bottomCells.map((d, i) => (
                         <div
-                          className={`text-[8px] leading-none mt-0.5 ${d.isCurrent ? 'text-accent' : 'text-text-muted/70'}`}
+                          key={i}
+                          data-header-current={d.isCurrent ? 'true' : undefined}
+                          className={`text-[10px] text-center py-1.5 shrink-0 border-r border-border-primary/60 overflow-hidden whitespace-nowrap ${
+                            d.isCurrent
+                              ? 'text-accent font-bold bg-accent/[0.08]'
+                              : d.isWeekend
+                                ? 'bg-bg-hover/40 text-text-muted'
+                                : 'text-text-muted'
+                          } ${d.dayOff ? 'nonwork-company' : ''}`}
+                          data-header-day-off={d.dayOff}
+                          title={d.dayOff}
+                          style={{
+                            width: d.days * dayWidth,
+                          }}
                         >
-                          {d.sub}
+                          <div className="leading-none">{d.label}</div>
+                          {d.sub !== undefined && (
+                            <div
+                              className={`text-[8px] leading-none mt-0.5 ${d.isCurrent ? 'text-accent' : 'text-text-muted/70'}`}
+                            >
+                              {d.sub}
+                            </div>
+                          )}
                         </div>
-                      )}
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  )}
+                </InfoTooltip>
               </th>
             </tr>
           </thead>

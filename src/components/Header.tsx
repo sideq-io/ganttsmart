@@ -7,6 +7,7 @@ import { isSafeUrl } from '@/utils/url';
 import AnchoredPopover from './AnchoredPopover';
 import ErrorBoundary from './ErrorBoundary';
 import FolderBreadcrumb from './FolderBreadcrumb';
+import InfoTooltip from './InfoTooltip';
 import Legend from './Legend';
 import Logo from './Logo';
 import ThemeToggle from './ThemeToggle';
@@ -517,23 +518,30 @@ export default memo(function Header({
               {/* Days Off calendar manager */}
               {onOpenDaysOff && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      closeAccountMenu();
-                      onOpenDaysOff();
-                    }}
-                    className="w-full text-left px-2.5 py-1.5 text-xs text-text-primary hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer flex items-center justify-between"
-                    title="Manage company-wide closures and each person's time off"
+                  <InfoTooltip
+                    content="Manage company closures and individual time off. Days off are shaded on the timeline and excluded from workday duration."
+                    align="end"
                   >
-                    <span className="flex items-center gap-2">
-                      <CalendarOffIcon />
-                      <span>Days Off</span>
-                    </span>
-                    {daysOffCount > 0 && (
-                      <span className="font-mono tabular-nums text-[11px] text-text-muted">{daysOffCount}</span>
+                    {(tipProps) => (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeAccountMenu();
+                          onOpenDaysOff();
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 text-xs text-text-primary hover:bg-bg-hover rounded-[5px] transition-colors cursor-pointer flex items-center justify-between"
+                        {...tipProps}
+                      >
+                        <span className="flex items-center gap-2">
+                          <CalendarOffIcon />
+                          <span>Days Off</span>
+                        </span>
+                        {daysOffCount > 0 && (
+                          <span className="font-mono tabular-nums text-[11px] text-text-muted">{daysOffCount}</span>
+                        )}
+                      </button>
                     )}
-                  </button>
+                  </InfoTooltip>
                   <div className="border-t border-border-primary my-1" />
                 </>
               )}

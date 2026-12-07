@@ -8,6 +8,7 @@ interface Props {
   title: string;
   color: string;
   minDate?: string | null;
+  tooltip?: string;
   onChange: (isoDate: string) => void;
   children: ReactNode;
 }
@@ -15,7 +16,7 @@ interface Props {
 /**
  * Due date cell trigger with a single-date calendar popover. Reuses SingleDatePicker.
  */
-export default function DueDatePicker({ taskId, value, title, color, minDate, onChange, children }: Props) {
+export default function DueDatePicker({ taskId, value, title, color, minDate, tooltip, onChange, children }: Props) {
   return (
     <SingleDatePicker
       taskId={taskId}
@@ -24,6 +25,7 @@ export default function DueDatePicker({ taskId, value, title, color, minDate, on
       title={title}
       color={color}
       minDate={minDate}
+      tooltip={tooltip}
       onChange={onChange}
     >
       {children}

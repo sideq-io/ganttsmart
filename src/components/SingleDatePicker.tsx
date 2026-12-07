@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { DayPicker } from 'react-day-picker';
 import AnchoredPopover from '@/components/AnchoredPopover';
+import InfoTooltip from '@/components/InfoTooltip';
 import { formatIsoDate } from '@/utils/date';
 
 interface Props {
@@ -19,6 +20,7 @@ interface Props {
   disabled?: boolean;
   ariaLabel?: string;
   popoverLabel?: string;
+  tooltip?: string;
   className?: string;
   onChange: (isoDate: string) => void;
   onClear?: () => void;
@@ -45,6 +47,7 @@ export default function SingleDatePicker({
   disabled = false,
   ariaLabel,
   popoverLabel: popoverLabelOverride,
+  tooltip,
   className,
   onChange,
   onClear,
@@ -87,34 +90,45 @@ export default function SingleDatePicker({
 
   return (
     <>
-      <button
-        ref={triggerRef}
-        type="button"
-        disabled={disabled}
-        data-due-cell={attrKind === 'due' ? taskId : undefined}
-        data-start-cell={attrKind === 'start' ? taskId : undefined}
-        data-duration-cell={attrKind === 'duration' ? taskId : undefined}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={triggerLabel}
-        title={triggerTitle}
-        onMouseDown={(e) => e.stopPropagation()}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (disabled) return;
-          setOpen((o) => !o);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
-        }}
-        className={
-          className ??
-          '-mx-1.5 px-1.5 py-0.5 rounded text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap bg-transparent border-0 cursor-pointer hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 disabled:cursor-not-allowed'
-        }
-        style={color ? { color } : undefined}
-      >
-        {children}
-      </button>
+      <InfoTooltip content={tooltip ?? ''} disabled={!tooltip || open}>
+        {({ ref: tipRef, onMouseDown: tipMouseDown, ...tipProps }) => (
+          <button
+            ref={(el) => {
+              triggerRef.current = el;
+              tipRef(el);
+            }}
+            type="button"
+            disabled={disabled}
+            data-due-cell={attrKind === 'due' ? taskId : undefined}
+            data-start-cell={attrKind === 'start' ? taskId : undefined}
+            data-duration-cell={attrKind === 'duration' ? taskId : undefined}
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-label={triggerLabel}
+            title={tooltip ? undefined : triggerTitle}
+            {...tipProps}
+            onMouseDown={(e) => {
+              tipMouseDown();
+              e.stopPropagation();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (disabled) return;
+              setOpen((o) => !o);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+            }}
+            className={
+              className ??
+              '-mx-1.5 px-1.5 py-0.5 rounded text-[11.5px] font-mono tabular-nums text-text-secondary whitespace-nowrap bg-transparent border-0 cursor-pointer hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 disabled:cursor-not-allowed'
+            }
+            style={color ? { color } : undefined}
+          >
+            {children}
+          </button>
+        )}
+      </InfoTooltip>
       {open && (
         <AnchoredPopover
           anchorRef={triggerRef}

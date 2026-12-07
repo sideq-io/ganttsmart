@@ -255,4 +255,37 @@ describe('FilterBar', () => {
       dateTo: '',
     });
   });
+
+  it('shows styled InfoTooltips on Cross-project and Edit external toggles without native title', async () => {
+    await act(async () => {
+      root?.render(
+        <FilterBar
+          filters={baseFilters}
+          onFiltersChange={vi.fn()}
+          externalCount={3}
+          showExternal={true}
+          onShowExternalChange={vi.fn()}
+          allowExternalEdits={false}
+          onAllowExternalEditsChange={vi.fn()}
+        />,
+      );
+    });
+
+    const buttons = Array.from(container?.querySelectorAll('button') ?? []);
+    const crossBtn = buttons.find((b) => b.textContent?.includes('Cross-project'))!;
+    const editExtBtn = buttons.find((b) => b.textContent?.includes('Edit external'))!;
+    expect(crossBtn.getAttribute('title')).toBeNull();
+    expect(editExtBtn.getAttribute('title')).toBeNull();
+
+    await act(async () => {
+      crossBtn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('cross-project dependency arrows');
+
+    await act(async () => {
+      crossBtn.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      editExtBtn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('inline editing directly in Linear');
+  });
 });
