@@ -13,26 +13,27 @@ const steps = [
   },
   {
     title: 'Switch Projects',
-    description: 'Use the project dropdown in the filter bar to switch between any of your Linear projects.',
-    tip: 'Your last selected project is remembered automatically.',
+    description:
+      'Use the folder breadcrumb switcher in the header to browse Initiatives, Sub-initiatives, Projects, or the Workspace root.',
+    tip: 'Your last selected scope is remembered automatically, and deep links preserve your place.',
   },
   {
     title: 'Filter & Search',
     description:
-      'Filter tasks by assignee, status, or priority. Use the search box to quickly find specific tasks by name or ID.',
-    tip: 'Click priority chips to toggle them on/off.',
+      'Use the column-header search box (Search tasks… / Search items…) to find items by name or ID, and filter by Assignee, Status, or Start/Due date range directly from column headers.',
+    tip: 'Right-click any header or click the column picker icon to toggle Duration, Priority, Sub-issues, Blocked by, and Blocks.',
   },
   {
     title: 'Interact with Tasks',
     description:
-      'Click a task ID to open it in Linear. Drag bar edges to reschedule. Click the status badge to change status.',
-    tip: 'Hover over bars to see full details in a tooltip.',
+      'Bar colors show schedule state (Done, In Progress, Late to Start, Overdue, Not Started). Click any bar or press Enter / i for details, s for status, F2 to rename, and drag bar edge connector dots (or edit Blocked by / Blocks cells) for dependencies.',
+    tip: 'Drag bars to reschedule while skipping weekends and shared Days Off from the Account menu.',
   },
   {
     title: 'Zoom, Pan & Export',
     description:
-      'Hold Ctrl/Cmd + scroll (or pinch) anywhere on the chart to zoom, and drag the empty timeline background to pan. Export your Gantt chart as PNG or PDF for meetings.',
-    tip: 'Press R to refresh, + / − to zoom.',
+      'Hold Ctrl/Cmd + scroll (or pinch) anywhere on the chart to zoom, and drag the timeline ruler or background to pan. Switch Light, Dark, or System theme and export PNG or PDF from the Account menu.',
+    tip: 'Press R to sync, + / − to zoom, and Ctrl/Cmd + Z to undo.',
   },
 ];
 

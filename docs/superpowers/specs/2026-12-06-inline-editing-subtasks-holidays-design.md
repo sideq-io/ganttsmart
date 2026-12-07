@@ -6,6 +6,8 @@
 **Issues:** Foundation (`IT-86`, `IT-92`, `IT-104`, `IT-107`, `IT-108`, `IT-113`) · Remaining (`IT-173`, `IT-174`, `IT-176`, `IT-177`, `IT-179`, `IT-180`, `IT-181`, `IT-182`, `IT-183`, `IT-184`)
 **Related (Tracked Separately):** `IT-178` (*Include dependency relations in Shared Roadmap snapshots*, under `Shared roadmap parity`)
 
+> **Post-ship notes (`IT-207`, `IT-194`/`IT-195`):** `IT-207` later simplified GanttSmart to GCP-only and removed `SharedView` and the Supabase backend; `IT-194`/`IT-195` upgraded `DependencyArrows` to the model-driven v3 orthogonal arrow router with Treap interval packing and obstacle avoidance.
+
 ---
 
 ## 1. Intent & Milestone Scope

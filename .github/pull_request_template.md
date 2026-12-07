@@ -18,9 +18,10 @@
 
 - [ ] `npm run format:check` passes
 - [ ] `npm run lint` passes (`eslint . --max-warnings 0`)
-- [ ] `npm run build` and `npm run build:server` pass
-- [ ] `npm test` passes
-- [ ] `npm run test:e2e` passes (Chrome and Firefox)
+- [ ] `npm run build`, `npm run build:server`, `npm run typecheck:server`, and `npx tsc -p tsconfig.e2e.json --noEmit` pass
+- [ ] `npm test` passes (and Firestore emulator tests with `FIRESTORE_EMULATOR_HOST` when server store changes)
+- [ ] `npm run test:e2e` passes (Chrome, Firefox, and Safari/WebKit)
+- [ ] `docker build` + container smoke test passes (when container, server, or build config changes)
 - [ ] Interactive review/testing completed by subagent reviewer (for UI or runtime changes)
 
 ## Verification

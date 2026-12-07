@@ -9,6 +9,8 @@
 - `docs/superpowers/specs/2026-11-12-cross-project-dependencies-design.md`
 - `docs/superpowers/specs/2026-12-06-inline-editing-subtasks-holidays-design.md`
 
+> **Post-ship implementation notes (`IT-207`, `IT-211`, `IT-214`, `IT-194`/`IT-195`):** `IT-207` later simplified GanttSmart to GCP-only and removed `StatsRow`, `ShareDialog`/`SharedView`, Plan vs Actual baselines, and the Supabase backend; `IT-211` updated `FolderBreadcrumb` to cascading `Initiative` / `None` / child dropdowns (`ArrowUp`/`ArrowDown`/`Enter`/`Escape`, ancestor segment clicks); `IT-214` displays uppercased `project.slugId` (falling back to `'PROJ'`) and uppercased `initiative.slugId` (falling back to `'INIT'`); and `IT-194`/`IT-195` upgraded `DependencyArrows` to the model-driven v3 orthogonal arrow router.
+
 ---
 
 ## 1. Intent & Product Vision
@@ -172,7 +174,7 @@ export interface GanttRowItem {
   /** Path-qualified UI key so shared projects under two sub-initiatives never collide */
   rowKey: string;
   kind: RowKind;
-  /** Display ID: slug/short ID for initiatives, 'PROJ' or slug for projects, 'ENG-123' for issues */
+  /** Display ID: uppercased slugId (or 'INIT') for initiatives, uppercased slugId (or 'PROJ') for projects, 'ENG-123' for issues */
   id: string;
   /** Underlying Linear UUID (for mutations & normalized lookups) */
   uuid: string;
@@ -235,7 +237,7 @@ Replace the single flat `CustomDropdown` (`variant="breadcrumb"`) with a **folde
   - Lists **direct child Projects** (project icon, date summary).
   - At **Workspace Root**, shows two clean sections: **Initiatives** (top-level only) and **Standalone / All Projects** so projects with no initiative remain 1 click away.
   - **Instant workspace search:** Typing in the popover search input searches across *all* Initiatives, Sub-initiatives, and Projects in the workspace, displaying each hit with its full breadcrumb path (`BC15 Gen 1 / Operations software / Ops - MVP`).
-  - Full keyboard accessibility (`ArrowUp`/`ArrowDown`, `ArrowRight` to drill in, `ArrowLeft`/`Backspace` to go up, `Enter` to open, `Escape` to close and restore focus).
+  - Full keyboard accessibility in the dropdown (`ArrowUp`/`ArrowDown`, `Enter` to open, `Escape` to close and restore focus, `Tab` closes on blur; clicking ancestor segments navigates up).
 
 ### 4.2 Deep Linking & OAuth Round-Trip (`src/utils/projectDeepLink.ts`, `server/src/routes/linear.ts`)
 
@@ -317,7 +319,7 @@ Given `(activeScope, initiativesById, projectsById, tasksByProjectId, expandedRo
 
 - **Visual styling, column headers & hierarchy:**
   - `depth` indentation uses `computeTaskIndent(depth, { isNarrow, colWidth })` with expand/collapse chevron on all expandable rows (`isExpandable`).
-  - `ID` column shows `ENG-123` for issues, a compact `Project` badge/key for projects, and `INI` / `slugId` (with optional `health` dot) for initiatives.
+  - `ID` column shows `ENG-123` for issues, uppercased `project.slugId` (falling back to `'PROJ'`) for projects, and uppercased `initiative.slugId` (falling back to `'INIT'`, with optional `health` dot) for initiatives.
   - Contextually label the `'task'` column header in `GanttChart.tsx` (`"Issue"` when `activeScope.kind === 'project'`, `"Item"` or `"Name"` in Initiative/Workspace views) while keeping `'task'` as the persisted `ColumnKey`.
   - Project/Initiative rows get a subtle header-tinted row background (`bg-bg-header/50`) so structural containers remain visually distinct from leaf Issues without breaking column alignment.
 - **Schedule state normalization (`src/utils/scheduleState.ts`):**
@@ -400,7 +402,7 @@ Because real initiatives like `BC15 Gen 1` span **2026–2029 (~1,200+ days)** a
 - `src/api/linear.test.ts`: Complexity-safe pagination for `fetchInitiatives` / `fetchProjectDirectory`, `projectMilestones` batching, `initiative.content` schedule parsing/writing/clearing (including the non-empty-string Linear quirk), `projectUpdate` / `initiativeUpdate` mutations (resolution clearing), and `entityExternalLinkCreate({ initiativeId })`.
 - `src/utils/workspaceTree.test.ts`: Multi-level hierarchy assembly, `selected level - 1` default collapse, `hasActiveRowFilters` auto-reveal, Option A `isAutoExpanded` (including unscheduled-only matches staying collapsed/unlocked, `IT-190`), `mapDescendantsToAnchor` on collapsed unscheduled-only initiatives (`IT-201`), many-to-many shared project `rowKey` uniqueness, implicit descendant date rollup for `targetDate: null` initiatives, and multi-level `hiddenInto` arrow roll-ups.
 - `src/utils/projectDeepLink.test.ts` & `server/test/app.linear.test.ts`: `?initiative=`, `?project=`, `?scope=workspace` parsing, resolution, and OAuth redirect round-trip preservation across both Supabase (`LinearConnectSupabase.ts`, `Callback.tsx`, `useSupabaseAuth.ts`) and GCP (`server/src/routes/linear.ts`).
-- `src/utils/timelineZoom.test.ts`, `src/utils/date.test.ts`, `src/utils/export.test.ts`, & `src/utils/exportCanvas.test.ts`: `'quarter'` time scale derivation, `MIN_DAY_WIDTH = 0.5` clamp, `buildTimeCells(..., 'quarter')`, and `pixelRatio` / `MAX_CANVAS_AREA` / `MAX_PDF_PX` safety in `export.ts`.
+- `src/utils/timelineZoom.test.ts`, `src/utils/date.test.ts`, `src/utils/dateQuarter.test.ts`, `src/utils/export.test.ts`, & `src/utils/exportCanvas.test.ts`: `'quarter'` time scale derivation, `MIN_DAY_WIDTH = 0.5` clamp, `buildTimeCells(..., 'quarter')`, and `pixelRatio` / `MAX_CANVAS_AREA` / `MAX_PDF_PX` safety in `export.ts`.
 - `src/hooks/useLinearData.test.ts`: Lazy project issue loading on expand, session `tasksByProjectId` cache, `Undo` for Project and Initiative edits (restoring date resolutions), multi-project `usePlanningHistory` baseline keying, and `initialLoadAttemptedTokenRef` + `isUnresolvedInitialScope` token-refresh recovery + concurrent first-wins guard (`IT-190`, `IT-201`).
 - `src/components/FolderBreadcrumb.test.tsx`: Breadcrumb path display, `Up` / drill-in navigation, workspace search across nested paths, and keyboard navigation.
 - `src/components/GanttChart.test.ts`, `src/components/GanttRow.test.ts`, `src/components/DetailPanel.test.tsx`, `ErrorBoundary`, & store tests: Project/Initiative inline editing, Project row milestone diamonds, CSS grid background rendering (no per-day `bgCells` DOM bloat), Initiative/Project detail drawers, Option A chevron locking + unscheduled group filtering + App-shaped external milestone classification & single ungrouped external milestone rendering (`IT-190`, `IT-201`), `ErrorBoundary` `fallback={null}`, and host-gated pending-open buffering in `detailPanelStore` / `milestonePanelStore` (`IT-189`).

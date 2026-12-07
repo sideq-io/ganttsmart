@@ -63,4 +63,57 @@ describe('Onboarding dialog accessibility', () => {
       trigger.remove();
     }
   });
+
+  it('walks through all 5 updated tour steps reflecting breadcrumb, header filters, schedule states, and zoom/export', async () => {
+    const onComplete = vi.fn();
+
+    await act(async () => {
+      root!.render(<Onboarding onComplete={onComplete} />);
+    });
+
+    const getTitle = () => container!.querySelector('#onboarding-dialog-title')?.textContent;
+    const getText = () => container!.textContent ?? '';
+    const clickButton = async (label: string) => {
+      const btn = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent?.trim() === label);
+      expect(btn).toBeTruthy();
+      await act(async () => {
+        btn!.click();
+      });
+    };
+
+    expect(getTitle()).toContain('Welcome to GanttSmart!');
+
+    await clickButton('Next');
+    expect(getTitle()).toBe('Switch Projects');
+    expect(getText()).toContain('folder breadcrumb');
+    expect(getText()).toContain('Initiatives, Sub-initiatives, Projects, or the Workspace root');
+    expect(getText()).not.toContain('project dropdown in the filter bar');
+
+    await clickButton('Next');
+    expect(getTitle()).toBe('Filter & Search');
+    expect(getText()).toContain('column-header search');
+    expect(getText()).toContain('Assignee, Status, or Start/Due date range');
+    expect(getText()).toContain('column picker');
+    expect(getText()).not.toContain('priority chips');
+
+    await clickButton('Next');
+    expect(getTitle()).toBe('Interact with Tasks');
+    expect(getText()).toContain('Done, In Progress, Late to Start, Overdue, Not Started');
+    expect(getText()).toContain('Enter / i');
+    expect(getText()).toContain('s for status');
+    expect(getText()).toContain('F2 to rename');
+    expect(getText()).toContain('connector dots');
+    expect(getText()).toContain('Blocked by / Blocks');
+    expect(getText()).toContain('Days Off');
+
+    await clickButton('Next');
+    expect(getTitle()).toBe('Zoom, Pan & Export');
+    expect(getText()).toContain('Ctrl/Cmd + scroll');
+    expect(getText()).toContain('Light, Dark, or System');
+    expect(getText()).toContain('PNG or PDF');
+    expect(getText()).toContain('R to sync');
+
+    await clickButton('Get Started');
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
 });

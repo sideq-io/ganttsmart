@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-Please use GitHub's built-in [private vulnerability reporting](https://github.com/sideq-io/ganttsmart/security/advisories/new) to report security issues.
+Please use GitHub's built-in [private vulnerability reporting](https://github.com/Blue-Core-Energy/ganttsmart/security/advisories/new) to report security issues.
 
 **Do not open a public issue.**
 
