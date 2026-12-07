@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Milestone, Task } from '@/types';
 import MilestonePanel from './MilestonePanel';
 import { registerDetailPanelHandlers } from './detailPanelStore';
@@ -53,6 +53,10 @@ function makeTask(overrides: Partial<Task> = {}): Task {
 describe('MilestonePanel', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
+
+  beforeAll(async () => {
+    await import('react-day-picker');
+  });
 
   beforeEach(async () => {
     vi.useFakeTimers();
@@ -107,6 +111,7 @@ describe('MilestonePanel', () => {
 
     await act(async () => {
       trigger?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
     });
 
     const popover = document.body.querySelector<HTMLElement>('[data-popover="due-date"]');

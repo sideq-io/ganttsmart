@@ -1,3 +1,5 @@
+import { formatIsoDate } from './date';
+
 const MAX_CANVAS_DIM = 16_384;
 const MAX_CANVAS_AREA = 16_384 * 4_096;
 /** jsPDF caps page dimensions at 14,400pt; with unit: 'px' (96/72 ≈ 1.333pt/px), 10,800px is 14,400pt. */
@@ -57,11 +59,17 @@ async function captureAsDataUrl(element: HTMLElement): Promise<{ dataUrl: string
   const origOverflow = element.style.overflow;
   const origOverflowX = element.style.overflowX;
   const origWidth = element.style.width;
+  const origHeight = element.style.height;
   const origMaxWidth = element.style.maxWidth;
+  const origScrollLeft = element.scrollLeft;
+  const origScrollTop = element.scrollTop;
 
   element.style.overflow = 'visible';
   element.style.overflowX = 'visible';
+  element.style.height = 'auto';
   element.style.maxWidth = 'none';
+  element.scrollLeft = 0;
+  element.scrollTop = 0;
 
   // Temporarily hide elements marked data-export-hide so they don't contribute
   // to measured scrollWidth/scrollHeight or leave trailing empty space in the captured image.
@@ -111,7 +119,10 @@ async function captureAsDataUrl(element: HTMLElement): Promise<{ dataUrl: string
     element.style.overflow = origOverflow;
     element.style.overflowX = origOverflowX;
     element.style.width = origWidth;
+    element.style.height = origHeight;
     element.style.maxWidth = origMaxWidth;
+    element.scrollLeft = origScrollLeft;
+    element.scrollTop = origScrollTop;
   }
 }
 
@@ -119,7 +130,7 @@ export async function exportAsPng(element: HTMLElement): Promise<void> {
   const { dataUrl } = await captureAsDataUrl(element);
 
   const link = document.createElement('a');
-  link.download = `gantt-${new Date().toISOString().slice(0, 10)}.png`;
+  link.download = `gantt-${formatIsoDate(new Date())}.png`;
   link.href = dataUrl;
   document.body.appendChild(link);
   link.click();
@@ -147,5 +158,5 @@ export async function exportAsPdf(element: HTMLElement): Promise<void> {
   });
 
   pdf.addImage(dataUrl, 'PNG', 0, 0, pdfWidth, pdfHeight);
-  pdf.save(`gantt-${new Date().toISOString().slice(0, 10)}.pdf`);
+  pdf.save(`gantt-${formatIsoDate(new Date())}.pdf`);
 }

@@ -1252,7 +1252,7 @@ test.describe('GanttSmart GCP app', () => {
     // 2. Mid-session 401 switches to SessionExpired screen (note: 401 response is expected)
     failGraphqlWith401 = true;
     await page.getByRole('button', { name: 'Sync' }).click();
-    await expect(page.getByText(/session expired/i)).toBeVisible();
+    await expect(page.getByText('Your session expired. Reload to sign in again.', { exact: true })).toBeVisible();
 
     // 3. Reload cleanly -> Onboarding does NOT reopen; test Disconnect Linear -> Connect to Linear
     failGraphqlWith401 = false;

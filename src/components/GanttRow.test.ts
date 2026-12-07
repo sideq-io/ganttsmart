@@ -798,6 +798,56 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
         allKnownTasks: [makeTask()],
       }),
     ).toBe(false);
+
+    // Issue row with stable getter refs skips re-render when unrelated tasks change, and project row checks projectTasks
+    const stableGetAll = () => [] as Task[];
+    const stableGetMap = () => new Map<string, Task>();
+    const issueWithGetters = {
+      ...defaultProps,
+      row: makeRow({ rowKey: 'ENG-1', kind: 'issue', blocks: [], blockedBy: [] }),
+      visibleColumns: ['id', 'task', 'blockedBy'] as typeof DEFAULT_VISIBLE_COLUMNS,
+      getAllKnownTasks: stableGetAll,
+      getTaskByIdMap: stableGetMap,
+    };
+    expect(
+      areGanttRowPropsEqual(
+        issueWithGetters as unknown as typeof base,
+        {
+          ...issueWithGetters,
+          row: makeRow({ rowKey: 'ENG-1', kind: 'issue', blocks: [], blockedBy: [] }),
+        } as unknown as typeof base,
+      ),
+    ).toBe(true);
+
+    const projTasksA = [makeTask({ projectId: 'p-1' })];
+    const projTasksB = [makeTask({ projectId: 'p-1', title: 'Updated' })];
+    const projProps = {
+      ...defaultProps,
+      row: makeRow({ rowKey: 'proj:p-1', kind: 'project', projectId: 'p-1' }),
+      visibleColumns: DEFAULT_VISIBLE_COLUMNS,
+      showInlineMilestones: true,
+      projectTasks: projTasksA,
+    };
+    expect(
+      areGanttRowPropsEqual(
+        projProps as unknown as typeof base,
+        {
+          ...projProps,
+          row: makeRow({ rowKey: 'proj:p-1', kind: 'project', projectId: 'p-1' }),
+          projectTasks: projTasksA,
+        } as unknown as typeof base,
+      ),
+    ).toBe(true);
+    expect(
+      areGanttRowPropsEqual(
+        projProps as unknown as typeof base,
+        {
+          ...projProps,
+          row: makeRow({ rowKey: 'proj:p-1', kind: 'project', projectId: 'p-1' }),
+          projectTasks: projTasksB,
+        } as unknown as typeof base,
+      ),
+    ).toBe(false);
   });
 
   it('uses calendar days and "days" wording for Project/Initiative duration and keeps single-milestone label visible', () => {

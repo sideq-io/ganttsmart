@@ -91,7 +91,10 @@ interface Props {
   multiYear?: boolean;
   onConnectStart?: (taskId: string, direction: 'blocks' | 'blockedBy', e: React.MouseEvent) => void;
   allKnownTasks?: Task[];
+  getAllKnownTasks?: () => Task[];
+  projectTasks?: Task[];
   taskByIdMap?: ReadonlyMap<string, Task>;
+  getTaskByIdMap?: () => ReadonlyMap<string, Task> | undefined;
   onCreateRelationsByIdentifiers?: (
     anchorTaskId: string,
     direction: 'blockedBy' | 'blocks',
@@ -245,8 +248,19 @@ function areGanttRowPropsEqual(prev: Props, next: Props): boolean {
   const kind = next.row.kind;
   const blocksLen = next.row.blocks.length + next.row.blockedBy.length;
   const showsDepColumns = next.visibleColumns.includes('blockedBy') || next.visibleColumns.includes('blocks');
-  if ((kind === 'issue' && (blocksLen > 0 || showsDepColumns)) || (next.showInlineMilestones && kind === 'project')) {
-    if (prev.allKnownTasks !== next.allKnownTasks || prev.taskByIdMap !== next.taskByIdMap) {
+  if (kind === 'issue' && (blocksLen > 0 || showsDepColumns)) {
+    if (prev.allKnownTasks !== next.allKnownTasks || prev.getAllKnownTasks !== next.getAllKnownTasks) {
+      return false;
+    }
+    if (blocksLen > 0 && prev.taskByIdMap !== next.taskByIdMap) {
+      return false;
+    }
+    if (prev.getTaskByIdMap !== next.getTaskByIdMap) {
+      return false;
+    }
+  }
+  if (next.showInlineMilestones && kind === 'project') {
+    if (prev.projectTasks !== next.projectTasks || prev.allKnownTasks !== next.allKnownTasks) {
       return false;
     }
   }
@@ -281,7 +295,10 @@ const GanttRow = memo(function GanttRow({
   multiYear,
   onConnectStart,
   allKnownTasks,
+  getAllKnownTasks,
+  projectTasks: projectTasksProp,
   taskByIdMap,
+  getTaskByIdMap,
   onCreateRelationsByIdentifiers,
   onRemoveRelation,
   isConnecting,
@@ -1100,9 +1117,10 @@ const GanttRow = memo(function GanttRow({
       return [];
     }
     const projectTasks =
-      item.projectId && allKnownTasks
+      projectTasksProp ??
+      (item.projectId && allKnownTasks
         ? allKnownTasks.filter((t) => !t.isExternal && t.projectId === item.projectId)
-        : [];
+        : []);
     const { scheduled } = classifyMilestones({
       milestones: item.milestones,
       tasks: projectTasks,
@@ -1122,6 +1140,7 @@ const GanttRow = memo(function GanttRow({
     item.milestones,
     item.projectId,
     item.due,
+    projectTasksProp,
     allKnownTasks,
     today,
     chartStart,
@@ -1933,8 +1952,8 @@ const GanttRow = memo(function GanttRow({
                 task={popoverTask}
                 direction={key}
                 anchorRef={anchorRef}
-                allKnownTasks={allKnownTasks ?? []}
-                taskByIdMap={taskByIdMap}
+                allKnownTasks={getAllKnownTasks ? getAllKnownTasks() : (allKnownTasks ?? [])}
+                taskByIdMap={taskByIdMap ?? getTaskByIdMap?.()}
                 depViolation={depViolation}
                 onAddIdentifiers={(identifiers) => onCreateRelationsByIdentifiers!(item.id, key, identifiers)}
                 onRemoveRelation={onRemoveRelation!}

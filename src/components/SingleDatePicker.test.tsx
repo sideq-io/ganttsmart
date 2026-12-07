@@ -1,12 +1,16 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import SingleDatePicker from './SingleDatePicker';
 
 describe('SingleDatePicker', () => {
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;
+
+  beforeAll(async () => {
+    await import('react-day-picker');
+  });
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -53,6 +57,7 @@ describe('SingleDatePicker', () => {
 
     await act(async () => {
       trigger.click();
+      await Promise.resolve();
     });
 
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
@@ -79,6 +84,7 @@ describe('SingleDatePicker', () => {
     // Reopen and click Clear
     await act(async () => {
       trigger.click();
+      await Promise.resolve();
     });
     const clearBtn = document.body.querySelector<HTMLButtonElement>('[data-clear-date]')!;
     expect(clearBtn).not.toBeNull();
@@ -91,6 +97,7 @@ describe('SingleDatePicker', () => {
     // Reopen and press Escape -> closes without calling onChange again
     await act(async () => {
       trigger.click();
+      await Promise.resolve();
     });
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -122,6 +129,7 @@ describe('SingleDatePicker', () => {
 
     await act(async () => {
       trigger.click();
+      await Promise.resolve();
     });
     expect(document.body.querySelector('[data-popover="due-date"]')).toBeNull();
 

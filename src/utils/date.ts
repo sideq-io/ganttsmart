@@ -1,11 +1,28 @@
+const MONTH_DAY_FORMATTER = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+const MONTH_DAY_YEAR_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+});
+const MONTH_YEAR_FORMATTER = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' });
+const MONTH_SHORT_FORMATTER = new Intl.DateTimeFormat('en-US', { month: 'short' });
+
 export function formatDate(dateStr: string): string {
   const d = new Date(dateStr + 'T00:00:00');
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return MONTH_DAY_FORMATTER.format(d);
 }
 
 export function formatDateShort(dateStr: string): string {
   const d = new Date(dateStr + 'T00:00:00');
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return MONTH_DAY_YEAR_FORMATTER.format(d);
+}
+
+export function formatMonthYearLabel(date: Date): string {
+  return MONTH_YEAR_FORMATTER.format(date);
+}
+
+export function formatMonthShortLabel(date: Date): string {
+  return MONTH_SHORT_FORMATTER.format(date);
 }
 
 export function formatDateCompact(dateStr: string, includeYear: boolean): string {

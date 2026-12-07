@@ -685,6 +685,7 @@ test.describe('GanttSmart GCP app', () => {
     const openDesktopPicker = async () => {
       await page.getByTestId('column-filter-due').click();
       await expect(popover).toBeVisible();
+      await expect(prev).toBeVisible();
     };
 
     /** Geometry of the nav row against the day grid it must not sit inside */

@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { format } from 'date-fns';
-import { DayPicker, type DateRange } from 'react-day-picker';
+import type { DateRange } from 'react-day-picker';
 import AnchoredPopover from '@/components/AnchoredPopover';
+import LazyDayPicker from '@/components/LazyDayPicker';
 import StatusIcon from '@/components/StatusIcon';
 import type { Filters } from '@/types';
 import { Avatar } from '@/utils/avatar';
@@ -617,7 +618,7 @@ function DateRangeFilterPopover({
         )}
       </div>
 
-      <DayPicker
+      <LazyDayPicker
         mode="range"
         selected={draft}
         defaultMonth={initialDefaultMonth}

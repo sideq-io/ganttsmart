@@ -19,6 +19,8 @@ import {
   daysBetween,
   formatDateCompact,
   formatIsoDate,
+  formatMonthShortLabel,
+  formatMonthYearLabel,
   isWeekend,
   startOfQuarter,
   startOfWeek,
@@ -293,6 +295,7 @@ function timelineGridBackgroundStyle(
 }
 
 const EMPTY_TASKS: Task[] = [];
+const EMPTY_UNSCHEDULED_GROUPS: ReturnType<typeof buildUnscheduledProjectGroups> = [];
 
 export default function GanttChart({
   tasks,
@@ -939,6 +942,7 @@ export default function GanttChart({
   }, [milestoneTasks, tasks, externalTasksForViolations]);
 
   const unscheduledProjectGroups = useMemo(() => {
+    if (!isProjectScope) return EMPTY_UNSCHEDULED_GROUPS;
     const groups = buildUnscheduledProjectGroups({
       primaryProject: {
         id: primaryProjectId,
@@ -960,6 +964,7 @@ export default function GanttChart({
       }))
       .filter((group) => group.unscheduledTasks.length > 0 || group.unscheduledMilestones.length > 0);
   }, [
+    isProjectScope,
     primaryProjectId,
     primaryProjectName,
     projectStartDate,
@@ -1095,36 +1100,42 @@ export default function GanttChart({
       chartEnd = new Date(dateTo + 'T00:00:00');
       if (chartEnd < chartStart) chartEnd = new Date(chartStart);
     } else {
-      const allDates: number[] = [today.getTime()];
-      tasks.forEach((t) => {
-        if (t.due) allDates.push(new Date(t.due + 'T00:00:00').getTime());
-        if (t.startDate) allDates.push(new Date(t.startDate + 'T00:00:00').getTime());
-      });
-      unifiedRows.forEach((r) => {
-        if (r.due) allDates.push(new Date(r.due + 'T00:00:00').getTime());
-        if (r.startDate) allDates.push(new Date(r.startDate + 'T00:00:00').getTime());
+      let minTs = today.getTime();
+      let maxTs = minTs;
+      const considerIso = (iso?: string | null) => {
+        if (!iso) return;
+        const ts = new Date(iso + 'T00:00:00').getTime();
+        if (ts < minTs) minTs = ts;
+        if (ts > maxTs) maxTs = ts;
+      };
+      for (const t of tasks) {
+        considerIso(t.due);
+        considerIso(t.startDate);
+      }
+      for (const r of unifiedRows) {
+        considerIso(r.due);
+        considerIso(r.startDate);
         if (r.milestones) {
           for (const m of r.milestones) {
-            const target = m.effectiveTargetDate ?? m.targetDate;
-            if (target) allDates.push(new Date(target + 'T00:00:00').getTime());
+            considerIso(m.effectiveTargetDate ?? m.targetDate);
           }
         }
-      });
-      scheduledMilestones.forEach((m) => {
-        allDates.push(new Date(m.effectiveTargetDate + 'T00:00:00').getTime());
-      });
+      }
+      for (const m of scheduledMilestones) {
+        considerIso(m.effectiveTargetDate);
+      }
       if (isGroupedByProject) {
         for (const group of projectGroups) {
-          if (group.summaryStart) allDates.push(new Date(group.summaryStart + 'T00:00:00').getTime());
-          if (group.summaryEnd) allDates.push(new Date(group.summaryEnd + 'T00:00:00').getTime());
+          considerIso(group.summaryStart);
+          considerIso(group.summaryEnd);
           for (const m of group.scheduledMilestones) {
-            allDates.push(new Date(m.effectiveTargetDate + 'T00:00:00').getTime());
+            considerIso(m.effectiveTargetDate);
           }
         }
       }
 
-      const minDate = new Date(Math.min(...allDates));
-      const maxDate = new Date(Math.max(...allDates));
+      const minDate = new Date(minTs);
+      const maxDate = new Date(maxTs);
       if (dateFrom) {
         chartStart = new Date(dateFrom + 'T00:00:00');
       } else {
@@ -1213,7 +1224,7 @@ export default function GanttChart({
       const label =
         timeScale === 'month' || timeScale === 'quarter'
           ? String(c.start.getFullYear())
-          : c.start.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+          : formatMonthYearLabel(c.start);
       const last = topCells[topCells.length - 1];
       if (last && last.label === label) last.days += c.days;
       else topCells.push({ label, days: c.days });
@@ -1236,10 +1247,10 @@ export default function GanttChart({
           timeScale === 'day'
             ? String(c.start.getDate())
             : timeScale === 'week'
-              ? c.start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+              ? formatDateCompact(iso, false)
               : timeScale === 'quarter'
                 ? `Q${Math.floor(c.start.getMonth() / 3) + 1}`
-                : c.start.toLocaleDateString('en-US', { month: 'short' }),
+                : formatMonthShortLabel(c.start),
         sub: timeScale === 'day' ? ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'][c.start.getDay()] : undefined,
       };
     });
@@ -1300,12 +1311,33 @@ export default function GanttChart({
     return extra.length > 0 ? [...allKnownTasks, ...extra] : allKnownTasks;
   }, [allKnownTasks, tasks]);
   knownTasksListRef.current = knownTasksList;
+  const getKnownTasksList = useCallback(() => knownTasksListRef.current, []);
+
+  const primaryTasksByProject = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const t of knownTasksList) {
+      if (t.isExternal || !t.projectId) continue;
+      let list = map.get(t.projectId);
+      if (!list) {
+        list = [];
+        map.set(t.projectId, list);
+      }
+      list.push(t);
+    }
+    return map;
+  }, [knownTasksList]);
 
   const taskByIdMap = useMemo(() => {
     const map = new Map<string, Task>();
     for (const t of knownTasksList) map.set(t.id, t);
     return map;
   }, [knownTasksList]);
+  const taskByIdMapRef = useRef(taskByIdMap);
+  taskByIdMapRef.current = taskByIdMap;
+  const getTaskByIdMap = useCallback(() => taskByIdMapRef.current, []);
+
+  const issuesByMilestoneRef = useRef(issuesByMilestone);
+  issuesByMilestoneRef.current = issuesByMilestone;
 
   // Drag a milestone horizontally to reschedule it; a click without movement opens the drawer.
   const handleMilestoneMouseDown = useCallback(
@@ -1319,7 +1351,7 @@ export default function GanttChart({
       e.preventDefault();
       e.stopPropagation();
 
-      const issues = issuesByMilestone.get(milestone.id) || [];
+      const issues = issuesByMilestoneRef.current.get(milestone.id) || [];
 
       // Read-only (no update handler or non-editable external milestone): click still opens the drawer, no dragging.
       if (!onUpdateMilestoneDate || !allowDrag) {
@@ -1333,7 +1365,14 @@ export default function GanttChart({
       const prevCursor = document.body.style.cursor;
       document.body.style.cursor = 'col-resize';
 
+      let rafId: number | null = null;
+      let lastFlush = 0;
+
       const cleanup = () => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', onUp);
         window.removeEventListener('keydown', onKeyDown, true);
@@ -1346,7 +1385,23 @@ export default function GanttChart({
         if (!ref) return;
         const delta = ev.clientX - ref.startX;
         if (Math.abs(delta) > 3) ref.didDrag = true;
-        setMilestoneDrag({ id: ref.id, delta });
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (lastFlush === 0 || now - lastFlush >= 16) {
+          lastFlush = now;
+          if (rafId !== null) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+          setMilestoneDrag({ id: ref.id, delta });
+        } else if (rafId === null) {
+          const pendingDelta = delta;
+          rafId = requestAnimationFrame(() => {
+            rafId = null;
+            lastFlush = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const active = milestoneDragRef.current;
+            if (active) setMilestoneDrag({ id: active.id, delta: pendingDelta });
+          });
+        }
       };
 
       const onKeyDown = (ev: KeyboardEvent) => {
@@ -1388,15 +1443,12 @@ export default function GanttChart({
       document.addEventListener('mouseup', onUp);
       window.addEventListener('keydown', onKeyDown, true);
     },
-    [dayWidth, onUpdateMilestoneDate, issuesByMilestone],
+    [dayWidth, onUpdateMilestoneDate],
   );
 
-  const handleMilestoneClick = useCallback(
-    (milestone: ClassifiedMilestone, isExternal = false) => {
-      openMilestonePanel(milestone, issuesByMilestone.get(milestone.id) || [], { isExternal });
-    },
-    [issuesByMilestone],
-  );
+  const handleMilestoneClick = useCallback((milestone: ClassifiedMilestone, isExternal = false) => {
+    openMilestonePanel(milestone, issuesByMilestoneRef.current.get(milestone.id) || [], { isExternal });
+  }, []);
 
   const handleMilestoneKeyReschedule = useCallback(
     (milestone: ClassifiedMilestone, deltaDays: number) => {
@@ -1972,12 +2024,19 @@ export default function GanttChart({
     const barKey = row.kind === 'issue' ? row.id : row.rowKey;
     const rowMilestoneDrag =
       milestoneDrag && row.milestones?.some((m) => m.id === milestoneDrag.id) ? milestoneDrag : null;
+    const hasDeps = row.kind === 'issue' && row.blocks.length + row.blockedBy.length > 0;
     return (
       <GanttRow
         key={row.rowKey}
         row={row}
-        allKnownTasks={knownTasksList}
-        taskByIdMap={taskByIdMap}
+        getAllKnownTasks={getKnownTasksList}
+        projectTasks={
+          row.kind === 'project' && row.projectId
+            ? (primaryTasksByProject.get(row.projectId) ?? EMPTY_TASKS)
+            : undefined
+        }
+        taskByIdMap={hasDeps ? taskByIdMap : undefined}
+        getTaskByIdMap={getTaskByIdMap}
         depth={row.depth}
         childCount={row.childCount}
         showTreeGutter={hasAnyExpandableRow}

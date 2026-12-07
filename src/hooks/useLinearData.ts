@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DebounceCancelled,
   type ProjectExternalLink,
@@ -392,6 +392,12 @@ export function useLinearData(
     }
   }, []);
 
+  const deferredSearch = useDeferredValue(filters.search);
+  const deferredFilters = useMemo(
+    () => (deferredSearch === filters.search ? filters : { ...filters, search: deferredSearch }),
+    [filters, deferredSearch],
+  );
+
   // Build unified tree rows + compatibility task lists
   const treeResult = useMemo(
     () =>
@@ -403,7 +409,7 @@ export function useLinearData(
         loadingProjectIds,
         expandedRowKeys,
         customOrder,
-        filters,
+        filters: deferredFilters,
         showExternal,
       }),
     [
@@ -414,7 +420,7 @@ export function useLinearData(
       loadingProjectIds,
       expandedRowKeys,
       customOrder,
-      filters,
+      deferredFilters,
       showExternal,
     ],
   );
@@ -465,14 +471,14 @@ export function useLinearData(
   );
 
   const orderedTasks = useMemo(() => applyCustomOrder(tasks, customOrder), [tasks, customOrder]);
-  const filteredTasks = useMemo(() => filterTasks(orderedTasks, filters), [orderedTasks, filters]);
+  const filteredTasks = useMemo(() => filterTasks(orderedTasks, deferredFilters), [orderedTasks, deferredFilters]);
   const orderedAllTasks = useMemo(
     () => mergeTasksWithExternalOrder(tasks, externalTasks, customOrder),
     [tasks, externalTasks, customOrder],
   );
   const visibleExternalTasks = useMemo(
-    () => filterExternalTasks(externalTasks, filteredTasks, filters, showExternal),
-    [externalTasks, filteredTasks, filters, showExternal],
+    () => filterExternalTasks(externalTasks, filteredTasks, deferredFilters, showExternal),
+    [externalTasks, filteredTasks, deferredFilters, showExternal],
   );
   const displayTasks = useMemo(() => {
     const visibleLocalIds = new Set(filteredTasks.map((t) => t.uuid));
@@ -506,7 +512,10 @@ export function useLinearData(
 
   const unfilteredTreeRows = useMemo(() => {
     const hasAnyFilter =
-      hasActiveRowFilters(filters) || !filters.showCompleted || Boolean(filters.dateFrom) || Boolean(filters.dateTo);
+      hasActiveRowFilters(deferredFilters) ||
+      !deferredFilters.showCompleted ||
+      Boolean(deferredFilters.dateFrom) ||
+      Boolean(deferredFilters.dateTo);
     if (!hasAnyFilter) return treeResult.rows;
     return buildWorkspaceTreeRows({
       activeScope,
@@ -527,7 +536,7 @@ export function useLinearData(
       showExternal,
     }).rows;
   }, [
-    filters,
+    deferredFilters,
     treeResult.rows,
     activeScope,
     initiativesById,
@@ -603,157 +612,129 @@ export function useLinearData(
     [],
   );
 
+  const orderedAllTasksRef = useRef(orderedAllTasks);
+  orderedAllTasksRef.current = orderedAllTasks;
+  const visibleUuidsRef = useRef(visibleUuids);
+  visibleUuidsRef.current = visibleUuids;
+  const treeRowsRef = useRef(treeResult.rows);
+  treeRowsRef.current = treeResult.rows;
+  const customOrderRef = useRef(customOrder);
+  customOrderRef.current = customOrder;
+
   // Reorder rows (supports issue hierarchy reorder AND sibling initiative/project reorder)
-  const reorderTask = useCallback(
-    (draggedIdOrRowKey: string, targetIdOrRowKey: string, placeAfter: boolean) => {
-      if (draggedIdOrRowKey === targetIdOrRowKey) return;
+  const reorderTask = useCallback((draggedIdOrRowKey: string, targetIdOrRowKey: string, placeAfter: boolean) => {
+    if (draggedIdOrRowKey === targetIdOrRowKey) return;
 
-      const visibleRows = treeResult.rows;
+    const visibleRows = treeRowsRef.current;
+    const currentOrderedAll = orderedAllTasksRef.current;
+    const currentVisibleUuids = visibleUuidsRef.current;
+    const currentCustomOrder = customOrderRef.current;
 
-      if (activeScopeRef.current.kind === 'project') {
-        const draggedRow = visibleRows.find((r) => r.rowKey === draggedIdOrRowKey || r.uuid === draggedIdOrRowKey);
-        const targetRow = visibleRows.find((r) => r.rowKey === targetIdOrRowKey || r.uuid === targetIdOrRowKey);
-        const draggedUuid = draggedRow?.uuid ?? draggedIdOrRowKey;
-        const targetUuid = targetRow?.uuid ?? targetIdOrRowKey;
-        if (draggedUuid === targetUuid) return;
+    if (activeScopeRef.current.kind === 'project') {
+      const draggedRow = visibleRows.find((r) => r.rowKey === draggedIdOrRowKey || r.uuid === draggedIdOrRowKey);
+      const targetRow = visibleRows.find((r) => r.rowKey === targetIdOrRowKey || r.uuid === targetIdOrRowKey);
+      const draggedUuid = draggedRow?.uuid ?? draggedIdOrRowKey;
+      const targetUuid = targetRow?.uuid ?? targetIdOrRowKey;
+      if (draggedUuid === targetUuid) return;
 
-        const draggedIssue = orderedAllTasks.find((t) => t.uuid === draggedUuid);
-        const targetIssue = orderedAllTasks.find((t) => t.uuid === targetUuid);
-        if (!draggedIssue || !targetIssue) return;
+      const draggedIssue = currentOrderedAll.find((t) => t.uuid === draggedUuid);
+      const targetIssue = currentOrderedAll.find((t) => t.uuid === targetUuid);
+      if (!draggedIssue || !targetIssue) return;
 
-        const order = reorderWithinHierarchy(orderedAllTasks, draggedUuid, targetUuid, placeAfter, visibleUuids);
-        if (!order) {
-          const projectKeyOf = (t: Task): string =>
-            t.isExternal ? t.projectId || t.projectName || '__external__' : t.projectId || '__local__';
-          if (projectKeyOf(draggedIssue) !== projectKeyOf(targetIssue)) {
-            toast('Issues can only be reordered within their project');
-          } else {
-            toast('Sub-issues can only be reordered within their parent');
-          }
-          return;
-        }
-        setCustomOrder(order);
-        const key = scopeOrderKey(activeScopeRef.current);
-        if (key) {
-          try {
-            localStorage.setItem(customOrderKey(key), JSON.stringify(order));
-          } catch {
-            // ignore storage errors
-          }
-        }
-        return;
-      }
-
-      // Generic sibling reorder for unified rows (projects, initiatives, or issues within same parent)
-      const findRowIdx = (idOrKey: string): number => {
-        const byKey = visibleRows.findIndex((r) => r.rowKey === idOrKey);
-        return byKey !== -1 ? byKey : visibleRows.findIndex((r) => r.uuid === idOrKey);
-      };
-      const draggedIdx = findRowIdx(draggedIdOrRowKey);
-      const targetIdx = findRowIdx(targetIdOrRowKey);
-      if (draggedIdx === -1 || targetIdx === -1) return;
-
-      const visualParentIdx = (idx: number): number => {
-        const d = visibleRows[idx].depth;
-        for (let j = idx - 1; j >= 0; j--) {
-          if (visibleRows[j].depth < d) return j;
-        }
-        return -1;
-      };
-
-      const draggedRow = visibleRows[draggedIdx];
-      const targetRow = visibleRows[targetIdx];
-
-      if (draggedRow.kind === 'issue') {
-        if (targetRow.kind !== 'issue') {
-          toast('Rows can only be reordered within the same level');
-          return;
-        }
-        const draggedProjPrefix = parentRowPrefix(draggedRow.rowKey);
-        const targetProjPrefix = parentRowPrefix(targetRow.rowKey);
-        if (draggedRow.projectId !== targetRow.projectId || draggedProjPrefix !== targetProjPrefix) {
+      const order = reorderWithinHierarchy(currentOrderedAll, draggedUuid, targetUuid, placeAfter, currentVisibleUuids);
+      if (!order) {
+        const projectKeyOf = (t: Task): string =>
+          t.isExternal ? t.projectId || t.projectName || '__external__' : t.projectId || '__local__';
+        if (projectKeyOf(draggedIssue) !== projectKeyOf(targetIssue)) {
           toast('Issues can only be reordered within their project');
-          return;
-        }
-
-        let anchorIdx = targetIdx;
-        while (anchorIdx !== -1 && visibleRows[anchorIdx].depth > draggedRow.depth) {
-          anchorIdx = visualParentIdx(anchorIdx);
-        }
-        if (
-          anchorIdx === -1 ||
-          anchorIdx === draggedIdx ||
-          visibleRows[anchorIdx].kind !== 'issue' ||
-          visibleRows[anchorIdx].depth !== draggedRow.depth ||
-          visualParentIdx(anchorIdx) !== visualParentIdx(draggedIdx)
-        ) {
+        } else {
           toast('Sub-issues can only be reordered within their parent');
-          return;
-        }
-
-        const pid = draggedRow.projectId;
-        const loaded = pid ? tasksByProjectIdRef.current.get(pid) : undefined;
-        if (!loaded) return;
-
-        const orderedProjTasks = applyCustomOrder(loaded.tasks, customOrder);
-        const visibleProjIssueUuids = new Set(
-          visibleRows
-            .filter((r) => r.kind === 'issue' && parentRowPrefix(r.rowKey) === draggedProjPrefix)
-            .map((r) => r.uuid),
-        );
-        const projOrder = reorderWithinHierarchy(
-          orderedProjTasks,
-          draggedRow.uuid,
-          visibleRows[anchorIdx].uuid,
-          placeAfter,
-          visibleProjIssueUuids,
-        );
-        if (!projOrder) {
-          toast('Sub-issues can only be reordered within their parent');
-          return;
-        }
-
-        const projUuidSet = new Set(loaded.tasks.map((t) => t.uuid));
-        const finalOrder = spliceSiblingsIntoCustomOrder(customOrder, projOrder, projUuidSet);
-        setCustomOrder(finalOrder);
-        const key = scopeOrderKey(activeScopeRef.current);
-        if (key) {
-          try {
-            localStorage.setItem(customOrderKey(key), JSON.stringify(finalOrder));
-          } catch {
-            // ignore storage errors
-          }
         }
         return;
       }
+      setCustomOrder(order);
+      const key = scopeOrderKey(activeScopeRef.current);
+      if (key) {
+        try {
+          localStorage.setItem(customOrderKey(key), JSON.stringify(order));
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return;
+    }
 
-      // Initiative or Project row reorder within the same visual parent & depth
-      if (
-        targetRow.kind === 'issue' ||
-        targetRow.depth !== draggedRow.depth ||
-        visualParentIdx(targetIdx) !== visualParentIdx(draggedIdx)
-      ) {
+    // Generic sibling reorder for unified rows (projects, initiatives, or issues within same parent)
+    const findRowIdx = (idOrKey: string): number => {
+      const byKey = visibleRows.findIndex((r) => r.rowKey === idOrKey);
+      return byKey !== -1 ? byKey : visibleRows.findIndex((r) => r.uuid === idOrKey);
+    };
+    const draggedIdx = findRowIdx(draggedIdOrRowKey);
+    const targetIdx = findRowIdx(targetIdOrRowKey);
+    if (draggedIdx === -1 || targetIdx === -1) return;
+
+    const visualParentIdx = (idx: number): number => {
+      const d = visibleRows[idx].depth;
+      for (let j = idx - 1; j >= 0; j--) {
+        if (visibleRows[j].depth < d) return j;
+      }
+      return -1;
+    };
+
+    const draggedRow = visibleRows[draggedIdx];
+    const targetRow = visibleRows[targetIdx];
+
+    if (draggedRow.kind === 'issue') {
+      if (targetRow.kind !== 'issue') {
         toast('Rows can only be reordered within the same level');
         return;
       }
-
-      const draggedParentIdx = visualParentIdx(draggedIdx);
-      const siblingUuids: string[] = [];
-      for (let i = 0; i < visibleRows.length; i++) {
-        const r = visibleRows[i];
-        if (r.kind !== 'issue' && r.depth === draggedRow.depth && visualParentIdx(i) === draggedParentIdx) {
-          if (!siblingUuids.includes(r.uuid)) siblingUuids.push(r.uuid);
-        }
+      const draggedProjPrefix = parentRowPrefix(draggedRow.rowKey);
+      const targetProjPrefix = parentRowPrefix(targetRow.rowKey);
+      if (draggedRow.projectId !== targetRow.projectId || draggedProjPrefix !== targetProjPrefix) {
+        toast('Issues can only be reordered within their project');
+        return;
       }
-      const siblingSet = new Set(siblingUuids);
-      const merged = [...new Set([...customOrder.filter((u) => siblingSet.has(u)), ...siblingUuids])];
-      const from = merged.indexOf(draggedRow.uuid);
-      if (from !== -1) merged.splice(from, 1);
-      const to = merged.indexOf(targetRow.uuid);
-      if (to === -1) return;
-      merged.splice(placeAfter ? to + 1 : to, 0, draggedRow.uuid);
 
-      const finalOrder = spliceSiblingsIntoCustomOrder(customOrder, merged, siblingSet);
+      let anchorIdx = targetIdx;
+      while (anchorIdx !== -1 && visibleRows[anchorIdx].depth > draggedRow.depth) {
+        anchorIdx = visualParentIdx(anchorIdx);
+      }
+      if (
+        anchorIdx === -1 ||
+        anchorIdx === draggedIdx ||
+        visibleRows[anchorIdx].kind !== 'issue' ||
+        visibleRows[anchorIdx].depth !== draggedRow.depth ||
+        visualParentIdx(anchorIdx) !== visualParentIdx(draggedIdx)
+      ) {
+        toast('Sub-issues can only be reordered within their parent');
+        return;
+      }
+
+      const pid = draggedRow.projectId;
+      const loaded = pid ? tasksByProjectIdRef.current.get(pid) : undefined;
+      if (!loaded) return;
+
+      const orderedProjTasks = applyCustomOrder(loaded.tasks, currentCustomOrder);
+      const visibleProjIssueUuids = new Set(
+        visibleRows
+          .filter((r) => r.kind === 'issue' && parentRowPrefix(r.rowKey) === draggedProjPrefix)
+          .map((r) => r.uuid),
+      );
+      const projOrder = reorderWithinHierarchy(
+        orderedProjTasks,
+        draggedRow.uuid,
+        visibleRows[anchorIdx].uuid,
+        placeAfter,
+        visibleProjIssueUuids,
+      );
+      if (!projOrder) {
+        toast('Sub-issues can only be reordered within their parent');
+        return;
+      }
+
+      const projUuidSet = new Set(loaded.tasks.map((t) => t.uuid));
+      const finalOrder = spliceSiblingsIntoCustomOrder(currentCustomOrder, projOrder, projUuidSet);
       setCustomOrder(finalOrder);
       const key = scopeOrderKey(activeScopeRef.current);
       if (key) {
@@ -763,9 +744,46 @@ export function useLinearData(
           // ignore storage errors
         }
       }
-    },
-    [orderedAllTasks, visibleUuids, treeResult.rows, customOrder],
-  );
+      return;
+    }
+
+    // Initiative or Project row reorder within the same visual parent & depth
+    if (
+      targetRow.kind === 'issue' ||
+      targetRow.depth !== draggedRow.depth ||
+      visualParentIdx(targetIdx) !== visualParentIdx(draggedIdx)
+    ) {
+      toast('Rows can only be reordered within the same level');
+      return;
+    }
+
+    const draggedParentIdx = visualParentIdx(draggedIdx);
+    const siblingUuids: string[] = [];
+    for (let i = 0; i < visibleRows.length; i++) {
+      const r = visibleRows[i];
+      if (r.kind !== 'issue' && r.depth === draggedRow.depth && visualParentIdx(i) === draggedParentIdx) {
+        if (!siblingUuids.includes(r.uuid)) siblingUuids.push(r.uuid);
+      }
+    }
+    const siblingSet = new Set(siblingUuids);
+    const merged = [...new Set([...currentCustomOrder.filter((u) => siblingSet.has(u)), ...siblingUuids])];
+    const from = merged.indexOf(draggedRow.uuid);
+    if (from !== -1) merged.splice(from, 1);
+    const to = merged.indexOf(targetRow.uuid);
+    if (to === -1) return;
+    merged.splice(placeAfter ? to + 1 : to, 0, draggedRow.uuid);
+
+    const finalOrder = spliceSiblingsIntoCustomOrder(currentCustomOrder, merged, siblingSet);
+    setCustomOrder(finalOrder);
+    const key = scopeOrderKey(activeScopeRef.current);
+    if (key) {
+      try {
+        localStorage.setItem(customOrderKey(key), JSON.stringify(finalOrder));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
 
   const pushUndoCommand = useCallback((command: UndoCommand) => {
     undoStackRef.current.push(command);

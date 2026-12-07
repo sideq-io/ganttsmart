@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { DayPicker } from 'react-day-picker';
 import AnchoredPopover from '@/components/AnchoredPopover';
 import InfoTooltip from '@/components/InfoTooltip';
+import LazyDayPicker from '@/components/LazyDayPicker';
 import { formatIsoDate } from '@/utils/date';
 
 interface Props {
@@ -107,6 +107,10 @@ export default function SingleDatePicker({
             aria-label={triggerLabel}
             title={tooltip ? undefined : triggerTitle}
             {...tipProps}
+            onMouseEnter={() => {
+              void import('react-day-picker');
+              tipProps.onMouseEnter();
+            }}
             onMouseDown={(e) => {
               tipMouseDown();
               e.stopPropagation();
@@ -146,7 +150,7 @@ export default function SingleDatePicker({
           data-popover-task={taskId}
           className="z-[200] bg-bg-card border border-border-secondary rounded-lg shadow-xl p-3 w-max max-w-[calc(100vw-16px)]"
         >
-          <DayPicker
+          <LazyDayPicker
             mode="single"
             required
             selected={selected}

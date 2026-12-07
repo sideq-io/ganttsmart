@@ -90,6 +90,8 @@ describe('export utilities', () => {
     } as unknown as HTMLElement;
 
     const target = {
+      scrollLeft: 42,
+      scrollTop: 18,
       get scrollWidth() {
         const isHidden =
           hiddenChildWithInlineDisplay.style.display === 'none' && hiddenChildWithClassDisplay.style.display === 'none';
@@ -104,6 +106,7 @@ describe('export utilities', () => {
         overflow: 'auto',
         overflowX: 'auto',
         width: '100%',
+        height: '100%',
         maxWidth: '100%',
       },
       hasAttribute: (_name: string) => false,
@@ -122,6 +125,9 @@ describe('export utilities', () => {
       // While inside toPng, hidden child displays should have been set to 'none'
       expect(hiddenChildWithInlineDisplay.style.display).toBe('none');
       expect(hiddenChildWithClassDisplay.style.display).toBe('none');
+      expect(target.style.height).toBe('auto');
+      expect(target.scrollLeft).toBe(0);
+      expect(target.scrollTop).toBe(0);
 
       // The captured dimensions reflect the reduced height/width with hidden elements excluded
       expect(options.height).toBe(560);
@@ -138,11 +144,14 @@ describe('export utilities', () => {
 
     await exportAsPng(target);
 
-    // Target overflow and width styles restored
+    // Target overflow, size, and scroll offsets restored
     expect(target.style.overflow).toBe('auto');
     expect(target.style.overflowX).toBe('auto');
     expect(target.style.width).toBe('100%');
+    expect(target.style.height).toBe('100%');
     expect(target.style.maxWidth).toBe('100%');
+    expect(target.scrollLeft).toBe(42);
+    expect(target.scrollTop).toBe(18);
 
     // Hidden children display styles restored to their exact originals
     expect(hiddenChildWithInlineDisplay.style.display).toBe('block');
