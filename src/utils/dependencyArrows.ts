@@ -113,6 +113,71 @@ export interface Point {
 
 export const round = (n: number) => Math.round(n * 10) / 10;
 
+/** Gap left between the bar's left edge and the arrowhead tip so `ring-2 ring-offset-1` (3px) never clips it. */
+export const ARROWHEAD_TIP_GAP = 3;
+const ARROWHEAD_LEN = 7;
+const ARROWHEAD_HALF_H = 3.5;
+
+function getLastXBeforeFinalH(prefix: string): number | null {
+  let x: number | null = null;
+  for (const cmd of prefix.trim().split(/\s(?=[MHVLQA])/)) {
+    const [op, ...args] = cmd.split(/\s+/);
+    if (op === 'M' || op === 'L' || op === 'H') {
+      x = Number(args[0]);
+    } else if (op === 'Q') {
+      const nums = args.join(' ').replace(/,/g, ' ').trim().split(/\s+/).map(Number);
+      x = nums[2];
+    } else if (op === 'A') {
+      x = Number(args[5]);
+    }
+  }
+  return x;
+}
+
+/**
+ * Trim the final horizontal entry segment so the stroke ends inside the explicit triangle
+ * arrowhead, and build the arrowhead `<path>` triangle whose tip sits `ARROWHEAD_TIP_GAP` short of `toX`.
+ */
+export function buildArrowGeometry(path: string, toX: number, toY: number): { stemPath: string; headPath: string } {
+  const tipX = round(toX - ARROWHEAD_TIP_GAP);
+  const baseX = round(tipX - ARROWHEAD_LEN);
+  const headPath = `M ${baseX} ${round(toY - ARROWHEAD_HALF_H)} L ${tipX} ${round(toY)} L ${baseX} ${round(toY + ARROWHEAD_HALF_H)} Z`;
+
+  const match = path.match(/^(.*\S)\s+H\s+(-?[\d.]+)$/);
+  if (!match) {
+    return { stemPath: path, headPath };
+  }
+  const prefix = match[1];
+  const prevX = getLastXBeforeFinalH(prefix);
+  const stemEndX = round(tipX - 4);
+  if (prevX !== null && stemEndX <= prevX + 0.1) {
+    return { stemPath: prefix, headPath };
+  }
+  return { stemPath: `${prefix} H ${stemEndX}`, headPath };
+}
+
+export function formatArrowTooltip(arrow: {
+  sourceId: string;
+  targetId: string;
+  violated: boolean;
+  conflictCount: number;
+  crossProject: boolean;
+  members: Array<{ sourceId: string; targetId: string }>;
+}): string {
+  const members = arrow.members.length > 0 ? arrow.members : [{ sourceId: arrow.sourceId, targetId: arrow.targetId }];
+  const crossSuffix = arrow.crossProject ? ' · Cross-project' : '';
+  if (members.length > 1) {
+    const conflictSuffix =
+      arrow.conflictCount > 0
+        ? ` (${arrow.conflictCount} ${arrow.conflictCount === 1 ? 'conflict' : 'conflicts'})`
+        : '';
+    return `${members.length} dependencies${conflictSuffix}${crossSuffix}: ${arrow.sourceId} → ${arrow.targetId}`;
+  }
+  const m = members[0];
+  const conflictSuffix = arrow.violated ? ' (conflict)' : '';
+  return `${m.sourceId} blocks ${m.targetId}${conflictSuffix}${crossSuffix}`;
+}
+
 /** Drop repeated points and the middle points of collinear runs */
 function simplifyWaypoints(points: Point[]): Point[] {
   const pts: Point[] = [points[0]];

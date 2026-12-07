@@ -1,5 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  buildArrowGeometry,
+  formatArrowTooltip,
   round,
   routeDependencyArrows,
   type DependencyArrowEdge,
@@ -26,61 +28,108 @@ interface Props {
   fixedColsWidth?: number;
   selectedArrow?: { sourceId: string; targetId: string } | null;
   onSelectArrow?: (sourceId: string, targetId: string) => void;
+  onRemoveArrow?: (sourceId: string, targetId: string) => void;
+  /** Optional controlled bar hover id (falls back to delegated hover tracking on containerRef) */
+  hoveredTaskId?: string | null;
+  /** Suppresses bar-hover arrow highlight while dragging a new dependency connection */
+  isConnecting?: boolean;
 }
 
 interface Arrow extends DependencyArrowEdge {
   violated: boolean;
+  conflictCount: number;
   crossProject: boolean;
+  members: Array<{ sourceId: string; targetId: string }>;
 }
 
 interface ArrowPathProps {
   arrow: RoutedDependencyArrow & Arrow;
   normalColor: string;
   isSelected: boolean;
-  hasSelection: boolean;
+  isHighlighted: boolean;
   onSelectArrow?: (sourceId: string, targetId: string) => void;
+  onRemoveArrow?: (sourceId: string, targetId: string) => void;
 }
 
-function ArrowPathItem({ arrow: a, normalColor, isSelected, hasSelection, onSelectArrow }: ArrowPathProps) {
+function ArrowPathItem({
+  arrow: a,
+  normalColor,
+  isSelected,
+  isHighlighted,
+  onSelectArrow,
+  onRemoveArrow,
+}: ArrowPathProps) {
   const color = a.violated ? '#f97316' : a.crossProject ? '#8b5cf6' : normalColor;
-  const markerId = a.violated ? 'dep-arrow-warn' : a.crossProject ? 'dep-arrow-cross' : 'dep-arrow';
 
   // Solid subtle stroke for normal dependencies; dashed for violated and cross-project
   const strokeDasharray = a.violated ? '8 4' : a.crossProject ? '4 3' : undefined;
+  const strokeWidth = isSelected
+    ? a.violated
+      ? 3
+      : 2.5
+    : isHighlighted
+      ? a.violated
+        ? 2.5
+        : 2
+      : a.violated
+        ? 2
+        : 1.5;
 
-  const strokeWidth = isSelected ? (a.violated ? 3 : 2.5) : a.violated ? 2 : 1.5;
-  const opacity = isSelected ? 1 : hasSelection ? 0.15 : a.violated ? 0.85 : 0.65;
+  const { stemPath, headPath } = buildArrowGeometry(a.path, a.toX, a.toY);
+  const tooltip = formatArrowTooltip(a);
 
   return (
     <g>
-      {/* Wider transparent hit-target path for easy click selection */}
+      <title>{tooltip}</title>
+      {/* Transparent hit-target path for pointer/keyboard selection; excluded from image export */}
       <path
-        d={a.path}
+        d={stemPath}
         fill="none"
         stroke="transparent"
-        strokeWidth={12}
-        className="pointer-events-auto cursor-pointer"
+        strokeWidth={8}
+        data-export-hide
+        role="button"
+        tabIndex={0}
+        aria-pressed={isSelected}
+        aria-label={`Dependency: ${tooltip}`}
+        className="dep-arrow-hit pointer-events-auto cursor-pointer outline-none"
         onClick={(e) => {
           e.stopPropagation();
           onSelectArrow?.(a.sourceId, a.targetId);
         }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            onSelectArrow?.(a.sourceId, a.targetId);
+          } else if ((e.key === 'Delete' || e.key === 'Backspace') && isSelected && onRemoveArrow) {
+            e.preventDefault();
+            e.stopPropagation();
+            onRemoveArrow(a.sourceId, a.targetId);
+          }
+        }}
         data-arrow-hit-target={`${a.sourceId}->${a.targetId}`}
-        aria-label={`Dependency: ${a.sourceId} blocks ${a.targetId}`}
       />
-      {/* Visual arrow path */}
+      {/* Visual arrow stem */}
       <path
-        d={a.path}
+        d={stemPath}
         fill="none"
         stroke={color}
         strokeWidth={strokeWidth}
         strokeDasharray={strokeDasharray}
-        opacity={opacity}
-        markerEnd={`url(#${markerId})`}
         data-arrow-source={a.sourceId}
         data-arrow-target={a.targetId}
         data-cross-project={a.crossProject ? 'true' : undefined}
         data-selected={isSelected ? 'true' : undefined}
-        className="pointer-events-none transition-[opacity,stroke-width] duration-150"
+        data-highlighted={isHighlighted ? 'true' : undefined}
+        className="pointer-events-none transition-[stroke-width] duration-150"
+      />
+      {/* Explicit triangle arrowhead */}
+      <path
+        d={headPath}
+        fill={color}
+        data-arrow-head={`${a.sourceId}->${a.targetId}`}
+        className="pointer-events-none"
       />
     </g>
   );
@@ -95,10 +144,14 @@ export default memo(function DependencyArrows({
   fixedColsWidth,
   selectedArrow,
   onSelectArrow,
+  onRemoveArrow,
+  hoveredTaskId,
+  isConnecting = false,
 }: Props) {
   const [arrows, setArrows] = useState<(RoutedDependencyArrow & Arrow)[]>([]);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [isLightTheme, setIsLightTheme] = useState(readIsLightTheme);
+  const [domHoveredTaskId, setDomHoveredTaskId] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
@@ -109,6 +162,36 @@ export default memo(function DependencyArrows({
     observer.observe(root, { attributes: true, attributeFilter: ['class'] });
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (hoveredTaskId !== undefined) return;
+    const container = containerRef.current;
+    if (!container) return;
+
+    const handleMouseOver = (e: MouseEvent) => {
+      const bar = (e.target as Element | null)?.closest?.('[data-task-bar]');
+      const id = bar?.getAttribute('data-task-bar') ?? null;
+      if (id !== null) {
+        setDomHoveredTaskId((prev) => (prev === id ? prev : id));
+      }
+    };
+
+    const handleMouseOut = (e: MouseEvent) => {
+      const targetBar = (e.target as Element | null)?.closest?.('[data-task-bar]');
+      if (!targetBar) return;
+      const relatedBar = (e.relatedTarget as Element | null)?.closest?.('[data-task-bar]');
+      if (relatedBar === targetBar) return;
+      const nextId = relatedBar?.getAttribute('data-task-bar') ?? null;
+      setDomHoveredTaskId((prev) => (prev === nextId ? prev : nextId));
+    };
+
+    container.addEventListener('mouseover', handleMouseOver);
+    container.addEventListener('mouseout', handleMouseOut);
+    return () => {
+      container.removeEventListener('mouseover', handleMouseOver);
+      container.removeEventListener('mouseout', handleMouseOut);
+    };
+  }, [containerRef, hoveredTaskId]);
 
   const normalColor = isLightTheme ? NORMAL_ARROW_COLOR_LIGHT : NORMAL_ARROW_COLOR_DARK;
 
@@ -133,7 +216,8 @@ export default memo(function DependencyArrows({
       if (!fromRect || !toRect) continue;
 
       // Violated when any dependency behind this arrow has the blocked task starting before its blocker is due
-      const violated = edge.members.some((m) => depViolations?.get(m.targetId)?.includes(m.sourceId));
+      const conflictCount = edge.members.filter((m) => depViolations?.get(m.targetId)?.includes(m.sourceId)).length;
+      const violated = conflictCount > 0;
 
       rawArrows.push({
         fromX: fromRect.right - containerRect.left,
@@ -143,7 +227,9 @@ export default memo(function DependencyArrows({
         sourceId: edge.sourceId,
         targetId: edge.targetId,
         violated,
+        conflictCount,
         crossProject: edge.crossProject,
+        members: edge.members,
       });
     }
 
@@ -178,18 +264,40 @@ export default memo(function DependencyArrows({
     };
   }, [computeArrows, containerRef]);
 
-  // Paint selected arrow last so it sits on top of non-selected arrows
-  const sortedArrows = useMemo(() => {
-    if (!selectedArrow) return arrows;
-    return [...arrows].sort((a, b) => {
-      const aSel = a.sourceId === selectedArrow.sourceId && a.targetId === selectedArrow.targetId;
-      const bSel = b.sourceId === selectedArrow.sourceId && b.targetId === selectedArrow.targetId;
-      return Number(aSel) - Number(bSel);
-    });
-  }, [arrows, selectedArrow]);
+  const effectiveHoveredTaskId = hoveredTaskId !== undefined ? hoveredTaskId : domHoveredTaskId;
+  const hasSelection = Boolean(selectedArrow);
+  const hasHoveredArrows =
+    !hasSelection &&
+    !isConnecting &&
+    Boolean(effectiveHoveredTaskId) &&
+    arrows.some((a) => a.sourceId === effectiveHoveredTaskId || a.targetId === effectiveHoveredTaskId);
+  const hasActiveFocus = hasSelection || hasHoveredArrows;
+
+  const isArrowFocused = useCallback(
+    (a: Arrow) => {
+      if (selectedArrow) {
+        return a.sourceId === selectedArrow.sourceId && a.targetId === selectedArrow.targetId;
+      }
+      if (hasHoveredArrows && effectiveHoveredTaskId) {
+        return a.sourceId === effectiveHoveredTaskId || a.targetId === effectiveHoveredTaskId;
+      }
+      return false;
+    },
+    [selectedArrow, hasHoveredArrows, effectiveHoveredTaskId],
+  );
+
+  const { backgroundArrows, foregroundArrows } = useMemo(() => {
+    const bg: (RoutedDependencyArrow & Arrow)[] = [];
+    const fg: (RoutedDependencyArrow & Arrow)[] = [];
+    for (const a of arrows) {
+      if (isArrowFocused(a)) fg.push(a);
+      else bg.push(a);
+    }
+    return { backgroundArrows: bg, foregroundArrows: fg };
+  }, [arrows, isArrowFocused]);
 
   // Deduplicate junctions so stacked translucent circles don't compound alpha
-  const uniqueJunctions = useMemo(() => {
+  const { backgroundJunctions, foregroundJunctions } = useMemo(() => {
     const map = new Map<
       string,
       {
@@ -211,24 +319,41 @@ export default memo(function DependencyArrows({
       }
     }
 
-    const list = Array.from(map.values());
-    if (!selectedArrow) return list;
-
-    // Paint selected junction last so it sits on top of non-selected junctions
-    return list.sort((a, b) => {
-      const aSel = a.participating.some(
-        (ar) => ar.sourceId === selectedArrow.sourceId && ar.targetId === selectedArrow.targetId,
-      );
-      const bSel = b.participating.some(
-        (ar) => ar.sourceId === selectedArrow.sourceId && ar.targetId === selectedArrow.targetId,
-      );
-      return Number(aSel) - Number(bSel);
-    });
-  }, [arrows, selectedArrow]);
+    const bg: typeof map extends Map<string, infer V> ? V[] : never = [];
+    const fg: typeof map extends Map<string, infer V> ? V[] : never = [];
+    for (const entry of map.values()) {
+      if (entry.participating.some((a) => isArrowFocused(a))) fg.push(entry);
+      else bg.push(entry);
+    }
+    return { backgroundJunctions: bg, foregroundJunctions: fg };
+  }, [arrows, isArrowFocused]);
 
   if (arrows.length === 0) return null;
 
-  const hasSelection = Boolean(selectedArrow);
+  const renderJunctionCircle = (
+    junction: { x: number; y: number; participating: (RoutedDependencyArrow & Arrow)[] },
+    focused: boolean,
+  ) => {
+    const relevant = focused ? junction.participating.filter((a) => isArrowFocused(a)) : junction.participating;
+    const hasViolated = relevant.some((a) => a.violated);
+    const hasCross = relevant.some((a) => a.crossProject);
+    const color = hasViolated ? '#f97316' : hasCross ? '#8b5cf6' : normalColor;
+    const r = focused ? 3.5 : 2.75;
+    const cx = round(junction.x);
+    const cy = round(junction.y);
+
+    return (
+      <circle
+        key={`${cx}|${cy}`}
+        data-arrow-junction
+        cx={cx}
+        cy={cy}
+        r={r}
+        fill={color}
+        className="pointer-events-none transition-[r] duration-150"
+      />
+    );
+  };
 
   return (
     // z-[1] keeps arrows under the task bars (z-[2]) while still painting over the
@@ -239,105 +364,40 @@ export default memo(function DependencyArrows({
       height={size.height}
       style={{ overflow: 'visible' }}
     >
-      {/* markerUnits="userSpaceOnUse" keeps every head 8px long regardless of stroke
-          width, so it always fits inside the arrow's final approach (ARROW_STUB) */}
-      <defs>
-        <marker
-          id="dep-arrow"
-          markerUnits="userSpaceOnUse"
-          markerWidth="8"
-          markerHeight="6"
-          refX="7"
-          refY="3"
-          orient="auto"
-        >
-          <polygon points="0 0, 8 3, 0 6" fill={normalColor} opacity="0.85" />
-        </marker>
-        <marker
-          id="dep-arrow-warn"
-          markerUnits="userSpaceOnUse"
-          markerWidth="8"
-          markerHeight="6"
-          refX="7"
-          refY="3"
-          orient="auto"
-        >
-          <polygon points="0 0, 8 3, 0 6" fill="#f97316" opacity="0.9" />
-        </marker>
-        <marker
-          id="dep-arrow-cross"
-          markerUnits="userSpaceOnUse"
-          markerWidth="8"
-          markerHeight="6"
-          refX="7"
-          refY="3"
-          orient="auto"
-        >
-          <polygon points="0 0, 8 3, 0 6" fill="#8b5cf6" opacity="0.85" />
-        </marker>
-      </defs>
-      {sortedArrows.map((a) => {
-        const isSelected = selectedArrow?.sourceId === a.sourceId && selectedArrow?.targetId === a.targetId;
+      {/* Non-focused arrows and their junctions share a single group opacity so shared trunks never double-darken */}
+      {backgroundArrows.length > 0 && (
+        <g data-arrow-group="background" opacity={hasActiveFocus ? 0.15 : 0.72}>
+          {backgroundArrows.map((a) => (
+            <ArrowPathItem
+              key={`${a.sourceId}->${a.targetId}`}
+              arrow={a}
+              normalColor={normalColor}
+              isSelected={false}
+              isHighlighted={false}
+              onSelectArrow={onSelectArrow}
+              onRemoveArrow={onRemoveArrow}
+            />
+          ))}
+          {backgroundJunctions.map((j) => renderJunctionCircle(j, false))}
+        </g>
+      )}
+      {foregroundArrows.map((a) => {
+        const isSelected = Boolean(
+          selectedArrow && selectedArrow.sourceId === a.sourceId && selectedArrow.targetId === a.targetId,
+        );
         return (
           <ArrowPathItem
             key={`${a.sourceId}->${a.targetId}`}
             arrow={a}
             normalColor={normalColor}
             isSelected={isSelected}
-            hasSelection={hasSelection}
+            isHighlighted={!isSelected}
             onSelectArrow={onSelectArrow}
+            onRemoveArrow={onRemoveArrow}
           />
         );
       })}
-      {uniqueJunctions.map((junction) => {
-        const isSelected = Boolean(
-          selectedArrow &&
-          junction.participating.some(
-            (a) => a.sourceId === selectedArrow.sourceId && a.targetId === selectedArrow.targetId,
-          ),
-        );
-
-        let color: string;
-        let opacity: number;
-        let r: number;
-
-        if (isSelected) {
-          const selArrow = junction.participating.find(
-            (a) => a.sourceId === selectedArrow!.sourceId && a.targetId === selectedArrow!.targetId,
-          )!;
-          color = selArrow.violated ? '#f97316' : selArrow.crossProject ? '#8b5cf6' : normalColor;
-          opacity = 1;
-          r = 3.5;
-        } else if (hasSelection) {
-          const hasViolated = junction.participating.some((a) => a.violated);
-          const hasCross = junction.participating.some((a) => a.crossProject);
-          color = hasViolated ? '#f97316' : hasCross ? '#8b5cf6' : normalColor;
-          opacity = 0.15;
-          r = 2.75;
-        } else {
-          const hasViolated = junction.participating.some((a) => a.violated);
-          const hasCross = junction.participating.some((a) => a.crossProject);
-          color = hasViolated ? '#f97316' : hasCross ? '#8b5cf6' : normalColor;
-          opacity = hasViolated ? 0.85 : 0.65;
-          r = 2.75;
-        }
-
-        const cx = round(junction.x);
-        const cy = round(junction.y);
-
-        return (
-          <circle
-            key={`${cx}|${cy}`}
-            data-arrow-junction
-            cx={cx}
-            cy={cy}
-            r={r}
-            fill={color}
-            opacity={opacity}
-            className="pointer-events-none transition-[opacity,r] duration-150"
-          />
-        );
-      })}
+      {foregroundJunctions.map((j) => renderJunctionCircle(j, true))}
     </svg>
   );
 });

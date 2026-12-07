@@ -596,7 +596,7 @@ test.describe('GanttSmart GCP app', () => {
 
     // DetailPanel excludes dependencies to ignored duplicate issues and excludes duplicate sub-issues
     await page.locator('[data-task-bar="ENG-101"]').click();
-    await expect(page.getByText('Blocks ENG-102')).toBeVisible();
+    await expect(page.getByText('Blocks ENG-102', { exact: true })).toBeVisible();
     await expect(page.getByText('Blocks ENG-103')).toHaveCount(0);
     await expect(page.getByText('1/2 (50%)')).toBeVisible();
     await page.keyboard.press('Escape');
@@ -1083,9 +1083,12 @@ test.describe('GanttSmart GCP app', () => {
     await expect(doneBar).toContainText('✓ Done');
 
     // Dependency arrow renders between completed blocker ENG-100 and active ENG-101 with neutral dark-theme stroke
-    const arrow = exportTarget.locator('svg path[marker-end="url(#dep-arrow)"]');
+    const arrow = exportTarget.locator('svg path[data-arrow-source="ENG-100"][data-arrow-target="ENG-101"]');
+    const arrowHead = exportTarget.locator('svg path[data-arrow-head="ENG-100->ENG-101"]');
     await expect(arrow).toHaveCount(1);
+    await expect(arrowHead).toHaveCount(1);
     await expect(arrow).toHaveAttribute('stroke', '#e4e4e7');
+    await expect(arrowHead).toHaveAttribute('fill', '#e4e4e7');
 
     // Legend pop-up opens from Header in /app (and is no longer in FilterBar)
     const appHeader = page.locator('header');
@@ -1115,20 +1118,21 @@ test.describe('GanttSmart GCP app', () => {
     expect(arrowLayers.bar).not.toBeNull();
     expect(arrowLayers.svg!).toBeLessThan(arrowLayers.bar!);
 
-    // ...and re-measured when zooming moves the bars, so it keeps landing on its target
+    // ...and re-measured when zooming moves the bars, so its arrowhead keeps landing 3px clear of its target
     const arrowEndsOnTarget = async () => {
       const d = await arrow.getAttribute('d');
-      const endX = Number(d!.trim().split(/\s+/).at(-1));
+      const headD = await arrowHead.getAttribute('d');
+      const tipX = Number(headD!.match(/-?[\d.]+/g)![2]);
       const barBox = (await page.locator('[data-task-bar="ENG-101"]').boundingBox())!;
       const innerBox = (await exportTarget.locator('> div').boundingBox())!;
-      return { endX, barLeft: barBox.x - innerBox.x, d };
+      return { tipX, barLeft: barBox.x - innerBox.x, d };
     };
     const beforeZoom = await arrowEndsOnTarget();
-    expect(beforeZoom.endX).toBeCloseTo(beforeZoom.barLeft, 0);
+    expect(beforeZoom.tipX).toBeCloseTo(beforeZoom.barLeft - 3, 0);
     await page.keyboard.press('+');
     await expect.poll(async () => (await arrow.getAttribute('d')) !== beforeZoom.d, { timeout: 5000 }).toBe(true);
     const afterZoom = await arrowEndsOnTarget();
-    expect(afterZoom.endX).toBeCloseTo(afterZoom.barLeft, 0);
+    expect(afterZoom.tipX).toBeCloseTo(afterZoom.barLeft - 3, 0);
     await page.keyboard.press('-');
     await expect(arrow).toBeVisible();
 
@@ -1242,7 +1246,7 @@ test.describe('GanttSmart GCP app', () => {
     // Arrows still render with no grouping control left to suppress them
     await expect(exportTarget.locator('table')).toHaveCount(1);
     await expect(exportTarget.locator('tbody tr[data-task-id]')).toHaveCount(3);
-    await expect(exportTarget.locator('svg path[marker-end="url(#dep-arrow)"]')).toHaveCount(1);
+    await expect(exportTarget.locator('svg path[data-arrow-source]')).toHaveCount(1);
 
     expect(errors).toEqual([]);
   });

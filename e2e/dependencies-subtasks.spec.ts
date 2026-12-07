@@ -430,9 +430,10 @@ test.describe('GanttSmart GCP app', () => {
     const crossArrow = page.locator('svg path[data-arrow-source="CTRL-42"][data-arrow-target="COMM-101"]');
     await expect(crossArrow).toHaveCount(1);
     await expect(crossArrow).toHaveAttribute('data-cross-project', 'true');
-    // Violated cross-project arrows keep their own color and marker, and route with rounded elbows
+    // Violated cross-project arrows keep their own color and explicit arrowhead, and route with rounded elbows
     await expect(crossArrow).toHaveAttribute('stroke', '#f97316');
-    await expect(crossArrow).toHaveAttribute('marker-end', 'url(#dep-arrow-warn)');
+    await expect(crossArrow).not.toHaveAttribute('marker-end');
+    await expect(page.locator('svg path[data-arrow-head="CTRL-42->COMM-101"]')).toHaveAttribute('fill', '#f97316');
     await expect(crossArrow).toHaveAttribute('d', /^M[-\d\s.HVQA,]+$/);
 
     // Collapsing a project group hides its rows and rolls the cross-project arrow onto the project summary bar
@@ -495,7 +496,7 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.getByText('PLC cabinet wiring')).toHaveCount(0);
 
     // 5. Cross-project toggle hides external rows and restores single-project flat table + top Milestones row
-    const crossProjectToggle = page.getByRole('button', { name: /Cross-project/ });
+    const crossProjectToggle = page.getByTestId('filter-bar').getByRole('button', { name: /Cross-project/ });
     await crossProjectToggle.click();
     await expect(page.locator('tr[data-task-id="CTRL-42"]')).toHaveCount(0);
     await expect(page.locator('tr[data-project-group]')).toHaveCount(0);
@@ -640,18 +641,20 @@ test.describe('GanttSmart GCP app', () => {
     await expect(allArrows).toHaveCount(1);
     await expect(arrow('ENG-201', 'ENG-210')).toHaveCount(0);
 
-    // The rolled-up arrow leaves the parent bar's right edge and enters the target bar's left edge
+    // The rolled-up arrow leaves the parent bar's right edge and its arrowhead tip stops 3px short of the target bar's left edge
     const chartBox = (await page.getByTestId('gantt-chart-body').boundingBox())!;
     const parentBox = (await page.locator('[data-task-bar="ENG-200"]').boundingBox())!;
     const targetBox = (await page.locator('[data-task-bar="ENG-210"]').boundingBox())!;
-    // Paths are `M x y` then H/V segments, so the last two numbers are the final vertical and the target x
     const coords = (await arrow('ENG-200', 'ENG-210').getAttribute('d'))!.match(/-?[\d.]+/g)!.map(Number);
     const [startX, startY] = coords;
-    const endX = coords[coords.length - 1];
-    const endY = coords.length > 3 ? coords[coords.length - 2] : startY;
+    const headCoords = (await page.locator('svg path[data-arrow-head="ENG-200->ENG-210"]').getAttribute('d'))!
+      .match(/-?[\d.]+/g)!
+      .map(Number);
+    const headTipX = headCoords[2];
+    const endY = headCoords[3];
     expect(startX).toBeCloseTo(parentBox.x + parentBox.width - chartBox.x, 0);
     expect(startY).toBeCloseTo(parentBox.y + parentBox.height / 2 - chartBox.y, 0);
-    expect(endX).toBeCloseTo(targetBox.x - chartBox.x, 0);
+    expect(headTipX).toBeCloseTo(targetBox.x - chartBox.x - 3, 0);
     expect(endY).toBeCloseTo(targetBox.y + targetBox.height / 2 - chartBox.y, 0);
 
     // Expanding ENG-200 restores the individual arrows
@@ -892,9 +895,14 @@ test.describe('GanttSmart GCP app', () => {
     await expect(page.locator('[data-task-id="DOT-1"] [data-connect-dot="blockedBy"]')).toHaveCount(1);
     await expect(page.locator('[data-task-id="DOT-1"] [data-connect-dot="blocks"]')).toHaveCount(1);
 
-    // Existing dependencies keep the relevant dot partially visible at rest (opacity-55)
-    await expect(page.locator('[data-task-id="DOT-1"] [data-connect-dot="blocks"]')).toHaveClass(/opacity-55/);
-    await expect(page.locator('[data-task-id="DOT-2"] [data-connect-dot="blockedBy"]')).toHaveClass(/opacity-55/);
+    // Connector dots stay hidden at rest even when dependencies exist, and reveal on row hover
+    const dot1Blocks = page.locator('[data-task-id="DOT-1"] [data-connect-dot="blocks"]');
+    const dot2BlockedBy = page.locator('[data-task-id="DOT-2"] [data-connect-dot="blockedBy"]');
+    await expect(dot1Blocks).toHaveClass(/opacity-0/);
+    await expect(dot2BlockedBy).toHaveClass(/opacity-0/);
+    await expect(dot1Blocks).toHaveCSS('opacity', '0');
+    await page.locator('tr[data-task-id="DOT-1"]').hover();
+    await expect(dot1Blocks).toHaveCSS('opacity', '1');
 
     const dragDotToBar = async (dotSelector: string, barSelector: string) => {
       const dotBox = (await page.locator(dotSelector).boundingBox())!;

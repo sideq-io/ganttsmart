@@ -37,4 +37,9 @@ describe('Legend', () => {
     expect(html).toContain('Schedule conflict');
     expect(html).toContain('Cross-project');
   });
+
+  it('aligns dependency dasharrays (8 4 and 4 3) with DependencyArrows', () => {
+    expect(html).toContain('stroke-dasharray="8 4"');
+    expect(html).toContain('stroke-dasharray="4 3"');
+  });
 });

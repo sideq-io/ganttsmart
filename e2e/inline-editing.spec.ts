@@ -2305,7 +2305,10 @@ test.describe('GanttSmart GCP app', () => {
       await page.keyboard.press('Escape');
       await expect(menu).toHaveCount(0);
     }
-    await page.getByRole('button', { name: /Cross-project/ }).click();
+    await page
+      .getByTestId('filter-bar')
+      .getByRole('button', { name: /Cross-project/ })
+      .click();
     await expect(page.locator('tr[data-task-id="CTRL-42"]')).toHaveCount(0);
 
     await comm102BlockedByBtn.click();

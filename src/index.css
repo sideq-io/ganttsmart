@@ -294,6 +294,16 @@ tr:focus-visible {
   background-color: color-mix(in srgb, var(--color-accent) 8%, var(--color-bg-primary));
 }
 
+/* Dependency arrow hit-target stroke width: tight on mouse/desktop, generous on coarse touch pointers */
+.dep-arrow-hit {
+  stroke-width: 8px;
+}
+@media (pointer: coarse) {
+  .dep-arrow-hit {
+    stroke-width: 22px;
+  }
+}
+
 /* Print styles */
 @media print {
   body {

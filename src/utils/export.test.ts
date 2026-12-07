@@ -252,4 +252,75 @@ describe('export utilities', () => {
     expect(mockPdfAddImage).toHaveBeenCalledWith('data:image/png;base64,mockpngdata', 'PNG', 0, 0, 400, 300);
     expect(mockPdfSave).toHaveBeenCalledWith(expect.stringMatching(/^gantt-\d{4}-\d{2}-\d{2}\.pdf$/));
   });
+
+  it('scales thin SVG strokes by 1 / pixelRatio when pixelRatio < 1 and restores them afterward', async () => {
+    const makeStrokeEl = (width: string, exportHide = false) => {
+      let strokeWidth: string | null = width;
+      return {
+        hasAttribute: (name: string) => name === 'data-export-hide' && exportHide,
+        getAttribute: (name: string) => (name === 'stroke-width' ? strokeWidth : null),
+        setAttribute: (name: string, val: string) => {
+          if (name === 'stroke-width') strokeWidth = val;
+        },
+        removeAttribute: (name: string) => {
+          if (name === 'stroke-width') strokeWidth = null;
+        },
+      } as unknown as Element;
+    };
+
+    const thinNormal = makeStrokeEl('1.5');
+    const thinViolated = makeStrokeEl('2');
+    const thickStroke = makeStrokeEl('8');
+    const hiddenHitTarget = makeStrokeEl('3', true);
+
+    const wideTarget = {
+      scrollWidth: 20_478,
+      scrollHeight: 506,
+      style: { overflow: 'auto', overflowX: 'auto', width: '100%', maxWidth: '100%' },
+      hasAttribute: () => false,
+      querySelectorAll: (selector: string) => {
+        if (selector === 'svg [stroke-width]') return [thinNormal, thinViolated, thickStroke, hiddenHitTarget];
+        return [];
+      },
+    } as unknown as HTMLElement;
+
+    const expectedRatio = 16_384 / 20_478;
+    const expectedScale = 1 / expectedRatio;
+
+    mockToPng.mockImplementationOnce(async () => {
+      expect(Number(thinNormal.getAttribute('stroke-width'))).toBeCloseTo(1.5 * expectedScale, 1);
+      expect(Number(thinViolated.getAttribute('stroke-width'))).toBeCloseTo(2 * expectedScale, 1);
+      // Thick strokes (> 4) and data-export-hide elements are left untouched
+      expect(thickStroke.getAttribute('stroke-width')).toBe('8');
+      expect(hiddenHitTarget.getAttribute('stroke-width')).toBe('3');
+      return 'data:image/png;base64,wide';
+    });
+
+    await exportAsPng(wideTarget);
+
+    // Originals restored after export
+    expect(thinNormal.getAttribute('stroke-width')).toBe('1.5');
+    expect(thinViolated.getAttribute('stroke-width')).toBe('2');
+  });
+
+  it('does not scale thin SVG strokes when pixelRatio >= 1', async () => {
+    const thinEl = {
+      hasAttribute: () => false,
+      getAttribute: (name: string) => (name === 'stroke-width' ? '1.5' : null),
+      setAttribute: vi.fn(),
+      removeAttribute: vi.fn(),
+    } as unknown as Element;
+
+    const normalTarget = {
+      scrollWidth: 1000,
+      scrollHeight: 500,
+      style: { overflow: 'auto', overflowX: 'auto', width: '100%', maxWidth: '100%' },
+      hasAttribute: () => false,
+      querySelectorAll: (selector: string) => (selector === 'svg [stroke-width]' ? [thinEl] : []),
+    } as unknown as HTMLElement;
+
+    mockToPng.mockResolvedValueOnce('data:image/png;base64,normal');
+    await exportAsPng(normalTarget);
+    expect((thinEl as unknown as { setAttribute: ReturnType<typeof vi.fn> }).setAttribute).not.toHaveBeenCalled();
+  });
 });

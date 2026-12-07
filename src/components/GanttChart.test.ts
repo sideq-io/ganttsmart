@@ -1651,3 +1651,204 @@ describe('GanttChart unified tree, unscheduled parity, and quarter scale (IT-187
     expect(scheduleBtnMatch![0]).toContain('disabled=""');
   });
 });
+
+describe('GanttChart arrow deletion and connection-drag preview (IT-195)', () => {
+  it('deletes selected arrow on Delete/Backspace (ignoring inputs) and snaps/tints connection-drag preview without clobbering ring-2 ring-accent', async () => {
+    const prevActEnv = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    const prevResizeObserver = globalThis.ResizeObserver;
+    const prevElementFromPoint = document.elementFromPoint;
+
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = vi.fn();
+    globalThis.ResizeObserver = class {
+      observe = vi.fn();
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    } as unknown as typeof ResizeObserver;
+
+    const taskA = makeTask({
+      id: 'ENG-1',
+      uuid: 'u-1',
+      title: 'Blocker A',
+      startDate: '2026-05-01',
+      due: '2026-05-04',
+      blocks: ['ENG-2'],
+      blockedBy: [],
+    });
+    const taskB = makeTask({
+      id: 'ENG-2',
+      uuid: 'u-2',
+      title: 'Target B',
+      startDate: '2026-05-06',
+      due: '2026-05-09',
+      blocks: [],
+      blockedBy: ['ENG-1'],
+    });
+    const taskC = makeTask({
+      id: 'ENG-3',
+      uuid: 'u-3',
+      title: 'Task C',
+      startDate: '2026-05-11',
+      due: '2026-05-14',
+      blocks: [],
+      blockedBy: [],
+    });
+
+    const onRemoveRelation = vi.fn().mockResolvedValue(undefined);
+    const onCreateRelation = vi.fn().mockResolvedValue(undefined);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    const rectFor = (left: number, right: number, top: number, bottom: number) =>
+      ({
+        left,
+        right,
+        top,
+        bottom,
+        width: right - left,
+        height: bottom - top,
+        x: left,
+        y: top,
+        toJSON: () => {},
+      }) as DOMRect;
+
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            GanttChart,
+            withRows({
+              tasks: [taskA, taskB, taskC],
+              allKnownTasks: [taskA, taskB, taskC],
+              unscheduledTasks: [],
+              milestones: [],
+              loading: false,
+              error: '',
+              dayWidth: 20,
+              onRemoveRelation,
+              onCreateRelation,
+            }),
+          ),
+        );
+      });
+
+      const body = host.querySelector('[data-testid="gantt-chart-body"]') as HTMLDivElement;
+      const barA = host.querySelector('[data-task-bar="ENG-1"]') as HTMLDivElement;
+      const barB = host.querySelector('[data-task-bar="ENG-2"]') as HTMLDivElement;
+      const barC = host.querySelector('[data-task-bar="ENG-3"]') as HTMLDivElement;
+
+      body.getBoundingClientRect = () => rectFor(0, 1200, 0, 400);
+      barA.getBoundingClientRect = () => rectFor(300, 380, 100, 124);
+      barB.getBoundingClientRect = () => rectFor(440, 520, 144, 168);
+      barC.getBoundingClientRect = () => rectFor(600, 680, 188, 212);
+
+      // Re-trigger arrow measurement after stubbing DOM rects
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'));
+      });
+
+      const hitTarget = host.querySelector('path[data-arrow-hit-target="ENG-1->ENG-2"]') as SVGPathElement | null;
+      expect(hitTarget).not.toBeNull();
+
+      // 1. Select ENG-1 -> ENG-2 arrow
+      await act(async () => {
+        hitTarget!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(barA.className).toContain('ring-2');
+      expect(barA.className).toContain('ring-accent');
+
+      // 2. Drag connection dot from ENG-2 ("blocks") over ENG-1 (creates cycle ENG-2 -> ENG-1) and verify red tint + snapping,
+      // then move to ENG-3 (valid) and empty space, verifying barA keeps its React-managed ring-2 ring-accent!
+      const dotBBlocks = host.querySelector('[data-task-id="ENG-2"] [data-connect-dot="blocks"]') as HTMLElement;
+      expect(dotBBlocks).not.toBeNull();
+
+      let hoveredEl: Element | null = null;
+      document.elementFromPoint = () => hoveredEl;
+
+      await act(async () => {
+        dotBBlocks.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 524, clientY: 156 }));
+      });
+
+      // Move over barA -> cycle (red) + snapped endpoint to barA.left (300)
+      hoveredEl = barA;
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 340, clientY: 112 }));
+      });
+
+      const previewPath = host.querySelector('svg.z-\\[4\\] path:first-of-type') as SVGPathElement;
+      const previewHead = host.querySelector('svg.z-\\[4\\] path:last-of-type') as SVGPathElement;
+      expect(previewPath.getAttribute('data-connect-cycle')).toBe('true');
+      expect(previewPath.style.stroke).toBe('var(--color-urgent)');
+      expect(previewHead.style.fill).toBe('var(--color-urgent)');
+      expect(barA.getAttribute('data-connect-cycle')).toBe('true');
+      expect(barA.className).toContain('ring-urgent');
+
+      // Head tip snapped 3px short of barA left edge (300 - 3 = 297), centered at barA y (112)
+      const headCoords = previewHead
+        .getAttribute('d')!
+        .match(/-?[\d.]+/g)!
+        .map(Number);
+      expect(headCoords[2]).toBe(297);
+      expect(headCoords[3]).toBe(112);
+
+      // Move over barC -> valid (accent) + snapped endpoint to barC.left (600) + barA keeps ring-2 ring-accent!
+      hoveredEl = barC;
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 640, clientY: 200 }));
+      });
+      expect(previewPath.getAttribute('data-connect-cycle')).toBeNull();
+      expect(previewPath.style.stroke).toBe('var(--color-accent)');
+      expect(barA.className).toContain('ring-2');
+      expect(barA.className).toContain('ring-accent');
+      expect(barC.className).toContain('ring-2');
+      expect(barC.className).toContain('ring-accent');
+      const headCoordsC = previewHead
+        .getAttribute('d')!
+        .match(/-?[\d.]+/g)!
+        .map(Number);
+      expect(headCoordsC[2]).toBe(597);
+      expect(headCoordsC[3]).toBe(200);
+
+      // Cancel drag with Escape -> capture listener stops propagation so selectedArrow and barA's ring-2 ring-accent stay intact!
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(barA.className).toContain('ring-2');
+      expect(barA.className).toContain('ring-accent');
+      expect(host.querySelector('path[data-arrow-source="ENG-1"][data-selected="true"]')).not.toBeNull();
+
+      // 3. Delete/Backspace inside an <input> does NOT remove the selected arrow
+      const input = document.createElement('input');
+      host.appendChild(input);
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+      });
+      expect(onRemoveRelation).not.toHaveBeenCalled();
+
+      // 4. Pressing Delete on window removes the selected arrow via onRemoveRelation
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+      });
+      expect(onRemoveRelation).toHaveBeenCalledTimes(1);
+      expect(onRemoveRelation).toHaveBeenCalledWith('ENG-1', 'ENG-2');
+    } finally {
+      document.elementFromPoint = prevElementFromPoint;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+      globalThis.ResizeObserver = prevResizeObserver;
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+    }
+  });
+});

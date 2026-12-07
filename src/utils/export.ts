@@ -75,10 +75,22 @@ async function captureAsDataUrl(element: HTMLElement): Promise<{ dataUrl: string
 
   element.style.width = element.scrollWidth + 'px';
 
+  const scaledStrokes: Array<{ el: Element; orig: string | null }> = [];
   try {
     const captureWidth = element.scrollWidth;
     const captureHeight = element.scrollHeight;
     const pixelRatio = computeExportPixelRatio(captureWidth, captureHeight);
+    if (pixelRatio < 1) {
+      const strokeScale = 1 / pixelRatio;
+      for (const el of Array.from(element.querySelectorAll('svg [stroke-width]'))) {
+        if (el.hasAttribute('data-export-hide')) continue;
+        const orig = el.getAttribute('stroke-width');
+        const width = orig !== null ? Number.parseFloat(orig) : Number.NaN;
+        if (!Number.isFinite(width) || width <= 0 || width > 4) continue;
+        scaledStrokes.push({ el, orig });
+        el.setAttribute('stroke-width', String(Math.round(width * strokeScale * 100) / 100));
+      }
+    }
     const dataUrl = await toPng(element, {
       pixelRatio,
       width: captureWidth,
@@ -89,6 +101,10 @@ async function captureAsDataUrl(element: HTMLElement): Promise<{ dataUrl: string
     });
     return { dataUrl, pixelRatio };
   } finally {
+    scaledStrokes.forEach(({ el, orig }) => {
+      if (orig === null) el.removeAttribute('stroke-width');
+      else el.setAttribute('stroke-width', orig);
+    });
     hiddenElements.forEach((el, i) => {
       el.style.display = origDisplays[i];
     });

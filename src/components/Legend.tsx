@@ -43,11 +43,11 @@ export default memo(function Legend() {
           <span>Dependency</span>
         </div>
         <div className="flex items-center gap-2 text-[12px] text-text-secondary font-medium">
-          <ArrowSwatch color="#f97316" dasharray="4 2" />
+          <ArrowSwatch color="#f97316" dasharray="8 4" />
           <span>Schedule conflict</span>
         </div>
         <div className="flex items-center gap-2 text-[12px] text-text-secondary font-medium">
-          <ArrowSwatch color="#8b5cf6" dasharray="3 2" />
+          <ArrowSwatch color="#8b5cf6" dasharray="4 3" />
           <span>Cross-project</span>
         </div>
       </div>

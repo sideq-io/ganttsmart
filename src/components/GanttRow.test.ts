@@ -367,10 +367,10 @@ describe('GanttRow - Blocked by and Blocks cells', () => {
 });
 
 describe('GanttRow - Bi-directional connection dots and narrow-bar label offset', () => {
-  it('renders left and right connection dots with z-[4], pointer-events-none wrapper, and opacity-55 when deps exist', () => {
+  it('renders left and right connection dots with z-[4], pointer-events-none wrapper, and hover-only opacity-0 even when deps exist', () => {
     const row = makeIssueRow({
       blockedBy: ['ENG-0'],
-      blocks: [],
+      blocks: ['ENG-2'],
     });
 
     const html = renderToStaticMarkup(
@@ -388,9 +388,11 @@ describe('GanttRow - Bi-directional connection dots and narrow-bar label offset'
     expect(html).toContain('aria-label="Add blocker (drag to another task)"');
     expect(html).toContain('aria-label="Add blocked task (drag to another task)"');
     expect(html).toContain('z-[4]');
-    // Left dot has existing blockedBy dep -> opacity-55; right dot has no blocks dep -> opacity-0
-    expect(html).toMatch(/data-connect-dot="blockedBy"[^>]*opacity-55/);
+    expect(html).not.toContain('opacity-55');
+    expect(html).toMatch(/data-connect-dot="blockedBy"[^>]*opacity-0/);
     expect(html).toMatch(/data-connect-dot="blocks"[^>]*opacity-0/);
+    expect(html).toMatch(/data-connect-dot="blockedBy"[^>]*group-hover\/row:opacity-100/);
+    expect(html).toMatch(/data-connect-dot="blocks"[^>]*group-hover\/row:opacity-100/);
   });
 
   it('omits connection dots when task is done or isExternalReadOnly is true', () => {
@@ -416,7 +418,7 @@ describe('GanttRow - Bi-directional connection dots and narrow-bar label offset'
     expect(readOnlyHtml).not.toContain('data-connect-dot');
   });
 
-  it('offsets narrow-bar floating label by +20px when blocks exist, and adds group-hover:translate-x-[14px] at +6px when blocks are empty', () => {
+  it('keeps narrow-bar floating label at +6px at rest with hover shift and opaque pill styling regardless of blocks', () => {
     // 1-day bar (2026-05-10 -> 2026-05-10) at dayWidth=20: barLeft=180, barWidth=20 (< 48 -> narrow)
     const withBlocks = makeIssueRow({ startDate: '2026-05-10', due: '2026-05-10', blocks: ['ENG-2'] });
     const htmlWithBlocks = renderToStaticMarkup(
@@ -426,9 +428,10 @@ describe('GanttRow - Bi-directional connection dots and narrow-bar label offset'
         onConnectStart: vi.fn(),
       }),
     );
-    // 180 + 20 + 20 = 220px
-    expect(htmlWithBlocks).toContain('left:220px');
-    expect(htmlWithBlocks).not.toContain('group-hover:translate-x-[14px]');
+    // 180 + 20 + 6 = 206px at rest + hover shift + pill classes
+    expect(htmlWithBlocks).toContain('left:206px');
+    expect(htmlWithBlocks).toContain('group-hover/row:translate-x-[14px]');
+    expect(htmlWithBlocks).toContain('bg-bg-card/95 border border-border-primary/70 rounded px-1.5');
 
     const withoutBlocks = makeIssueRow({ startDate: '2026-05-10', due: '2026-05-10', blocks: [] });
     const htmlWithoutBlocks = renderToStaticMarkup(
@@ -438,11 +441,11 @@ describe('GanttRow - Bi-directional connection dots and narrow-bar label offset'
         onConnectStart: vi.fn(),
       }),
     );
-    // 180 + 20 + 6 = 206px + hover shift
     expect(htmlWithoutBlocks).toContain('left:206px');
-    expect(htmlWithoutBlocks).toContain('group-hover:translate-x-[14px]');
+    expect(htmlWithoutBlocks).toContain('group-hover/row:translate-x-[14px]');
+    expect(htmlWithoutBlocks).toContain('bg-bg-card/95 border border-border-primary/70 rounded px-1.5');
 
-    // Read-only (no connect dots): +6px without hover shift
+    // Read-only (no connect dots): +6px without hover shift, still with pill styling
     const htmlReadOnly = renderToStaticMarkup(
       createElement(GanttRow, {
         ...defaultProps,
@@ -450,7 +453,37 @@ describe('GanttRow - Bi-directional connection dots and narrow-bar label offset'
       }),
     );
     expect(htmlReadOnly).toContain('left:206px');
-    expect(htmlReadOnly).not.toContain('group-hover:translate-x-[14px]');
+    expect(htmlReadOnly).not.toContain('translate-x-[14px]');
+    expect(htmlReadOnly).toContain('bg-bg-card/95 border border-border-primary/70 rounded px-1.5');
+  });
+
+  it('scopes Done row opacity to non-chart cells and applies opacity-65 directly to the bar element', () => {
+    const doneRow = makeIssueRow({ status: 'Done', statusType: 'completed' });
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row: doneRow,
+      }),
+    );
+
+    expect(html).toContain('[&amp;&gt;td:not(:last-child)&gt;*]:opacity-65');
+    expect(html).not.toContain('[&amp;&gt;td&gt;*]:opacity-65');
+    expect(html).toMatch(/data-task-bar="ENG-1"[^>]*class="[^"]*z-\[2\][^"]*opacity-65/);
+  });
+
+  it('renders urgent ring and data-connect-cycle on cycle connection target without clobbering bar classes', () => {
+    const row = makeIssueRow();
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row,
+        isConnecting: true,
+        connectHighlight: 'cycle',
+      }),
+    );
+
+    expect(html).toContain('data-connect-cycle="true"');
+    expect(html).toMatch(/data-task-bar="ENG-1"[^>]*ring-2 ring-urgent/);
   });
 });
 

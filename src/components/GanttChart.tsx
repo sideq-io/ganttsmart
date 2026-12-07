@@ -22,7 +22,8 @@ import {
   startOfQuarter,
   startOfWeek,
 } from '@/utils/date';
-import { buildArrowPath, resolveDependencyEdges } from '@/utils/dependencyArrows';
+import { buildArrowGeometry, buildArrowPath, resolveDependencyEdges } from '@/utils/dependencyArrows';
+import { wouldCreateDependencyCycle } from '@/utils/dependencies';
 import { buildNonWorkSpans, formatDayOffRange } from '@/utils/daysOff';
 import {
   buildCollapsedProjectHiddenInto,
@@ -300,16 +301,6 @@ export default function GanttChart({
     });
   }, []);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSelectedArrow(null);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1200));
 
   useEffect(() => {
@@ -402,9 +393,12 @@ export default function GanttChart({
   const innerRef = useRef<HTMLDivElement>(null);
   const connectionSvgRef = useRef<SVGSVGElement>(null);
   const connectionPathRef = useRef<SVGPathElement>(null);
+  const connectionHeadRef = useRef<SVGPathElement>(null);
   const connectingSourcePos = useRef<{ x: number; y: number } | null>(null);
   const connectCleanupRef = useRef<(() => void) | null>(null);
+  const knownTasksListRef = useRef<Task[]>(tasks);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [connectTarget, setConnectTarget] = useState<{ id: string; isCycle: boolean } | null>(null);
 
   const handleConnectStart = useCallback(
     (taskId: string, direction: 'blocks' | 'blockedBy', _e: React.MouseEvent) => {
@@ -439,7 +433,7 @@ export default function GanttChart({
 
       document.body.style.cursor = 'crosshair';
 
-      let lastHighlightedBar: HTMLElement | null = null;
+      let lastTarget: { id: string; isCycle: boolean } | null = null;
       const targetSelector = '[data-task-bar]:not([data-project-summary-bar]):not([data-non-issue-bar])';
 
       const cleanupDrag = () => {
@@ -448,14 +442,22 @@ export default function GanttChart({
         window.removeEventListener('keydown', onKeyDown, true);
         document.body.style.cursor = '';
 
-        if (lastHighlightedBar) {
-          lastHighlightedBar.classList.remove('ring-2', 'ring-accent');
-          lastHighlightedBar = null;
-        }
+        lastTarget = null;
+        setConnectTarget(null);
 
         const svgEl = connectionSvgRef.current;
         if (svgEl) svgEl.style.display = 'none';
-        connectionPathRef.current?.removeAttribute('d');
+        const pathEl = connectionPathRef.current;
+        if (pathEl) {
+          pathEl.removeAttribute('d');
+          pathEl.removeAttribute('data-connect-cycle');
+          pathEl.style.stroke = 'var(--color-accent)';
+        }
+        const headEl = connectionHeadRef.current;
+        if (headEl) {
+          headEl.removeAttribute('d');
+          headEl.style.fill = 'var(--color-accent)';
+        }
 
         connectingSourcePos.current = null;
         setIsConnecting(false);
@@ -465,32 +467,60 @@ export default function GanttChart({
       const onMove = (ev: MouseEvent) => {
         const src = connectingSourcePos.current;
         const path = connectionPathRef.current;
-        if (!src || !path || !container) return;
+        const head = connectionHeadRef.current;
+        if (!src || !path || !head || !container) return;
 
         const rect = container.getBoundingClientRect();
         const mx = ev.clientX - rect.left;
         const my = ev.clientY - rect.top;
 
-        // Same routing as a committed arrow, so the preview predicts the result
-        path.setAttribute(
-          'd',
-          direction === 'blocks'
-            ? buildArrowPath({ fromX: src.x, fromY: src.y, toX: mx, toY: my })
-            : buildArrowPath({ fromX: mx, fromY: my, toX: src.x, toY: src.y }),
-        );
-
-        // Highlight target bar under cursor (O(1) DOM class toggle)
+        // Detect valid target bar under cursor
         const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
         const targetBar = el?.closest(targetSelector) as HTMLElement | null;
-        const nextBar = targetBar && targetBar.getAttribute('data-task-bar') !== taskId ? targetBar : null;
+        const candidateId = targetBar?.getAttribute('data-task-bar') ?? null;
+        const nextBar = targetBar && candidateId && candidateId !== taskId ? targetBar : null;
+        const nextId = nextBar ? candidateId : null;
 
-        if (lastHighlightedBar && lastHighlightedBar !== nextBar) {
-          lastHighlightedBar.classList.remove('ring-2', 'ring-accent');
+        let endX = mx;
+        let endY = my;
+        if (nextBar) {
+          const targetRect = nextBar.getBoundingClientRect();
+          endX = (direction === 'blocks' ? targetRect.left : targetRect.right) - rect.left;
+          endY = targetRect.top + targetRect.height / 2 - rect.top;
         }
-        if (nextBar && nextBar !== lastHighlightedBar) {
-          nextBar.classList.add('ring-2', 'ring-accent');
+
+        const isCycle = nextId
+          ? wouldCreateDependencyCycle(
+              knownTasksListRef.current,
+              direction === 'blocks' ? taskId : nextId,
+              direction === 'blocks' ? nextId : taskId,
+            )
+          : false;
+
+        if (nextId !== (lastTarget?.id ?? null) || isCycle !== (lastTarget?.isCycle ?? false)) {
+          lastTarget = nextId ? { id: nextId, isCycle } : null;
+          setConnectTarget(lastTarget);
         }
-        lastHighlightedBar = nextBar;
+
+        const endpoints =
+          direction === 'blocks'
+            ? { fromX: src.x, fromY: src.y, toX: endX, toY: endY }
+            : { fromX: endX, fromY: endY, toX: src.x, toY: src.y };
+        const rawPath = buildArrowPath(endpoints);
+        const { stemPath, headPath } = buildArrowGeometry(
+          rawPath,
+          direction === 'blocks' && !nextBar ? endpoints.toX + 3 : endpoints.toX,
+          endpoints.toY,
+        );
+
+        const color = isCycle ? 'var(--color-urgent)' : 'var(--color-accent)';
+        path.setAttribute('d', stemPath);
+        path.style.stroke = color;
+        if (isCycle) path.setAttribute('data-connect-cycle', 'true');
+        else path.removeAttribute('data-connect-cycle');
+
+        head.setAttribute('d', headPath);
+        head.style.fill = color;
       };
 
       const onKeyDown = (ev: KeyboardEvent) => {
@@ -876,6 +906,42 @@ export default function GanttChart({
     return () => document.removeEventListener('click', onDocClick);
   }, [activeSelectedArrow]);
 
+  const handleRemoveArrow = useCallback(
+    (sourceId: string, targetId: string) => {
+      if (!onRemoveRelation) return;
+      const edge = dependencyEdges.find((e) => e.sourceId === sourceId && e.targetId === targetId);
+      if (!edge) return;
+      setSelectedArrow(null);
+      for (const m of edge.members) {
+        void onRemoveRelation(m.sourceId, m.targetId);
+      }
+    },
+    [dependencyEdges, onRemoveRelation],
+  );
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedArrow(null);
+        return;
+      }
+      if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        !e.defaultPrevented &&
+        activeSelectedArrow &&
+        onRemoveRelation
+      ) {
+        const target = e.target instanceof Element ? e.target : null;
+        if (target?.closest('input, textarea, select, [contenteditable="true"], [data-inline-edit]')) return;
+        if (target instanceof HTMLElement && target.isContentEditable) return;
+        e.preventDefault();
+        handleRemoveArrow(activeSelectedArrow.sourceId, activeSelectedArrow.targetId);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeSelectedArrow, onRemoveRelation, handleRemoveArrow]);
+
   const highlightedTaskIds = useMemo(() => {
     if (!activeSelectedArrow) return undefined;
     return new Set([activeSelectedArrow.sourceId, activeSelectedArrow.targetId]);
@@ -1095,6 +1161,7 @@ export default function GanttChart({
     const extra = tasks.filter((t) => !seen.has(t.id));
     return extra.length > 0 ? [...allKnownTasks, ...extra] : allKnownTasks;
   }, [allKnownTasks, tasks]);
+  knownTasksListRef.current = knownTasksList;
 
   const taskByIdMap = useMemo(() => {
     const map = new Map<string, Task>();
@@ -1573,6 +1640,7 @@ export default function GanttChart({
         onReorder={onReorder}
         isExternalReadOnly={Boolean(row.isExternal && !allowExternalEdits)}
         isHighlighted={highlightedTaskIds?.has(barKey)}
+        connectHighlight={connectTarget?.id === barKey ? (connectTarget.isCycle ? 'cycle' : 'valid') : undefined}
         daysOff={daysOff}
         multiYear={isMultiYear}
       />
@@ -2337,6 +2405,8 @@ export default function GanttChart({
           fixedColsWidth={fixedColsWidth}
           selectedArrow={activeSelectedArrow}
           onSelectArrow={handleSelectArrow}
+          onRemoveArrow={onRemoveRelation ? handleRemoveArrow : undefined}
+          isConnecting={isConnecting}
         />
 
         {/* Connection line overlay — updated imperatively during drag for performance.
@@ -2347,19 +2417,6 @@ export default function GanttChart({
           className="absolute top-0 left-0 pointer-events-none z-[4]"
           style={{ display: 'none', overflow: 'visible' }}
         >
-          <defs>
-            <marker
-              id="dep-arrow-temp"
-              markerUnits="userSpaceOnUse"
-              markerWidth="8"
-              markerHeight="6"
-              refX="7"
-              refY="3"
-              orient="auto"
-            >
-              <polygon points="0 0, 8 3, 0 6" style={{ fill: 'var(--color-accent)' }} opacity="0.9" />
-            </marker>
-          </defs>
           <path
             ref={connectionPathRef}
             fill="none"
@@ -2367,8 +2424,8 @@ export default function GanttChart({
             strokeWidth="2"
             strokeDasharray="8 4"
             opacity="0.85"
-            markerEnd="url(#dep-arrow-temp)"
           />
+          <path ref={connectionHeadRef} style={{ fill: 'var(--color-accent)' }} opacity="0.9" />
         </svg>
       </div>
 

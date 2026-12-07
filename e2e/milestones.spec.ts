@@ -193,22 +193,25 @@ test.describe('GanttSmart GCP app', () => {
     const d2InitialBox = (await milestoneDiamond2.boundingBox())!;
     expect(Math.abs(d2InitialBox.y - d1InitialBox.y)).toBeGreaterThan(15);
 
-    // The row must not create a stacking context: opacity is applied to cell contents, never the row or cells
+    // The row must not create a stacking context: opacity is applied to cell contents and the bar itself, never the row, cells, or timeline wrapper
     await page.mouse.move(0, 0);
     const opacities = await doneRow.evaluate((row) => {
       const cell = row.querySelector('td[data-column-key="task"]') as HTMLElement;
       const chart = row.lastElementChild as HTMLElement;
+      const bar = chart.querySelector('[data-task-bar]') as HTMLElement;
       return {
         row: getComputedStyle(row).opacity,
         cell: getComputedStyle(cell).opacity,
         cellContent: getComputedStyle(cell.firstElementChild as HTMLElement).opacity,
-        chartContent: getComputedStyle(chart.firstElementChild as HTMLElement).opacity,
+        chartWrapper: getComputedStyle(chart.firstElementChild as HTMLElement).opacity,
+        barOpacity: getComputedStyle(bar).opacity,
       };
     });
     expect(opacities.row).toBe('1');
     expect(opacities.cell).toBe('1');
     expect(Number(opacities.cellContent)).toBeCloseTo(0.65, 2);
-    expect(Number(opacities.chartContent)).toBeCloseTo(0.65, 2);
+    expect(opacities.chartWrapper).toBe('1');
+    expect(Number(opacities.barOpacity)).toBeCloseTo(0.65, 2);
 
     // Hovering restores full contrast on the contents
     await doneTaskCell.hover();

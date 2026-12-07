@@ -100,6 +100,7 @@ interface Props {
   onReorder?: (draggedUuid: string, targetUuid: string, placeAfter: boolean) => void;
   isExternalReadOnly?: boolean;
   isHighlighted?: boolean;
+  connectHighlight?: 'valid' | 'cycle';
   /** Nesting level under parent rows (0 = top level) */
   depth?: number;
   /** Number of sub-issue rows grouped under this task in the schedule */
@@ -221,6 +222,7 @@ function areGanttRowPropsEqual(prev: Props, next: Props): boolean {
     prev.onReorder !== next.onReorder ||
     prev.isExternalReadOnly !== next.isExternalReadOnly ||
     prev.isHighlighted !== next.isHighlighted ||
+    prev.connectHighlight !== next.connectHighlight ||
     prev.depth !== next.depth ||
     prev.childCount !== next.childCount ||
     prev.showTreeGutter !== next.showTreeGutter ||
@@ -278,6 +280,7 @@ const GanttRow = memo(function GanttRow({
   onReorder,
   isExternalReadOnly = false,
   isHighlighted = false,
+  connectHighlight,
   depth: depthProp,
   childCount: childCountProp,
   showTreeGutter = false,
@@ -1740,7 +1743,7 @@ const GanttRow = memo(function GanttRow({
       data-task-done={isDone ? 'true' : undefined}
       data-external-task={item.isExternal ? 'true' : undefined}
       data-highlighted={isHighlighted ? 'true' : undefined}
-      className={`group transition-[background-color,border-color] duration-150 [&>td>*]:transition-opacity [&>td>*]:duration-150 hover:bg-accent/[0.03] ${rowTintCls} focus-within:bg-accent/[0.04] ${isRowDragging ? '[&>td>*]:opacity-40' : isDone ? '[&>td>*]:opacity-65 hover:[&>td>*]:opacity-100 focus-within:[&>td>*]:opacity-100' : ''} ${dropIndicatorCls}`}
+      className={`group group/row transition-[background-color,border-color] duration-150 [&>td:not(:last-child)>*]:transition-opacity [&>td:not(:last-child)>*]:duration-150 hover:bg-accent/[0.03] ${rowTintCls} focus-within:bg-accent/[0.04] ${isRowDragging ? '[&>td:not(:last-child)>*]:opacity-40' : isDone ? '[&>td:not(:last-child)>*]:opacity-65 hover:[&>td:not(:last-child)>*]:opacity-100 focus-within:[&>td:not(:last-child)>*]:opacity-100' : ''} ${dropIndicatorCls}`}
       tabIndex={0}
       role="row"
       aria-label={`${item.id}: ${item.title}${item.isExternal ? `, from ${item.projectName || 'External project'}` : ''}, ${item.priority} priority, ${dueDate ? `due ${formatCompactIso(item.due)}` : 'unscheduled'}, ${item.status}`}
@@ -1920,7 +1923,28 @@ const GanttRow = memo(function GanttRow({
                 data-non-issue-bar={!isIssueRow ? 'true' : undefined}
                 data-external-bar={item.isExternal ? 'true' : undefined}
                 data-highlighted={isHighlighted ? 'true' : undefined}
-                className={`gantt-bar pointer-events-auto absolute rounded-[4px] top-0 flex items-center ${barIsNarrow ? 'justify-center' : 'justify-start pl-2.5'} text-[10.5px] font-semibold text-white/95 z-[2] min-w-[20px] transition-[filter,box-shadow] duration-150 hover:brightness-115 ${isHighlighted ? 'ring-2 ring-accent ring-offset-1 ring-offset-bg-card brightness-110 shadow-lg' : isConnecting ? 'ring-2 ring-accent/40 ring-offset-1 ring-offset-transparent' : ''} ${scheduleStateClass(barState)} ${isAnyDrag ? '!transition-none opacity-80' : ''} ${item.isExternal && isExternalReadOnly ? 'opacity-80 hover:opacity-95' : item.isDueImplicit ? 'opacity-75' : ''} ${canDragDue || canDragStart ? (isMoving ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}`}
+                data-connect-cycle={connectHighlight === 'cycle' ? 'true' : undefined}
+                className={`gantt-bar pointer-events-auto absolute rounded-[4px] top-0 flex items-center ${barIsNarrow ? 'justify-center' : 'justify-start pl-2.5'} text-[10.5px] font-semibold text-white/95 z-[2] min-w-[20px] transition-[filter,box-shadow,opacity] duration-150 hover:brightness-115 ${
+                  connectHighlight === 'cycle'
+                    ? 'ring-2 ring-urgent ring-offset-1 ring-offset-bg-card brightness-105 shadow-lg'
+                    : connectHighlight === 'valid' || isHighlighted
+                      ? 'ring-2 ring-accent ring-offset-1 ring-offset-bg-card brightness-110 shadow-lg'
+                      : isConnecting
+                        ? 'ring-2 ring-accent/40 ring-offset-1 ring-offset-transparent'
+                        : ''
+                } ${scheduleStateClass(barState)} ${
+                  isRowDragging
+                    ? 'opacity-40'
+                    : isAnyDrag
+                      ? '!transition-none opacity-80'
+                      : isDone
+                        ? 'opacity-65 group-hover/row:opacity-100 group-focus-within/row:opacity-100'
+                        : item.isExternal && isExternalReadOnly
+                          ? 'opacity-80 hover:opacity-95'
+                          : item.isDueImplicit
+                            ? 'opacity-75'
+                            : ''
+                } ${canDragDue || canDragStart ? (isMoving ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-pointer'}`}
                 style={{
                   left: 0,
                   width: displayBarWidth,
@@ -2007,9 +2031,7 @@ const GanttRow = memo(function GanttRow({
                     data-connect-dot="blockedBy"
                     aria-label="Add blocker (drag to another task)"
                     title="Add blocker (drag to another task)"
-                    className={`absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity ${
-                      item.blockedBy.length > 0 ? 'opacity-55' : 'opacity-0'
-                    } group-hover:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100`}
+                    className="absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity opacity-0 group-hover/row:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100"
                     style={{ left: -16 }}
                     onMouseDown={(e) => {
                       e.preventDefault();
@@ -2024,9 +2046,7 @@ const GanttRow = memo(function GanttRow({
                     data-connect-dot="blocks"
                     aria-label="Add blocked task (drag to another task)"
                     title="Add blocked task (drag to another task)"
-                    className={`absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity ${
-                      item.blocks.length > 0 ? 'opacity-55' : 'opacity-0'
-                    } group-hover:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100`}
+                    className="absolute w-[18px] h-[24px] flex items-center justify-center pointer-events-auto cursor-crosshair z-[4] top-1/2 -translate-y-1/2 transition-opacity opacity-0 group-hover/row:opacity-100 group-hover/bar:opacity-100 hover:!opacity-100"
                     style={{ left: Math.max(displayBarWidth, 20) + 4 }}
                     onMouseDown={(e) => {
                       e.preventDefault();
@@ -2045,16 +2065,11 @@ const GanttRow = memo(function GanttRow({
           {/* Floating label for narrow bars — positioned to the right of the visual bar (min 20px) */}
           {dueDate && barIsNarrow && !isAnyDrag && (
             <span
-              className={`absolute top-1/2 -translate-y-1/2 z-[3] text-[10px] font-semibold whitespace-nowrap pointer-events-none${
-                canConnect && !isDone && item.blocks.length === 0
-                  ? ' transition-transform duration-150 group-hover:translate-x-[14px]'
-                  : ''
+              className={`absolute top-1/2 -translate-y-1/2 z-[3] text-[10px] font-semibold whitespace-nowrap pointer-events-none bg-bg-card/95 border border-border-primary/70 rounded px-1.5${
+                canConnect && !isDone ? ' transition-transform duration-150 group-hover/row:translate-x-[14px]' : ''
               }`}
               style={{
-                left:
-                  displayBarLeft +
-                  Math.max(displayBarWidth, 20) +
-                  (canConnect && !isDone && item.blocks.length > 0 ? 20 : 6),
+                left: displayBarLeft + Math.max(displayBarWidth, 20) + 6,
                 color: isDone ? 'var(--color-success)' : overdue ? 'var(--color-urgent)' : 'var(--color-text-muted)',
               }}
             >
