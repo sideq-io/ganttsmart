@@ -13,20 +13,35 @@ export default function MilestonePanel() {
   const [visible, setVisible] = useState(false);
   const [saving, setSaving] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     registerMilestonePanelHandlers(
       (m: Milestone, list: Task[]) => {
+        if (closeTimerRef.current) {
+          clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = null;
+        }
         setMilestone(m);
         setIssues(list);
         requestAnimationFrame(() => setVisible(true));
       },
       () => {
         setVisible(false);
-        setTimeout(() => setMilestone(null), 250); // wait for slide-out
+        if (closeTimerRef.current) {
+          clearTimeout(closeTimerRef.current);
+        }
+        closeTimerRef.current = setTimeout(() => {
+          closeTimerRef.current = null;
+          setMilestone(null);
+        }, 250); // wait for slide-out
       },
     );
     return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       registerMilestonePanelHandlers(null, null);
     };
   }, []);

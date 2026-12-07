@@ -1,7 +1,12 @@
 import { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import App from '@/App';
 import { backend } from '@/backend';
+
+const loadApp = () => import('@/App');
+const App = lazy(loadApp);
+if (typeof window !== 'undefined' && window.location.pathname.startsWith('/app')) {
+  void loadApp().catch(() => {});
+}
 
 const Landing = lazy(() => import('@/pages/Landing'));
 const Callback = lazy(() => import('@/pages/Callback'));

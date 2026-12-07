@@ -7,13 +7,14 @@ import { exportAsPng, exportAsPdf } from '@/utils/export';
 import { isSafeUrl } from '@/utils/url';
 import CustomDropdown from './CustomDropdown';
 import type { DropdownOption } from './CustomDropdown';
-import FeedbackDialog from './FeedbackDialog';
+import ErrorBoundary from './ErrorBoundary';
 import FolderBreadcrumb from './FolderBreadcrumb';
 import Logo from './Logo';
 import { toastError, toastSuccess } from './toastStore';
 
 // Loaded on demand: it pulls in the Supabase client, which only the Supabase backend has
 const ShareDialog = lazy(() => import('./ShareDialog'));
+const FeedbackDialog = lazy(() => import('./FeedbackDialog'));
 
 interface Props {
   projectName: string;
@@ -440,9 +441,11 @@ export default memo(function Header({
         )}
 
         {backend.capabilities.sharing && !shareDisabled && showShareDialog && (
-          <Suspense fallback={null}>
-            <ShareDialog projectId={projectId} projectName={projectName} onClose={() => setShowShareDialog(false)} />
-          </Suspense>
+          <ErrorBoundary fallback={null}>
+            <Suspense fallback={null}>
+              <ShareDialog projectId={projectId} projectName={projectName} onClose={() => setShowShareDialog(false)} />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {/* Divider */}
@@ -461,12 +464,16 @@ export default memo(function Header({
         </button>
 
         {showFeedbackDialog && (
-          <FeedbackDialog
-            initialType="feature"
-            linearToken={linearToken ?? ''}
-            projectName={projectName}
-            onClose={() => setShowFeedbackDialog(false)}
-          />
+          <ErrorBoundary fallback={null}>
+            <Suspense fallback={null}>
+              <FeedbackDialog
+                initialType="feature"
+                linearToken={linearToken ?? ''}
+                projectName={projectName}
+                onClose={() => setShowFeedbackDialog(false)}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {/* Account menu */}

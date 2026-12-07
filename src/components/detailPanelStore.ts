@@ -1,10 +1,13 @@
 import type { TaskBaseline } from '@/hooks/usePlanningHistory';
 import type { ActiveScope, DayOff, DetailPanelItem, InitiativeNode, ProjectNode, Task } from '@/types';
+import { clearPendingMilestonePanelOpen } from './milestonePanelStore';
 
 export type { DetailPanelItem };
 
 let globalOpenPanel: ((item: DetailPanelItem) => void) | null = null;
 let globalClosePanel: (() => void) | null = null;
+let hostCount = 0;
+let pendingOpenItem: DetailPanelItem | null = null;
 let globalRemoveRelation: ((sourceId: string, targetId: string) => Promise<void>) | null = null;
 let globalBaselines: Map<string, TaskBaseline> = new Map();
 let globalTaskMap: Map<string, Task> = new Map();
@@ -26,12 +29,30 @@ export function subscribeDetailPanelContext(listener: () => void): () => void {
   return () => contextListeners.delete(listener);
 }
 
+export function mountDetailPanelHost(): () => void {
+  hostCount += 1;
+  let mounted = true;
+  return () => {
+    if (!mounted) return;
+    mounted = false;
+    hostCount = Math.max(0, hostCount - 1);
+    if (hostCount === 0) {
+      pendingOpenItem = null;
+    }
+  };
+}
+
 export function registerDetailPanelHandlers(
   open: ((item: DetailPanelItem) => void) | null,
   close: (() => void) | null,
 ): void {
   globalOpenPanel = open;
   globalClosePanel = close;
+  if (open && pendingOpenItem) {
+    const queued = pendingOpenItem;
+    pendingOpenItem = null;
+    open(queued);
+  }
 }
 
 export function setBaselinesForPanel(baselines: Map<string, TaskBaseline>): void {
@@ -136,12 +157,24 @@ export function getDetailPanelDaysOff(): DayOff[] {
   return globalDaysOff;
 }
 
+export function clearPendingDetailPanelOpen(): void {
+  pendingOpenItem = null;
+}
+
 export function openDetailPanel(target: Task | DetailPanelItem): void {
   const item: DetailPanelItem = 'kind' in target && 'data' in target ? target : { kind: 'issue', data: target };
-  globalOpenPanel?.(item);
+  if (globalOpenPanel || hostCount > 0) {
+    clearPendingMilestonePanelOpen();
+  }
+  if (globalOpenPanel) {
+    globalOpenPanel(item);
+  } else if (hostCount > 0) {
+    pendingOpenItem = item;
+  }
 }
 
 export function closeDetailPanel(): void {
+  pendingOpenItem = null;
   globalClosePanel?.();
 }
 
