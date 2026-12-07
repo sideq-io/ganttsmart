@@ -106,6 +106,46 @@ describe('GanttRow - Task column hierarchy indent', () => {
     expect(html).toContain('padding-left:126px');
     expect(html).toContain('data-status-bubble="ENG-7"');
   });
+
+  it('renders blank treeGutter spacer without elbow connector for nested leaf rows', () => {
+    const row = makeIssueRow({ id: 'ENG-8', title: 'Nested leaf' }, { depth: 2, childCount: 0, isExpandable: false });
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row,
+        showTreeGutter: true,
+      }),
+    );
+
+    // 2 * 18 = 36px indent preserved
+    expect(html).toContain('data-task-indent="2"');
+    expect(html).toContain('padding-left:36px');
+    // Blank spacer rendered instead of elbow connector
+    expect(html).toContain('<span class="w-[18px] shrink-0 -ml-0.5" aria-hidden="true"></span>');
+    expect(html).not.toContain('rounded-bl-sm');
+    expect(html).not.toContain('border-l border-b');
+    expect(html).not.toContain('data-collapse-toggle');
+  });
+
+  it('preserves expand/collapse chevron for nested expandable rows', () => {
+    const row = makeIssueRow(
+      { id: 'ENG-9', title: 'Nested parent' },
+      { depth: 1, childCount: 2, isExpandable: true, isExpanded: false },
+    );
+    const html = renderToStaticMarkup(
+      createElement(GanttRow, {
+        ...defaultProps,
+        row,
+        showTreeGutter: true,
+        onToggleCollapse: vi.fn(),
+      }),
+    );
+
+    expect(html).toContain('data-task-indent="1"');
+    expect(html).toContain('padding-left:18px');
+    expect(html).toContain('data-collapse-toggle="ENG-9"');
+    expect(html).not.toContain('rounded-bl-sm');
+  });
 });
 
 describe('GanttRow - External task Issue cell', () => {

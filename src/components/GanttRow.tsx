@@ -1092,7 +1092,7 @@ const GanttRow = memo(function GanttRow({
     );
   };
 
-  /** Spinner while loading children, chevron for expandable rows, elbow connector for nested leaves, empty space otherwise */
+  /** Spinner while loading children, chevron for expandable rows, empty space otherwise */
   const treeGutter = item.isLoadingChildren ? (
     <span
       data-loading-children={item.rowKey}
@@ -1139,13 +1139,6 @@ const GanttRow = memo(function GanttRow({
         <polyline points="9 18 15 12 9 6" />
       </svg>
     </button>
-  ) : effectiveDepth > 0 ? (
-    <span
-      className="w-[18px] h-[18px] -ml-0.5 shrink-0 flex items-center justify-center text-border-secondary"
-      aria-hidden="true"
-    >
-      <span className="block w-2 h-2 border-l border-b border-current rounded-bl-sm -mt-1.5" />
-    </span>
   ) : (
     <span className="w-[18px] shrink-0 -ml-0.5" aria-hidden="true" />
   );
