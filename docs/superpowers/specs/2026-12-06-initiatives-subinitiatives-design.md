@@ -4,7 +4,7 @@
 **Milestone:** `Linear alignment & initiatives`
 **Owner:** Andrew (Bluecore Energy)
 **Anchor Issue:** `IT-164` (*Add Linear initiative/project directory queries, types, and schedule mutations*)
-**Issues:** `IT-164`, `IT-185`, `IT-186`, `IT-187`, `IT-188`
+**Issues:** `IT-164`, `IT-185`, `IT-186`, `IT-187`, `IT-188` (Follow-ups: `IT-189`, `IT-190`)
 **Related Specs:**
 - `docs/superpowers/specs/2026-11-12-cross-project-dependencies-design.md`
 - `docs/superpowers/specs/2026-12-06-inline-editing-subtasks-holidays-design.md`
@@ -22,8 +22,8 @@ This milestone unifies **Initiatives**, **Sub-initiatives**, **Projects**, **Mil
 | Area | Decision / Default |
 |---|---|
 | **Navigation** | Single folder-style breadcrumb in `Header.tsx` (`GanttSmart / Initiative / Sub-initiative / Project`), with Workspace root and unassigned/all projects reachable inside the folder popover. |
-| **Default expansion (`selected level - 1`)** | Every view opens with **direct children** of the selected node at `depth = 0`, and **grandchildren collapsed by default**: selecting a **Project** shows direct Issues (Sub-issues collapsed); selecting an **Initiative** or **Sub-initiative** shows direct Sub-initiatives and direct Projects (both collapsed). |
-| **Editing & dragging** | Initiatives, Sub-initiatives, and Projects are draggable and inline-editable like Issues (`name`, `assignee`/`lead`/`owner`, `status`, `priority`, `start`, `due`/`targetDate`, `duration`), with `Ctrl+Z` Undo. |
+| **Default expansion (`selected level - 1`)** | Every view opens with **direct children** of the selected node at `depth = 0`, and **grandchildren collapsed by default**: selecting a **Project** shows direct Issues (Sub-issues collapsed); selecting an **Initiative** or **Sub-initiative** shows direct Sub-initiatives and direct Projects (both collapsed). Under active row filters (`IT-190`), **Option A** applies: rows auto-expanded by matching descendants lock their chevron (`disabled` with tooltip) so matching hits stay revealed, while collapsed/unloaded Projects and Sub-initiatives keep their chevrons enabled to allow lazy-loading. |
+| **Editing & dragging** | Initiatives, Sub-initiatives, and Projects are draggable and inline-editable like Issues (`name`, `assignee`/`lead`/`owner`, `status`, `priority`, `start`, `due`/`targetDate`, `duration`), with `Ctrl+Z` Undo. Issues preserve workdays and skip assignee/company Days Off; Projects and Initiatives shift and measure `Duration` in **calendar days** (`"days"`). |
 | **Initiative start dates** | Uses the same `**GanttSmart Schedule**` scheme as Issues (`start: YYYY-MM-DD` stored in `initiative.content`, paired with native `initiative.targetDate`). |
 | **Dateless Initiatives / Sub-initiatives** | *(Proposed default)* When an Initiative/Sub-initiative has `targetDate: null` (and no explicit `startDate`), implicitly roll up `[minStart, maxEnd]` from descendant Projects/Sub-initiatives (`isStartImplicit` / `isDueImplicit`), falling into Unscheduled only when neither it nor any descendant has dates. |
 | **Date resolutions** | Dragging or inline-editing a Project or Initiative date clears `startDateResolution` / `targetDateResolution` to `null` (exact day); Undo restores both date and prior resolution. |
@@ -43,8 +43,10 @@ This milestone unifies **Initiatives**, **Sub-initiatives**, **Projects**, **Mil
 | **IT-164** | Add Linear initiative/project directory queries, types, and schedule mutations | `src/types.ts`, `src/api/linear.ts`, `src/api/linear.test.ts` |
 | **IT-185** | Add folder-style breadcrumb switcher and initiative deep linking | `src/components/Header.tsx`, `src/components/FolderBreadcrumb.tsx`, `src/utils/projectDeepLink.ts`, `server/src/routes/linear.ts`, `src/backend/supabase/*` |
 | **IT-186** | Support unified initiative/project tree, selected-level-minus-1 collapse, and lazy issue loading | `src/utils/workspaceTree.ts`, `src/hooks/useLinearData.ts`, `src/utils/tasks.ts`, `src/utils/projectGroups.ts`, `src/utils/dependencyArrows.ts` |
-| **IT-187** | Make initiatives, sub-initiatives, and projects draggable and inline-editable like issues | `src/components/GanttChart.tsx`, `src/components/GanttRow.tsx`, `src/components/DetailPanel.tsx`, `src/components/detailPanelStore.ts`, `src/components/StatsRow.tsx`, `src/components/FilterBar.tsx`, `src/utils/scheduleState.ts`, `src/hooks/usePlanningHistory.ts` |
-| **IT-188** | Optimize multi-year initiative rendering, add quarter zoom, and add initiative E2E tests | `src/utils/timelineZoom.ts`, `src/utils/date.ts`, `src/utils/export.ts`, `src/components/GanttRow.tsx`, `src/components/GanttChart.tsx`, `e2e/`, `README.md` |
+| **IT-187** | Make initiatives, sub-initiatives, and projects draggable and inline-editable like issues | `src/types.ts`, `src/api/linear.ts` (`updateIssuePriority`), `src/hooks/useLinearData.ts`, `src/App.tsx`, `src/utils/timelineZoom.ts`, `src/utils/date.ts` (`quarter` scale), `src/components/GanttChart.tsx`, `src/components/GanttRow.tsx`, `src/components/DetailPanel.tsx`, `src/components/detailPanelStore.ts`, `src/components/StatsRow.tsx`, `src/components/FilterBar.tsx`, `src/hooks/usePlanningHistory.ts` |
+| **IT-188** | Optimize multi-year initiative rendering, add quarter zoom, and add initiative E2E tests | `src/utils/export.ts`, `src/components/GanttRow.tsx`, `src/components/GanttChart.tsx`, `e2e/initiatives-navigation.spec.ts`, `README.md` |
+| **IT-189** | Lazy-load secondary panels and dialogs to keep main bundle under 500 kB *(Follow-up)* | `src/App.tsx`, `src/components/Header.tsx`, `src/components/detailPanelStore.ts`, `src/components/milestonePanelStore.ts` |
+| **IT-190** | Polish initiative filtering, multi-year date widths, initial-load token recovery, and test coverage *(Follow-up)* | `src/types.ts`, `src/components/GanttChart.tsx`, `src/components/GanttRow.tsx`, `src/utils/workspaceTree.ts`, `src/hooks/useLinearData.ts`, `src/utils/scheduleColumns.ts`, `src/utils/export.ts`, Vitest & Playwright specs |
 
 ---
 
@@ -193,6 +195,8 @@ export interface GanttRowItem {
   childCount: number;
   isExpandable: boolean;
   isExpanded: boolean;
+  /** True when active row filters forced this row open due to matching descendants (IT-190) */
+  isAutoExpanded?: boolean;
   isLoadingChildren?: boolean;
   /** Non-null on issue rows; empty on initiative/project rows */
   teamId: string;
@@ -257,7 +261,8 @@ Given `(activeScope, initiativesById, projectsById, tasksByProjectId, expandedRo
    - Maintain `expandedRowKeys: Set<string>` initialized **empty** on scope change.
    - Any expandable node (`Sub-initiative` with child initiatives/projects, `Project` as an expandable container, or `Issue` with `totalChildren > 0` / sub-issues) starts **collapsed** (`isExpanded = false`).
    - Clicking a node's chevron toggles its `rowKey` in `expandedRowKeys`.
-   - When `hasActiveRowFilters(filters)` is true (search, assignee, or status filter active), all loaded descendants auto-reveal so filters never hide matching rows.
+   - When `hasActiveRowFilters(filters)` is true (search, assignee, or status filter active), all loaded descendants auto-reveal so filters never hide matching rows:
+     - **Filter chevron locking (Option A, `IT-190`):** `workspaceTree.ts` sets `isAutoExpanded: true` when a row is forced open by matching descendants (`hasMatchingIssues` on `project`, `anyChildMatched` on `initiative`, or `childCount > 0` on `issue`). `GanttChart.tsx` passes `toggleLocked={ignoreCollapsed && (row.isAutoExpanded ?? row.kind === 'issue')}` to `GanttRow`, disabling chevrons on auto-expanded containers (`"Matching items stay expanded while filtering"` on Projects/Initiatives; `"Sub-issues stay expanded while filtering"` on Issues) while keeping collapsed/unloaded Projects and Sub-initiatives clickable so users can still expand and lazy-load them while filtering.
 3. **Implicit Span Rollup for Dateless Initiatives/Sub-initiatives:**
    - When an `InitiativeNode` lacks `startDate` or `targetDate`, walk its descendant `Sub-initiatives` and `Projects` in memory (`computeDescendantDateSpan`):
      - `effectiveStart = initiative.startDate ?? minDescendantStart` (`isStartImplicit = !initiative.startDate`)
@@ -316,12 +321,13 @@ Given `(activeScope, initiativesById, projectsById, tasksByProjectId, expandedRo
 - **Milestones on Project rows:**
   - When `row.kind === 'project'` (and not viewing a single Project where the pinned `Milestones` row is used), render `classifyMilestones(...)` diamond markers right on the Project row’s timeline track using the existing `renderMilestoneDiamonds` + `assignMilestoneLanes` helpers!
 - **Unscheduled drawer (`UnscheduledList` in `GanttChart.tsx`):**
-  - Generalize `UnscheduledList` / `UnscheduledRow` to render unscheduled Initiatives and Projects (those with no explicit dates and no dated descendants) alongside unscheduled Issues, wiring `Schedule` to `updateInitiativeSchedule` / `updateProjectSchedule`.
+  - Generalize `UnscheduledList` / `UnscheduledRow` to render unscheduled Initiatives and Projects (those with no explicit dates and no dated descendants) alongside unscheduled Issues (including undated issues of loaded projects in Initiative/Workspace scopes), wiring `Schedule` to `updateInitiativeSchedule` / `updateProjectSchedule`.
+  - Drawer filtering does not mutate `issuesByMilestone` (milestone progress always reflects all assigned issues). Fixing external milestone classification under active filters so unfiltered `allUnscheduledTasks` feeds `buildUnscheduledProjectGroups` before drawer filtering is tracked in `IT-190`.
 - **Drag & drop + inline cell editing:**
   - **Bar drags (left / right / whole bar):**
-    - `'issue'`: `updateIssueStartDate` / `updateIssueDueDate` / `updateIssueSchedule`.
-    - `'project'`: `updateProjectSchedule` (`startDate` / `targetDate`, clearing resolutions to `null`).
-    - `'initiative'`: `updateInitiativeSchedule` (writes `start:` in `content` and/or `targetDate` via `initiativeUpdate`, clearing `targetDateResolution` to `null`).
+    - `'issue'`: `updateIssueStartDate` / `updateIssueDueDate` / `updateIssueSchedule` (whole-bar moves preserve workdays and skip company/assignee `Days Off`).
+    - `'project'`: `updateProjectSchedule` (`startDate` / `targetDate`, clearing resolutions to `null`; whole-bar moves shift by calendar days).
+    - `'initiative'`: `updateInitiativeSchedule` (writes `start:` in `content` and/or `targetDate` via `initiativeUpdate`, clearing `targetDateResolution` to `null`; whole-bar moves shift by calendar days).
   - **Inline Title (`task` cell):** Calls `renameIssue` / `renameProject` / `renameInitiative`.
   - **Inline Assignee (`assignee` cell):**
     - `'issue'`: `loadAssignableUsers(row.teamId)` → `updateIssueAssignee`.
@@ -331,23 +337,24 @@ Given `(activeScope, initiativesById, projectsById, tasksByProjectId, expandedRo
     - `'issue'`: `loadWorkflowStates(row.teamId)` → `updateIssueState`.
     - `'project'`: workspace `projectStatuses` → `updateProjectStatus`.
     - `'initiative'`: fixed `InitiativeStatus` options (`Proposed`, `Planned`, `Active`, `Completed`, `Canceled`) → `updateInitiativeStatus`.
-  - **Inline Start / Due / Duration:** Reuses `SingleDatePicker`, `DueDatePicker`, and numeric `Nd` editor, routing saves to the node's schedule mutator.
-  - **Dependency cells (`blockedBy` / `blocks`) & bar connection dots:** Enabled for `'issue'` rows only (`kind === 'issue' && !isExternalReadOnly && !row.isExternal`); hidden / `—` on `'project'` and `'initiative'` rows since Linear relations exist only between issues.
+  - **Inline Priority (`priority` cell):** Enabled across all three row kinds via `CellMenu` (`updateIssuePriority` / `updateProjectPriority` / `updateInitiativePriority`).
+  - **Inline Start / Due / Duration:** Reuses `SingleDatePicker`, `DueDatePicker`, and numeric `Nd` editor, routing saves to the node's schedule mutator. `'issue'` rows compute and edit `Nd` in workdays (`addWorkdaysInclusive`); `'project'` and `'initiative'` rows compute and edit `Nd` in **calendar days** (`addDays(start, n - 1)`).
+  - **Dependency cells (`blockedBy` / `blocks`) & bar connection dots:** Enabled for `'issue'` rows only (`kind === 'issue' && !isExternalReadOnly && !row.isExternal`); hidden / `—` on `'project'` and `'initiative'` rows since Linear relations exist only between issues (`data-non-issue-bar="true"` excludes non-issue bars from arrow drop targets).
 - **Undo (`Ctrl+Z`):** `mutateNodeField` mirrors `mutateTaskField` with optimistic apply, rollback, and `UndoCommand` support across all three kinds.
 
 ### 6.2 `DetailPanel.tsx` & `detailPanelStore.ts`
 
-Extend `detailPanelStore` to hold a `DetailPanelItem` (`{ kind: 'initiative'; data: InitiativeNode } | { kind: 'project'; data: ProjectNode } | { kind: 'issue'; data: Task }`):
+Extend `detailPanelStore` to hold a `DetailPanelItem` (`{ kind: 'initiative'; data: InitiativeNode } | { kind: 'project'; data: ProjectNode } | { kind: 'issue'; data: Task }`). Project and Initiative drawers remain read-only metadata views in v1 (editing happens inline in the schedule table and on timeline bars):
 - **Issue:** Unchanged.
-- **Project:** Shows Lead, Status, Priority, Start & Target dates (noting resolution if non-exact), Milestones list (clicking opens `MilestonePanel`), loaded issue completion progress, description, **"Open in Linear"**, and **"Open Project"** (drills `activeScope` into that Project).
-- **Initiative:** Shows Owner, Status, Health badge (`On track` / `At risk` / `Off track`), Priority, Start & Target dates, child Sub-initiative / Project rollup summary, Markdown content (with `**GanttSmart Schedule**` block stripped cleanly from display), **"Open in Linear"**, and **"Open Initiative"** (drills `activeScope` into that Initiative).
+- **Project:** Shows Lead, Status, Priority, Start & Target dates (noting resolution if non-exact), loaded Issue Progress (`X of Y completed`), Milestones list (clicking opens `MilestonePanel` with the project's matching issues), description, **"Open in Linear"**, and **"Open Project"** (drills `activeScope` into that Project).
+- **Initiative:** Shows Owner, Status, Health badge (`On track` / `At risk` / `Off track`), Priority, Start & Target dates, child Sub-initiative / Project rollup summary (`X of Y completed`), Markdown content (with `**GanttSmart Schedule**` block stripped cleanly from display), **"Open in Linear"**, and **"Open Initiative"** (drills `activeScope` into that Initiative).
 
 ### 6.3 `StatsRow.tsx`, `usePlanningHistory.ts` & `ShareDialog.tsx`
 
-- **`StatsRow.tsx`:** Compute `Active`, `In Progress`, `Completed`, `Total Span`, and `Unscheduled` across the visible primary items in the active scope (e.g., Projects/Initiatives when collapsed, plus loaded primary Issues when expanded).
+- **`StatsRow.tsx`:** Compute `Active`, `In Progress`, `Completed`, `Total Span`, and `Unscheduled` across the visible primary items in the active scope, deduplicated by `kind:uuid` so multi-parent projects appearing under multiple initiatives are never double-counted.
 - **`usePlanningHistory.ts`:**
   - Only sync baselines and log changes for `kind === 'issue'` rows.
-  - Load/save baselines keyed by **`task.projectId`** (supporting multiple `projectId`s when viewing an Initiative), so an issue's baseline is shared seamlessly between Project view and Initiative view.
+  - Lazily load DB baselines per project (`Promise.allSettled`) **only for projects that have loaded tasks** (never firing N upfront requests across 50+ unloaded member projects), keyed by **`task.projectId`** and merging results post-await so concurrent lazy loads never clobber each other.
   - Skip creating baselines for `kind === 'project'` and `kind === 'initiative'` rows.
 - **`ShareDialog.tsx` / `Header.tsx`:** Keep Share button enabled when `activeScope.kind === 'project'` and disabled with tooltip `"Sharing is available at the project level"` when viewing an Initiative or Workspace root.
 
@@ -367,10 +374,12 @@ Because real initiatives like `BC15 Gen 1` span **2026–2029 (~1,200+ days)** a
    - Lower `MIN_DAY_WIDTH` from `2` to `0.5` (and add `MONTH_SCALE_MIN_WIDTH = 2`), switching to `'quarter'` headers (`Q1`–`Q4` under `YYYY` top header) when `dayWidth < 2`, so a 3–4 year roadmap fits comfortably in one viewport.
    - Update `buildTimeCells` in `src/utils/date.ts` to advance `+3 months` for `'quarter'`, and snap `chartStart` / `totalDays` in `GanttChart.tsx` to quarter boundaries (`month = Math.floor(m / 3) * 3, day = 1`).
    - Persist zoom independently per scope kind (`gantt_day_width_project` vs `gantt_day_width_initiative`) so opening an Initiative doesn't inherit a `day`-scale zoom from a 2-week Project (and vice versa).
-3. **PNG/PDF Export Canvas Safety (`src/utils/export.ts`):**
-   - Browsers cap `<canvas>` dimensions (~16,384–32,767px). Exporting a 3-year Initiative at `day` zoom (`~34,000px × 2` pixelRatio) would exceed canvas limits. Dynamically clamp `pixelRatio` based on `element.scrollWidth` / `element.scrollHeight` and show an actionable toast if the timeline still exceeds safe canvas dimensions (suggesting zooming out to Month/Quarter).
-4. **Memoization & Windowing Readiness (`src/components/GanttRow.tsx`, `src/components/GanttChart.tsx`):**
-   - Wrap `GanttRow` in `React.memo` and pass stable handlers (`useCallback`) + precomputed lookup maps (`rowByKeyMap`, `taskByIdMap`).
+3. **PNG/PDF Export Canvas & jsPDF Safety (`src/utils/export.ts`):**
+   - Browsers cap `<canvas>` dimensions (`MAX_CANVAS_DIM = 16_384` and area `MAX_CANVAS_AREA = 16_384 * 4_096`). `computeExportPixelRatio` clamps `pixelRatio` dynamically between `0.5` and `2` before throwing, and surfaces dimension-specific guidance (`too wide`, `too tall`, or `too large`) only when `0.5` still exceeds bounds.
+   - jsPDF caps page dimensions at `14,400pt` (`MAX_PDF_PX = 10_800` at 96/72 pt/px). `computePdfPageSize` scales wide/tall PDF pages and `addImage` dimensions proportionally to fit within `10,800px` so multi-year PDFs are never cropped.
+4. **Memoization, Bundle Splitting & Windowing Readiness (`src/components/GanttRow.tsx`, `src/components/GanttChart.tsx`):**
+   - Wrap `GanttRow` in `React.memo` with structural `areGanttRowPropsEqual` comparison and pass stable memoized props (`EMPTY_TASKS`, `ganttTasks`, `useCallback` handlers, precomputed `taskByIdMap`) so expand/collapse of one row only re-renders affected rows.
+   - Lazy-loading secondary panels (`DetailPanel`, `MilestonePanel`, `DaysOffDialog`, `FeedbackDialog`) via `React.lazy` is tracked in `IT-189`; vertical row windowing for >250 simultaneously expanded rows remains an optional future optimization.
 
 ---
 

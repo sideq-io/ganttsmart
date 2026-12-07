@@ -60,6 +60,8 @@ Extend `ColumnKey` and `COLUMN_DEFS` with three optional schedule columns, all h
 
 ## 3. Duration Column & Workday Math (`IT-173`, `IT-177`, `IT-180`)
 
+> **See also (`Linear alignment & initiatives`):** `docs/superpowers/specs/2026-12-06-initiatives-subinitiatives-design.md` extends `Duration` and whole-bar moves to Project and Initiative rows, which use **calendar days** (`"days"` / `addDays(start, n - 1)`) rather than issue workdays or per-assignee Days Off. `IT-187` also adds `Priority` inline editing (`updateIssuePriority`) across Issue, Project, and Initiative rows.
+
 ### 3.1 $O(1)$ Weekday Math & Merged Days-Off Intervals (`src/utils/date.ts`)
 
 `countWorkdaysInclusive(start, end, calendar?)` must handle multi-year spans without linear day-by-day iteration or DST drift:
