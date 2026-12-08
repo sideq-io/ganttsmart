@@ -19,6 +19,8 @@
     "build:server": "tsc -p tsconfig.server.json",
     "typecheck:server": "tsc -p tsconfig.server-test.json",
     "typecheck:e2e": "tsc -p tsconfig.e2e.json --noEmit",
+    "perf:bundle": "node scripts/check-bundle-size.mjs",
+    "knip": "knip --no-exit-code",
     "dev:server": "tsx watch server/src/index.ts",
     "start": "node server-dist/index.js"
   },
@@ -49,6 +51,7 @@
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.4.0",
     "happy-dom": "^21.0.4",
+    "knip": "^6.53.0",
     "prettier": "^3.8.1",
     "tailwindcss": "^4.2.2",
     "tsx": "^4.23.15",

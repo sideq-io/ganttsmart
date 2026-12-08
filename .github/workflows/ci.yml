@@ -31,6 +31,8 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
       - run: npm run build
+      - run: npm run perf:bundle
+      - run: npm run knip
       - run: npm run build:server
       - run: npm run typecheck:server
       - run: npm run typecheck:e2e

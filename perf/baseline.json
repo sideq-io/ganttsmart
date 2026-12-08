@@ -1,0 +1,66 @@
+{
+  "tolerances": {
+    "perChunkPct": 2,
+    "initialLoadJitterBytes": 64,
+    "shrinkWarnMinBytes": 256
+  },
+  "initialBaseline": {
+    "commit": "945cb84",
+    "note": "Immutable baseline captured under clean npm ci for Wave 0",
+    "eagerChunks": ["index.css", "index.js", "react.js", "rolldown-runtime.js", "router.js", "theme-init.js"],
+    "initialLoadGzip": 88647,
+    "chunks": {
+      "App.js": { "raw": 15480, "gzip": 5353 },
+      "DaysOffDialog.js": { "raw": 7553, "gzip": 2502 },
+      "DetailPanel.js": { "raw": 25562, "gzip": 5011 },
+      "FeedbackDialog.js": { "raw": 14626, "gzip": 4265 },
+      "GanttView.js": { "raw": 385937, "gzip": 98623 },
+      "MilestonePanel.js": { "raw": 9878, "gzip": 3309 },
+      "NotFound.js": { "raw": 1062, "gzip": 485 },
+      "es.js": { "raw": 12503, "gzip": 4970 },
+      "esm.js": { "raw": 49183, "gzip": 14934 },
+      "html2canvas.js": { "raw": 199409, "gzip": 45864 },
+      "index.css": { "raw": 72907, "gzip": 12115 },
+      "index.js": { "raw": 6676, "gzip": 2796 },
+      "index.es.js": { "raw": 151287, "gzip": 48430 },
+      "jspdf.es.min.js": { "raw": 398785, "gzip": 127768 },
+      "markdown.js": { "raw": 243, "gzip": 165 },
+      "milestonePanelStore.js": { "raw": 6130, "gzip": 2628 },
+      "purify.es.js": { "raw": 30470, "gzip": 12054 },
+      "react.js": { "raw": 189525, "gzip": 59041 },
+      "rolldown-runtime.js": { "raw": 726, "gzip": 431 },
+      "router.js": { "raw": 38811, "gzip": 13869 },
+      "tasks.js": { "raw": 6981, "gzip": 2611 },
+      "theme-init.js": { "raw": 695, "gzip": 395 }
+    }
+  },
+  "currentBaseline": {
+    "commit": "945cb84",
+    "eagerChunks": ["index.css", "index.js", "react.js", "rolldown-runtime.js", "router.js", "theme-init.js"],
+    "initialLoadGzip": 88647,
+    "chunks": {
+      "App.js": { "raw": 15480, "gzip": 5353 },
+      "DaysOffDialog.js": { "raw": 7553, "gzip": 2502 },
+      "DetailPanel.js": { "raw": 25562, "gzip": 5011 },
+      "FeedbackDialog.js": { "raw": 14626, "gzip": 4265 },
+      "GanttView.js": { "raw": 385937, "gzip": 98623 },
+      "MilestonePanel.js": { "raw": 9878, "gzip": 3309 },
+      "NotFound.js": { "raw": 1062, "gzip": 485 },
+      "es.js": { "raw": 12503, "gzip": 4970 },
+      "esm.js": { "raw": 49183, "gzip": 14934 },
+      "html2canvas.js": { "raw": 199409, "gzip": 45864 },
+      "index.css": { "raw": 72907, "gzip": 12115 },
+      "index.js": { "raw": 6676, "gzip": 2796 },
+      "index.es.js": { "raw": 151287, "gzip": 48430 },
+      "jspdf.es.min.js": { "raw": 398785, "gzip": 127768 },
+      "markdown.js": { "raw": 243, "gzip": 165 },
+      "milestonePanelStore.js": { "raw": 6130, "gzip": 2628 },
+      "purify.es.js": { "raw": 30470, "gzip": 12054 },
+      "react.js": { "raw": 189525, "gzip": 59041 },
+      "rolldown-runtime.js": { "raw": 726, "gzip": 431 },
+      "router.js": { "raw": 38811, "gzip": 13869 },
+      "tasks.js": { "raw": 6981, "gzip": 2611 },
+      "theme-init.js": { "raw": 695, "gzip": 395 }
+    }
+  }
+}

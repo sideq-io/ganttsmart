@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { GanttRowItem, InlineEditHandlers, RowInlineEditHandlers, Task } from '@/types';
 import { DEFAULT_COLUMN_WIDTHS, DEFAULT_VISIBLE_COLUMNS } from '@/utils/scheduleColumns';
-import GanttRow from './GanttRow';
+import GanttRow, { type GanttRowProps } from './GanttRow';
+import { areGanttRowPropsEqual } from './ganttRowCompare';
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -770,23 +771,20 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
       blockedBy: [],
     });
 
-    const base = {
+    const base: GanttRowProps = {
       ...defaultProps,
       row: rowA,
       visibleColumns: DEFAULT_VISIBLE_COLUMNS,
       allKnownTasks: [] as Task[],
       taskByIdMap: new Map<string, Task>(),
     };
-    const areGanttRowPropsEqual = (
-      GanttRow as unknown as { compare: (prev: typeof base, next: typeof base) => boolean }
-    ).compare;
     expect(areGanttRowPropsEqual(base, { ...base, row: rowAClone })).toBe(true);
     expect(areGanttRowPropsEqual(base, { ...base, row: rowChangedProj })).toBe(false);
     expect(areGanttRowPropsEqual(base, { ...base, row: { ...rowAClone, isAutoExpanded: true } })).toBe(false);
 
     // Issue row with dependency columns visible must re-render when allKnownTasks changes even if blocks/blockedBy are empty
     const issueRow = makeRow({ rowKey: 'ENG-1', kind: 'issue', blocks: [], blockedBy: [] });
-    const issueProps = {
+    const issueProps: GanttRowProps = {
       ...base,
       row: issueRow,
       visibleColumns: ['id', 'task', 'blockedBy'] as typeof DEFAULT_VISIBLE_COLUMNS,
@@ -802,7 +800,7 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
     // Issue row with stable getter refs skips re-render when unrelated tasks change, and project row checks projectTasks
     const stableGetAll = () => [] as Task[];
     const stableGetMap = () => new Map<string, Task>();
-    const issueWithGetters = {
+    const issueWithGetters: GanttRowProps = {
       ...defaultProps,
       row: makeRow({ rowKey: 'ENG-1', kind: 'issue', blocks: [], blockedBy: [] }),
       visibleColumns: ['id', 'task', 'blockedBy'] as typeof DEFAULT_VISIBLE_COLUMNS,
@@ -810,18 +808,15 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
       getTaskByIdMap: stableGetMap,
     };
     expect(
-      areGanttRowPropsEqual(
-        issueWithGetters as unknown as typeof base,
-        {
-          ...issueWithGetters,
-          row: makeRow({ rowKey: 'ENG-1', kind: 'issue', blocks: [], blockedBy: [] }),
-        } as unknown as typeof base,
-      ),
+      areGanttRowPropsEqual(issueWithGetters, {
+        ...issueWithGetters,
+        row: makeRow({ rowKey: 'ENG-1', kind: 'issue', blocks: [], blockedBy: [] }),
+      }),
     ).toBe(true);
 
     const projTasksA = [makeTask({ projectId: 'p-1' })];
     const projTasksB = [makeTask({ projectId: 'p-1', title: 'Updated' })];
-    const projProps = {
+    const projProps: GanttRowProps = {
       ...defaultProps,
       row: makeRow({ rowKey: 'proj:p-1', kind: 'project', projectId: 'p-1' }),
       visibleColumns: DEFAULT_VISIBLE_COLUMNS,
@@ -829,24 +824,18 @@ describe('GanttRow - Zero per-day bgCells DOM explosion (IT-188)', () => {
       projectTasks: projTasksA,
     };
     expect(
-      areGanttRowPropsEqual(
-        projProps as unknown as typeof base,
-        {
-          ...projProps,
-          row: makeRow({ rowKey: 'proj:p-1', kind: 'project', projectId: 'p-1' }),
-          projectTasks: projTasksA,
-        } as unknown as typeof base,
-      ),
+      areGanttRowPropsEqual(projProps, {
+        ...projProps,
+        row: makeRow({ rowKey: 'proj:p-1', kind: 'project', projectId: 'p-1' }),
+        projectTasks: projTasksA,
+      }),
     ).toBe(true);
     expect(
-      areGanttRowPropsEqual(
-        projProps as unknown as typeof base,
-        {
-          ...projProps,
-          row: makeRow({ rowKey: 'proj:p-1', kind: 'project', projectId: 'p-1' }),
-          projectTasks: projTasksB,
-        } as unknown as typeof base,
-      ),
+      areGanttRowPropsEqual(projProps, {
+        ...projProps,
+        row: makeRow({ rowKey: 'proj:p-1', kind: 'project', projectId: 'p-1' }),
+        projectTasks: projTasksB,
+      }),
     ).toBe(false);
   });
 
