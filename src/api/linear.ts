@@ -278,12 +278,16 @@ export async function fetchIssues(
   const relationsMap: Record<string, { blocks: string[]; blockedBy: string[] }> = {};
   const childrenMap: Record<string, { total: number; completed: number }> = {};
 
-  if (issueIds.length > 0) {
+  // Linear returns 50 issues per page by default, so fetch details in chunks of that size;
+  // a single unpaginated query silently drops every issue past the 50th.
+  const DETAIL_CHUNK = 50;
+  for (let i = 0; i < issueIds.length; i += DETAIL_CHUNK) {
+    const chunk = issueIds.slice(i, i + DETAIL_CHUNK);
     try {
       const detailData = await gql(
         apiKey,
-        `query($ids: [ID!]!) {
-          issues(filter: { id: { in: $ids } }) {
+        `query($ids: [ID!]!, $first: Int!) {
+          issues(first: $first, filter: { id: { in: $ids } }) {
             nodes {
               id
               identifier
@@ -302,7 +306,7 @@ export async function fetchIssues(
             }
           }
         }`,
-        { ids: issueIds },
+        { ids: chunk, first: chunk.length },
       );
 
       interface RelNode {
